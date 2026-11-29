@@ -1,0 +1,1 @@
+{"description":"Ultra-simple temporary file sharing service","engines":{"node":">=18"},"main":"server.js","name":"temp-share","private":true,"scripts":{"start":"node server.js"},"version":"1.0.0"}
