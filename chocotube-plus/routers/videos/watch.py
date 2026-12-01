@@ -475,8 +475,10 @@ async def _dlstream(video_id: str):
     if _COMP_EXT_URL:
         # Media bytes are refused (403) when fetched from the server's
         # datacenter IP, so downloads of companion-sourced formats go
-        # through the small proxy on the user's PC (Funnel public port 8443).
-        out["dlProxyBase"] = _COMP_EXT_URL + ":8443"
+        # through the small proxy on the user's PC. It shares the Funnel
+        # 443 listener under the /dl path (a separate :8443 listener was
+        # blocked by the user's web filter).
+        out["dlProxyBase"] = _COMP_EXT_URL
         out["dlToken"] = _COMP_EXT_SECRET
     return out
 
