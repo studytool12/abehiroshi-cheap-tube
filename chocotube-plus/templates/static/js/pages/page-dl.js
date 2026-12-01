@@ -96,7 +96,7 @@ function makeStreamRow(label, sublabel, url) {
       ${sublabel ? `<span class="dls-item-sub">${escapeHtml(sublabel)}</span>` : ''}
     </div>
     <a class="dls-btn" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">
-      ${DL_SVG} リンクを開く
+      ${DL_SVG} ダウンロード
     </a>
   `;
   return row;
@@ -110,6 +110,7 @@ function renderSections(videoId, streamData, meta) {
 
   const formatStreams   = streamData.formatStreams   || [];
   const adaptiveFormats = streamData.adaptiveFormats || [];
+  const dlProxy = (fmt, q) => `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}`;
   const videoFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('video/'));
   const audioFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('audio/'));
 
@@ -125,7 +126,7 @@ function renderSections(videoId, streamData, meta) {
       const quality = fmt.qualityLabel || fmt.quality || '?';
       const codec   = getStreamCodecLabel(fmt);
       const ext     = getStreamExt(fmt);
-      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, fmt.url));
+      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, dlProxy(fmt, quality)));
     });
     container.appendChild(sec);
   }
@@ -147,7 +148,7 @@ function renderSections(videoId, streamData, meta) {
       const quality = `${fmt.qualityLabel || '?'}${fps}`;
       const codec   = getStreamCodecLabel(fmt);
       const ext     = getStreamExt(fmt);
-      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, fmt.url));
+      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, dlProxy(fmt, fmt.qualityLabel || 'video')));
     });
     container.appendChild(sec);
   }
@@ -160,7 +161,7 @@ function renderSections(videoId, streamData, meta) {
       const kbps  = fmt.bitrate ? `${Math.round(parseInt(fmt.bitrate) / 1000)}kbps` : '?';
       const codec = getStreamCodecLabel(fmt);
       const ext   = getStreamExt(fmt);
-      list.appendChild(makeStreamRow(kbps, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, fmt.url));
+      list.appendChild(makeStreamRow(kbps, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, dlProxy(fmt, kbps)));
     });
     container.appendChild(sec);
   }
@@ -420,15 +421,24 @@ async function fetchAndRender(videoId) {
   initThumbPlay(videoId);
 
   try {
-    const [streamResult, videoResult] = await Promise.all([
-      withRetry(() => fetchStream(`/api/stream/${videoId}`)),
-      withRetry(() => fetchStream(`/api/videos/${videoId}`))
-    ]);
+    let streamData, meta;
+    try {
+      const r = await fetch(`/api/dlstream/${videoId}`);
+      if (!r.ok) throw new Error(`dlstream ${r.status}`);
+      const d = await r.json();
+      if (d.error) throw new Error(d.error);
+      streamData = d;
+      meta = d;
+    } catch (dlErr) {
+      const [streamResult, videoResult] = await Promise.all([
+        withRetry(() => fetchStream(`/api/stream/${videoId}`)),
+        withRetry(() => fetchStream(`/api/videos/${videoId}`))
+      ]);
+      streamData = streamResult.data;
+      meta = videoResult.data;
+    }
 
     if (ctx.cancelled) return;
-
-    const streamData = streamResult.data;
-    const meta = videoResult.data;
     currentStreamData = streamData;
     document.title = `${meta.title || '動画'} のダウンロード - Choco-tube-plus`;
 

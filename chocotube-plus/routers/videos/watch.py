@@ -437,6 +437,44 @@ async def _comp0(video_id: str):
     return out
 
 
+@router.get("/api/dlstream/{video_id}")
+async def _dlstream(video_id: str):
+    """Download-page data backed by the companion: stream formats plus the
+    metadata the dl page renders (title/author/thumbnails). Used because the
+    public Invidious pool cannot serve most videos anymore."""
+    if not _YDL_ID_RE.match(video_id):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    data = await _comp_player_ext(video_id)
+    if data is None:
+        if not await _comp_ensure():
+            return JSONResponse({"error": "companion unavailable"}, status_code=502)
+        data = await _comp_player(video_id)
+    if not data:
+        return JSONResponse({"error": "companion request failed"}, status_code=502)
+    ps = data.get("playabilityStatus") or {}
+    if ps.get("status") not in ("OK", None):
+        return JSONResponse({"error": f"not playable: {ps.get('reason') or ps.get('status')}"}, status_code=502)
+    sd = data.get("streamingData") or {}
+    out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="companion")
+    if not out["formatStreams"] and not out["adaptiveFormats"]:
+        return JSONResponse({"error": "no streams"}, status_code=502)
+    vd = data.get("videoDetails") or {}
+    out["title"] = vd.get("title") or ""
+    out["author"] = vd.get("author") or ""
+    try:
+        out["viewCount"] = int(vd.get("viewCount") or 0)
+    except Exception:
+        out["viewCount"] = 0
+    out["publishedText"] = ""
+    thumbs = []
+    for t in (vd.get("thumbnail") or {}).get("thumbnails") or []:
+        if t.get("url"):
+            thumbs.append({"url": t["url"], "width": t.get("width") or 0, "height": t.get("height") or 0, "quality": ""})
+    out["videoThumbnails"] = thumbs
+    out["storyboards"] = []
+    return out
+
+
 _EDU_PARAMS_URLS = [
     {"label": "choco-1", "url": "https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key1.json"},
     {"label": "choco-2", "url": "https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key2.json"},

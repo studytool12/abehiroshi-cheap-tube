@@ -53,6 +53,8 @@ document.addEventListener('DOMContentLoaded', () => {
   if (!videoId) {
     showWatchError('動画IDが指定されていません。', true);
   } else {
+    const dlBtn = document.getElementById('dlPageBtn');
+    if (dlBtn) dlBtn.href = `/dl?v=${encodeURIComponent(videoId)}`;
     initWatch(videoId);
   }
 });
