@@ -33,9 +33,14 @@ _sanitize_proxy_env()
 APP_NAME = "choco-tube-plus"
 
 INVIDIOUS_LIST_URL = "https://raw.githubusercontent.com/kuru-bana/yt-data/refs/heads/main/list/injidious.json"
-# 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 時点で
-# trending / search が応答することを確認）。取得できた一覧にも合成する。
+# 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
+# 取得できた一覧にも合成する。
+# - yt.chocolatemoo53.com: trending / search / 動画情報すべて応答。動画は
+#   adaptiveFormats（映像・音声分離）のみ返すため、前端は HQ モードで再生する。
+# - invidious.ritoge.com: muxed ストリームも返すが、動画により unavailable のことがある。
+# - invidious.ducks.party: trending / search のみ（動画情報は companion が応答しない）。
 FALLBACK_INSTANCES = [
+    "https://yt.chocolatemoo53.com",
     "https://invidious.ritoge.com",
     "https://invidious.ducks.party",
 ]

@@ -42,11 +42,29 @@ function setupPlayer(streamData, videoId, instanceUrl) {
   const formats = streamData.formatStreams || [];
 
   if (formats.length === 0) {
-    skeleton.hidden = true;
-    if (isExternalEmbedModeActive()) {
+    const adaptive = streamData.adaptiveFormats || [];
+    const hasAdaptive = adaptive.some(f => f.url && f.type && f.type.startsWith('video/'))
+                     && adaptive.some(f => f.url && f.type && f.type.startsWith('audio/'));
+    if (hasAdaptive && !isExternalEmbedModeActive()) {
+      // muxed(統合)ストリームは無いが adaptive(映像/音声分離)がある場合は
+      // HQモードで再生できるので、エラーにせず自動で切り替える。
+      // initHQMode() は setupPlayer の末尾で呼ばれるため、判定は次タスクで行う。
+      setTimeout(() => {
+        const hqBtn = document.getElementById('modeHQ');
+        if (hqBtn && !hqBtn.disabled && !isExternalEmbedModeActive() && isStreamModeActive()) {
+          hqBtn.click();
+        } else if (!isExternalEmbedModeActive()) {
+          skeleton.hidden = true;
+          errorEl.hidden = false;
+          errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+        }
+      }, 0);
+    } else if (isExternalEmbedModeActive()) {
+      skeleton.hidden = true;
       errorEl.hidden = true;
       reloadBtn.hidden = true;
     } else {
+      skeleton.hidden = true;
       errorEl.hidden = false;
       errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
     }
