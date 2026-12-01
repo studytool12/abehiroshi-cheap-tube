@@ -321,6 +321,10 @@ async def _comp_ensure() -> bool:
             env["SERVER_SECRET_KEY"] = _COMP_SECRET
             env["SERVER_PORT"] = str(_COMP_PORT)
             env["SERVER_HOST"] = "127.0.0.1"
+            # The companion's config reads the generic PORT env var, which the
+            # platform sets to the web service's own port (already held by
+            # uvicorn) -> AddrInUse crash. Point the child at its own port.
+            env["PORT"] = str(_COMP_PORT)
             _comp_log = open(_COMP_DIR + "/companion.log", "ab")
             _comp_proc = await asyncio.create_subprocess_exec(
                 _COMP_BIN,
