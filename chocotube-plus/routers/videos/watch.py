@@ -319,16 +319,29 @@ async def _comp_ensure() -> bool:
                 await _comp_download()
             env = dict(os.environ)
             env["SERVER_SECRET_KEY"] = _COMP_SECRET
+            env["SERVER_PORT"] = str(_COMP_PORT)
+            _comp_log = open(_COMP_DIR + "/companion.log", "ab")
             _comp_proc = await asyncio.create_subprocess_exec(
                 _COMP_BIN,
-                stdout=asyncio.subprocess.DEVNULL,
-                stderr=asyncio.subprocess.DEVNULL,
+                stdout=_comp_log,
+                stderr=_comp_log,
                 env=env,
                 cwd=_COMP_DIR,
             )
             return True
         except Exception:
             return False
+
+
+def _comp_log_tail() -> str:
+    try:
+        with open(_COMP_DIR + "/companion.log", "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - 1200))
+            return fh.read().decode("utf-8", "ignore").replace("\n", " | ")[-1100:]
+    except Exception:
+        return "(no companion log)"
 
 
 async def _comp_player(video_id: str):
@@ -366,7 +379,8 @@ async def _comp0(video_id: str):
         return JSONResponse({"error": "companion unavailable"}, status_code=502)
     data = await _comp_player(video_id)
     if not data:
-        return JSONResponse({"error": "companion request failed"}, status_code=502)
+        rc = _comp_proc.returncode if _comp_proc is not None else "none"
+        return JSONResponse({"error": f"companion request failed (rc={rc}): {_comp_log_tail()}"}, status_code=502)
     ps = data.get("playabilityStatus") or {}
     if ps.get("status") not in ("OK", None):
         return JSONResponse({"error": f"not playable: {ps.get('reason') or ps.get('status')}"}, status_code=502)
