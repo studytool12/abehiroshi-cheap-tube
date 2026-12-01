@@ -472,6 +472,12 @@ async def _dlstream(video_id: str):
             thumbs.append({"url": t["url"], "width": t.get("width") or 0, "height": t.get("height") or 0, "quality": ""})
     out["videoThumbnails"] = thumbs
     out["storyboards"] = []
+    if _COMP_EXT_URL:
+        # Media bytes are refused (403) when fetched from the server's
+        # datacenter IP, so downloads of companion-sourced formats go
+        # through the small proxy on the user's PC (Funnel public port 8443).
+        out["dlProxyBase"] = _COMP_EXT_URL + ":8443"
+        out["dlToken"] = _COMP_EXT_SECRET
     return out
 
 

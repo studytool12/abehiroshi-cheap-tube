@@ -9,7 +9,7 @@ import core
 from core import templates
 from routers.videos.watch import _EDU_PARAMS_CACHE
 
-HARDCODED_PASSWORD = "choco"
+HARDCODED_PASSWORD = "kouyou"
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
