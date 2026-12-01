@@ -4,6 +4,7 @@ function instanceHostname(invInstance) {
   if (invInstance === 'zernio') return 'Zernio';
   if (invInstance === 'sia') return 'Sia';
   if (invInstance === 'piped') return 'Piped';
+  if (invInstance === 'ytdlp') return 'yt-dlp';
   try { return new URL(invInstance).hostname; } catch { return invInstance; }
 }
 
@@ -23,21 +24,33 @@ async function fetchZernioStreamData(videoId) {
   };
 }
 
+async function fetchYtdlpStream(videoId) {
+  const res = await fetch(`/api/ytdlpstream/${encodeURIComponent(videoId)}`, {
+    signal: AbortSignal.timeout(60000)
+  });
+  if (!res.ok) throw new Error(`yt-dlp HTTP ${res.status}`);
+  const data = await res.json();
+  const has = (data.formatStreams || []).some(f => f.url) || (data.adaptiveFormats || []).some(f => f.url);
+  if (!has) throw new Error('yt-dlp: no playable formats');
+  return { data, instanceUrl: 'ytdlp' };
+}
+
 async function fetchBestStream(videoId, excludeParam) {
   const invPath = `/api/stream/${videoId}${excludeParam || ''}`;
   const src = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : 'auto';
-  if (src === 'invidious') return fetchStream(invPath);
+  if (src === 'invidious') return fetchStream(invPath).catch(() => fetchYtdlpStream(videoId));
   if (src === 'rapidapi')  return fetchRapidStream(videoId);
   if (src === 'zernio')    return fetchZernioStreamData(videoId);
   if (src === 'sia')       return fetchSiaStream(videoId);
 
-  // auto: Invidious・RapidAPI・Zernio・Sia の4つを並列で競争させ最速を使う
+  // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前) を並列で競争させ最速を使う
   const invPromise    = fetchStream(invPath);
   const rapidPromise  = fetchRapidStream(videoId);
   const zernioPromise = fetchZernioStreamData(videoId);
   const siaPromise    = fetchSiaStream(videoId);
+  const ydlPromise    = fetchYtdlpStream(videoId);
 
-  const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise])
+  const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise, ydlPromise])
     .catch(() => fetchStream(invPath));
 
   // Zernio が勝った場合：HQ・音声のみ用に Inv/Rapid の結果をバックグラウンドで待つ

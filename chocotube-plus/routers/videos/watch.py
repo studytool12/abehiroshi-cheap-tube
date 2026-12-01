@@ -182,6 +182,97 @@ async def _ss0(video_id:str):
 
 # ── Edu params ────────────────────────────────────────────────────────────────
 
+# --- yt-dlp による自前ストリーム取得（公開インスタンスに依存しない取得元） ---
+# Edu/埋め込みが使えない環境でもストリーム再生できるよう、サーバー自身が
+# yt-dlp でフォーマット情報を抽出して Invidious 互換の形で返す。
+import json as _json
+import re as _re
+import sys as _sys
+
+_YDL_CACHE: dict = {}
+_YDL_TTL = 1800  # 30分（署名URLの有効期限より十分短く取る）
+_YDL_ID_RE = _re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+
+
+def _ydl_norm(d: dict) -> dict:
+    fs, af = [], []
+    for f in d.get("formats", []):
+        url = f.get("url") or ""
+        if not url or f.get("protocol") != "https":
+            continue
+        vc = f.get("vcodec") or "none"
+        ac = f.get("acodec") or "none"
+        if vc == "none" and ac == "none":
+            continue
+        ext = f.get("ext") or "mp4"
+        h = f.get("height") or 0
+        w = f.get("width") or 0
+        mime = f'video/{ext}; codecs="{vc}"' if vc != "none" else f'audio/{ext}; codecs="{ac}"'
+        _c, enc = _pm(mime)
+        item = {
+            "url": url,
+            "itag": str(f.get("format_id", "")),
+            "type": mime,
+            "quality": f"{h}p" if h else "",
+            "qualityLabel": f"{h}p" if h else (f.get("format_note") or ""),
+            "fps": f.get("fps") or 0,
+            "size": f"{w}x{h}" if w and h else "",
+            "bitrate": str(int((f.get("tbr") or f.get("abr") or 0) * 1000)),
+            "container": ext,
+            "encoding": enc,
+        }
+        if vc != "none" and ac != "none":
+            fs.append(item)
+        else:
+            af.append(item)
+    return {"formatStreams": fs, "adaptiveFormats": af, "_source": "yt-dlp"}
+
+
+async def _ydl_extract(video_id: str, client: str):
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            _sys.executable, "-m", "yt_dlp", "-j", "--no-warnings", "--no-playlist",
+            "--no-check-certificates",
+            "--socket-timeout", "10",
+            "--extractor-args", f"youtube:player_client={client}",
+            f"https://www.youtube.com/watch?v={video_id}",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=45)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        return None
+    if proc.returncode != 0 or not out:
+        return None
+    try:
+        return _json.loads(out.decode("utf-8", "ignore"))
+    except Exception:
+        return None
+
+
+@router.get("/api/ytdlpstream/{video_id}")
+async def _ydl0(video_id: str):
+    if not _YDL_ID_RE.match(video_id):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    now = time.time()
+    hit = _YDL_CACHE.get(video_id)
+    if hit and now - hit[0] < _YDL_TTL:
+        return hit[1]
+    for client in ("android", "tv"):
+        raw = await _ydl_extract(video_id, client)
+        if not raw:
+            continue
+        data = _ydl_norm(raw)
+        if data["formatStreams"] or data["adaptiveFormats"]:
+            data["title"] = raw.get("title", "")
+            _YDL_CACHE[video_id] = (now, data)
+            return data
+    return JSONResponse({"error": "yt-dlp extraction failed"}, status_code=502)
+
+
 _EDU_PARAMS_URLS = [
     {"label": "choco-1", "url": "https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key1.json"},
     {"label": "choco-2", "url": "https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key2.json"},
