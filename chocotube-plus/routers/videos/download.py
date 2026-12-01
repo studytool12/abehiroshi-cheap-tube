@@ -26,16 +26,31 @@ def _host_allowed(url: str) -> bool:
 
 
 @router.get("/download")
-async def download(request: Request, url: str = Query(...), filename: str = Query(default="download")):
+async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default="")):
     if not _host_allowed(url):
         return JSONResponse({"error": "host not allowed"}, status_code=400)
+    target = url
+    if via == "pc":
+        # The browser never talks to the PC directly: ts.net is blocked by
+        # the user's web filter, and googlevideo refuses this server's own
+        # datacenter IP (403). So relay through the download proxy on the
+        # user's PC, reached server-side over the Funnel /dl mount; the PC
+        # fetches the media from the home IP and we stream it through.
+        from routers.videos.watch import _COMP_EXT_SECRET, _COMP_EXT_URL
+
+        if not _COMP_EXT_URL:
+            return JSONResponse({"error": "pc relay not configured"}, status_code=502)
+        target = (
+            f"{_COMP_EXT_URL}/dl?u={quote(url, safe='')}"
+            f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}"
+        )
     client = httpx.AsyncClient(timeout=_DL_TIMEOUT, follow_redirects=True)
     try:
         headers = {}
         range_header = request.headers.get("range")
         if range_header:
             headers["Range"] = range_header
-        req = client.build_request("GET", url, headers=headers)
+        req = client.build_request("GET", target, headers=headers)
         upstream = await client.send(req, stream=True)
         if not upstream.is_success:
             await upstream.aclose()

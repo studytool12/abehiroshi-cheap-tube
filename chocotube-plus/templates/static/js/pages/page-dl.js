@@ -111,7 +111,7 @@ function renderSections(videoId, streamData, meta) {
   const formatStreams   = streamData.formatStreams   || [];
   const adaptiveFormats = streamData.adaptiveFormats || [];
   const dlProxy = (fmt, q) => streamData.dlProxyBase
-    ? `${streamData.dlProxyBase}/dl?u=${encodeURIComponent(fmt.url)}&f=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}&t=${encodeURIComponent(streamData.dlToken || '')}`
+    ? `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}&via=pc`
     : `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}`;
   const videoFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('video/'));
   const audioFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('audio/'));
