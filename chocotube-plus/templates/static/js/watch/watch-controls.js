@@ -5,6 +5,7 @@ function instanceHostname(invInstance) {
   if (invInstance === 'sia') return 'Sia';
   if (invInstance === 'piped') return 'Piped';
   if (invInstance === 'ytdlp') return 'yt-dlp';
+  if (invInstance === 'companion') return 'Companion';
   try { return new URL(invInstance).hostname; } catch { return invInstance; }
 }
 
@@ -35,10 +36,21 @@ async function fetchYtdlpStream(videoId) {
   return { data, instanceUrl: 'ytdlp' };
 }
 
+async function fetchCompanionStream(videoId) {
+  const res = await fetch(`/api/companionstream/${encodeURIComponent(videoId)}`, {
+    signal: AbortSignal.timeout(150000)
+  });
+  if (!res.ok) throw new Error(`Companion HTTP ${res.status}`);
+  const data = await res.json();
+  const has = (data.formatStreams || []).some(f => f.url) || (data.adaptiveFormats || []).some(f => f.url);
+  if (!has) throw new Error('Companion: no playable formats');
+  return { data, instanceUrl: 'companion' };
+}
+
 async function fetchBestStream(videoId, excludeParam) {
   const invPath = `/api/stream/${videoId}${excludeParam || ''}`;
   const src = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : 'auto';
-  if (src === 'invidious') return fetchStream(invPath).catch(() => fetchYtdlpStream(videoId));
+  if (src === 'invidious') return fetchStream(invPath).catch(() => fetchCompanionStream(videoId)).catch(() => fetchYtdlpStream(videoId));
   if (src === 'rapidapi')  return fetchRapidStream(videoId);
   if (src === 'zernio')    return fetchZernioStreamData(videoId);
   if (src === 'sia')       return fetchSiaStream(videoId);
@@ -49,8 +61,9 @@ async function fetchBestStream(videoId, excludeParam) {
   const zernioPromise = fetchZernioStreamData(videoId);
   const siaPromise    = fetchSiaStream(videoId);
   const ydlPromise    = fetchYtdlpStream(videoId);
+  const compPromise   = fetchCompanionStream(videoId);
 
-  const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise, ydlPromise])
+  const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise, ydlPromise, compPromise])
     .catch(() => fetchStream(invPath));
 
   // Zernio が勝った場合：HQ・音声のみ用に Inv/Rapid の結果をバックグラウンドで待つ

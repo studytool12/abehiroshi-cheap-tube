@@ -37,13 +37,13 @@ def _pm(mime:str)->tuple[str,str]:
     cs=(mime.split('codecs="')[1].rstrip('"').split(',')[0].strip().lower()if'codecs="'in mime else(mime.split("codecs='")[1].rstrip("'").split(',')[0].strip().lower()if"codecs='"in mime else''))
     e=('H.264'if cs.startswith('avc1')or cs=='h264'else('VP9'if cs in('vp9',)or cs.startswith('vp09')else('AV1'if cs.startswith('av01')or cs=='av1'else('aac'if cs.startswith('mp4a')else('opus'if cs=='opus'else cs or'')))))
     return c,e
-def _ny(raw:dict)->dict:
+def _ny(raw:dict,source:str='rapidapi')->dict:
     fs=[];af=[]
     for f in raw.get('formats',[]):
         mime=f.get('mimeType','');c,e=_pm(mime);w,h=f.get('width',0),f.get('height',0);fs.append({'url':f.get('url',''),'itag':str(f.get('itag','')),'type':mime,'quality':f.get('quality',''),'qualityLabel':f.get('qualityLabel',f.get('quality','')),'fps':f.get('fps',30),'size':f'{w}x{h}'if w and h else'','bitrate':str(f.get('bitrate',0)),'container':c,'encoding':e})
     for f in raw.get('adaptiveFormats',[]):
         mime=f.get('mimeType','');c,e=_pm(mime);w,h=f.get('width',0),f.get('height',0);af.append({'url':f.get('url',''),'itag':str(f.get('itag','')),'type':mime,'quality':f.get('quality',''),'qualityLabel':f.get('qualityLabel',''),'fps':f.get('fps',0),'size':f'{w}x{h}'if w and h else'','bitrate':str(f.get('bitrate',0)),'container':c,'encoding':e})
-    _q={'hd2160':0,'hd1440':1,'hd1080':2,'hd720':3,'large':4,'medium':5,'small':6,'tiny':7};fs.sort(key=lambda f:_q.get(f.get('quality',''),99));return{'formatStreams':fs,'adaptiveFormats':af,'_source':'rapidapi'}
+    _q={'hd2160':0,'hd1440':1,'hd1080':2,'hd720':3,'large':4,'medium':5,'small':6,'tiny':7};fs.sort(key=lambda f:_q.get(f.get('quality',''),99));return{'formatStreams':fs,'adaptiveFormats':af,'_source':source}
 @router.get("/api/rapidstream/{video_id}")
 async def _rs0(video_id:str):
     await _ik()
@@ -271,6 +271,112 @@ async def _ydl0(video_id: str):
             _YDL_CACHE[video_id] = (now, data)
             return data
     return JSONResponse({"error": "yt-dlp extraction failed"}, status_code=502)
+
+
+# --- Invidious companion（自前稼働）によるストリーム取得 ---
+# 公開インスタンスは動画情報の取得がほぼ全滅し、yt-dlp もデータセンターIPでは
+# 弾かれる。そこで公式 companion バイナリをアプリと同じサービス内で起動し、
+# その player API から解密済みストリームURLを取得する。追加サービスは立てない
+# ため Render 無料枠の消費はこのアプリの稼働時間分だけ（メディアは
+# ブラウザ→googlevideo 直通で帯域も使わない）。
+import secrets as _secrets
+import string as _string
+import tarfile as _tarfile
+
+_COMP_DIR = "/tmp/invidious-companion"
+_COMP_BIN = _COMP_DIR + "/invidious_companion"
+_COMP_TARBALL_URL = "https://github.com/IV-org/invidious-companion/releases/download/release-master/invidious_companion-x86_64-unknown-linux-gnu.tar.gz"
+_COMP_PORT = 8282
+_COMP_SECRET = "".join(_secrets.choice(_string.ascii_letters + _string.digits) for _ in range(16))
+_COMP_CACHE: dict = {}
+_comp_proc = None
+_comp_lock = asyncio.Lock()
+
+
+async def _comp_download() -> None:
+    os.makedirs(_COMP_DIR, exist_ok=True)
+    tarball = _COMP_DIR + "/comp.tar.gz"
+    client = await get_client()
+    async with client.stream("GET", _COMP_TARBALL_URL, timeout=httpx.Timeout(180.0)) as resp:
+        resp.raise_for_status()
+        with open(tarball, "wb") as fh:
+            async for chunk in resp.aiter_bytes(1 << 16):
+                fh.write(chunk)
+    with _tarfile.open(tarball, "r:gz") as tf:
+        tf.extractall(_COMP_DIR)
+    os.chmod(_COMP_BIN, 0o755)
+
+
+async def _comp_ensure() -> bool:
+    global _comp_proc
+    if _comp_proc is not None and _comp_proc.returncode is None:
+        return True
+    async with _comp_lock:
+        if _comp_proc is not None and _comp_proc.returncode is None:
+            return True
+        try:
+            if not os.path.exists(_COMP_BIN):
+                await _comp_download()
+            env = dict(os.environ)
+            env["SERVER_SECRET_KEY"] = _COMP_SECRET
+            _comp_proc = await asyncio.create_subprocess_exec(
+                _COMP_BIN,
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=env,
+                cwd=_COMP_DIR,
+            )
+            return True
+        except Exception:
+            return False
+
+
+async def _comp_player(video_id: str):
+    """companion の player API を叩く。POトークン生成直後は starting が返るため待つ。"""
+    client = await get_client()
+    url = f"http://127.0.0.1:{_COMP_PORT}/companion/youtubei/v1/player"
+    headers = {"Authorization": f"Bearer {_COMP_SECRET}", "Content-Type": "application/json"}
+    deadline = time.time() + 90
+    data = None
+    while True:
+        try:
+            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=httpx.Timeout(20.0))
+            resp.raise_for_status()
+            data = resp.json()
+        except Exception:
+            data = None  # 起動直後の接続拒否などは期限までリトライする
+        if data is not None:
+            ps = data.get("playabilityStatus") or {}
+            if not (ps.get("status") == "ERROR" and "starting" in str(ps.get("reason") or "")):
+                return data
+        if time.time() >= deadline:
+            return data
+        await asyncio.sleep(3)
+
+
+@router.get("/api/companionstream/{video_id}")
+async def _comp0(video_id: str):
+    if not _YDL_ID_RE.match(video_id):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    now = time.time()
+    hit = _COMP_CACHE.get(video_id)
+    if hit and now - hit[0] < _YDL_TTL:
+        return hit[1]
+    if not await _comp_ensure():
+        return JSONResponse({"error": "companion unavailable"}, status_code=502)
+    data = await _comp_player(video_id)
+    if not data:
+        return JSONResponse({"error": "companion request failed"}, status_code=502)
+    ps = data.get("playabilityStatus") or {}
+    if ps.get("status") not in ("OK", None):
+        return JSONResponse({"error": f"not playable: {ps.get('reason') or ps.get('status')}"}, status_code=502)
+    sd = data.get("streamingData") or {}
+    out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="companion")
+    if not out["formatStreams"] and not out["adaptiveFormats"]:
+        return JSONResponse({"error": "no streams"}, status_code=502)
+    out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+    _COMP_CACHE[video_id] = (now, out)
+    return out
 
 
 _EDU_PARAMS_URLS = [
