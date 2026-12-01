@@ -320,6 +320,7 @@ async def _comp_ensure() -> bool:
             env = dict(os.environ)
             env["SERVER_SECRET_KEY"] = _COMP_SECRET
             env["SERVER_PORT"] = str(_COMP_PORT)
+            env["SERVER_HOST"] = "127.0.0.1"
             _comp_log = open(_COMP_DIR + "/companion.log", "ab")
             _comp_proc = await asyncio.create_subprocess_exec(
                 _COMP_BIN,
@@ -336,10 +337,12 @@ async def _comp_ensure() -> bool:
 def _comp_log_tail() -> str:
     try:
         with open(_COMP_DIR + "/companion.log", "rb") as fh:
-            fh.seek(0, os.SEEK_END)
-            size = fh.tell()
-            fh.seek(max(0, size - 1200))
-            return fh.read().decode("utf-8", "ignore").replace("\n", " | ")[-1100:]
+            raw = fh.read()
+        text = raw.decode("utf-8", "ignore")
+        idx = max(text.rfind("ncaught"), text.rfind("error:"))
+        if idx >= 0:
+            return text[max(0, idx - 100):idx + 900].replace("\n", " | ")[:1100]
+        return text[-1100:].replace("\n", " | ")
     except Exception:
         return "(no companion log)"
 
