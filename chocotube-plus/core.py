@@ -33,6 +33,7 @@ _sanitize_proxy_env()
 APP_NAME = "choco-tube-plus"
 
 INVIDIOUS_LIST_URL = "https://raw.githubusercontent.com/kuru-bana/yt-data/refs/heads/main/list/injidious.json"
+INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
 # 取得できた一覧にも合成する。
 # - yt.chocolatemoo53.com: trending / search / 動画情報すべて応答。動画は
@@ -43,6 +44,13 @@ FALLBACK_INSTANCES = [
     "https://yt.chocolatemoo53.com",
     "https://invidious.ritoge.com",
     "https://invidious.ducks.party",
+    "https://invidious.materialio.us",
+    "https://yewtu.be",
+    "https://invidious.protokolla.fi",
+    "https://invidious.projectsegfau.lt",
+    "https://inv.in.projectsegfau.lt",
+    "https://invidious.slipfox.xyz",
+    "https://invidious.qwik.space",
 ]
 INNERTUBE_BASE = "https://choco-youtube-js.onrender.com"
 CACHE_TTL = 5 * 60
@@ -179,6 +187,22 @@ _proxy_inflight: dict = {}
 _INVIDIOUS_LIST_KEY = "__invidious_list__"
 
 
+async def _fetch_registry_instances() -> list:
+    """api.invidious.io の公式レジストリからインスタンス一覧を取得する。"""
+    try:
+        client = await get_client()
+        resp = await client.get(INVIDIOUS_REGISTRY_URL, timeout=10)
+        resp.raise_for_status()
+        data = resp.json()
+        out = []
+        for item in data if isinstance(data, list) else []:
+            if isinstance(item, list) and item and isinstance(item[0], str):
+                out.append("https://" + item[0].strip().rstrip("/"))
+        return out
+    except Exception:
+        return []
+
+
 async def _fetch_invidious_list() -> list:
     """injidious.json（シンプルなURLリスト）をキャッシュ付きで取得する。"""
     now = time.time()
@@ -196,9 +220,11 @@ async def _fetch_invidious_list() -> list:
         if cached:
             return cached["instances"]
         instances = []
-    # 取得できた一覧に動作確認済みフォールバックを合成し、
+    # 取得できた一覧に、公式レジストリと動作確認済みフォールバックを合成する。
+    # インスタンスは入れ替わりが激しいため、複数ソースを束ねて母数を確保し、
     # 一覧の取得失敗・空振りでも探索系（trending/search 等）が全滅しないようにする
-    merged = list(dict.fromkeys([*instances, *FALLBACK_INSTANCES]))
+    registry = await _fetch_registry_instances()
+    merged = list(dict.fromkeys([*instances, *registry, *FALLBACK_INSTANCES]))
     if not merged:
         if cached:
             return cached["instances"]
