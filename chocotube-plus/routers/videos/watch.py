@@ -291,6 +291,10 @@ _COMP_SECRET = "".join(_secrets.choice(_string.ascii_letters + _string.digits) f
 _COMP_CACHE: dict = {}
 _comp_proc = None
 _comp_lock = asyncio.Lock()
+# Optional external companion (e.g. the user's PC over a Tailscale Funnel URL).
+# When both are set, it is tried before the in-process companion.
+_COMP_EXT_URL = os.environ.get("COMPANION_BASE_URL", "").rstrip("/")
+_COMP_EXT_SECRET = os.environ.get("COMPANION_SECRET", "")
 
 
 async def _comp_download() -> None:
@@ -374,6 +378,37 @@ async def _comp_player(video_id: str):
         await asyncio.sleep(3)
 
 
+async def _comp_player_ext(video_id: str):
+    """External companion (e.g. the user's PC over Tailscale Funnel).
+    Returns the player JSON, or None when not configured / unreachable."""
+    if not _COMP_EXT_URL or not _COMP_EXT_SECRET:
+        return None
+    client = await get_client()
+    url = _COMP_EXT_URL + "/companion/youtubei/v1/player"
+    headers = {"Authorization": f"Bearer {_COMP_EXT_SECRET}", "Content-Type": "application/json"}
+    deadline = time.time() + 75
+    data = None
+    fails = 0
+    while True:
+        try:
+            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=httpx.Timeout(30.0))
+            resp.raise_for_status()
+            data = resp.json()
+            fails = 0
+        except Exception:
+            fails += 1
+            if fails >= 2:
+                return None  # PC off / funnel down: fall back fast
+            data = None
+        if data is not None:
+            ps = data.get("playabilityStatus") or {}
+            if not (ps.get("status") == "ERROR" and "starting" in str(ps.get("reason") or "")):
+                return data
+        if time.time() >= deadline:
+            return data
+        await asyncio.sleep(3)
+
+
 @router.get("/api/companionstream/{video_id}")
 async def _comp0(video_id: str):
     if not _YDL_ID_RE.match(video_id):
@@ -382,12 +417,14 @@ async def _comp0(video_id: str):
     hit = _COMP_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
         return hit[1]
-    if not await _comp_ensure():
-        return JSONResponse({"error": "companion unavailable"}, status_code=502)
-    data = await _comp_player(video_id)
-    if not data:
-        rc = _comp_proc.returncode if _comp_proc is not None else "none"
-        return JSONResponse({"error": f"companion request failed (rc={rc}): {_comp_log_tail()}"}, status_code=502)
+    data = await _comp_player_ext(video_id)
+    if data is None:
+        if not await _comp_ensure():
+            return JSONResponse({"error": "companion unavailable"}, status_code=502)
+        data = await _comp_player(video_id)
+        if not data:
+            rc = _comp_proc.returncode if _comp_proc is not None else "none"
+            return JSONResponse({"error": f"companion request failed (rc={rc}): {_comp_log_tail()}"}, status_code=502)
     ps = data.get("playabilityStatus") or {}
     if ps.get("status") not in ("OK", None):
         return JSONResponse({"error": f"not playable: {ps.get('reason') or ps.get('status')}"}, status_code=502)
