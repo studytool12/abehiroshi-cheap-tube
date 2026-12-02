@@ -45,3 +45,13 @@ body {
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
 }
+
+/* ── alias vars (abehiroshi-cheap): about/contact 等が参照する変数を各テーマの実変数へ割り当てる ── */
+:root {
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --accent-color: var(--accent);
+  --accent-secondary: var(--accent-bright);
+  --card-border: var(--border);
+  --bg-secondary: var(--surface2);
+}

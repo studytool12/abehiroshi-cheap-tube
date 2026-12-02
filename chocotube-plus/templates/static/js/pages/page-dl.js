@@ -118,7 +118,8 @@ function renderSections(videoId, streamData, meta) {
 
   /* ── 通常ストリーム ── */
   if (formatStreams.length > 0) {
-    const preferred = ['1080p60','1080p','720p60','720p','480p','360p','240p','144p'];
+    /* 帯域削減: 中継バイト数を抑えるため最小の muxed（360p）を先頭＝初期選択にする */
+    const preferred = ['360p','240p','144p','480p','720p','720p60','1080p','1080p60'];
     const sorted = [...formatStreams].sort((a, b) => {
       const ai = preferred.indexOf(a.qualityLabel), bi = preferred.indexOf(b.qualityLabel);
       return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);

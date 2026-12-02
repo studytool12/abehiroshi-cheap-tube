@@ -19,32 +19,17 @@ _PIPED_FALLBACK_INSTANCES = [
     "https://api.piped.private.coffee",
     "https://pipedapi.winscloud.net",
 ]
-_PIPED_INSTANCE_URLS = {
-    "search":      "https://raw.githubusercontent.com/kuru-bana/yt-data/main/piped/search.json",
-    "suggestions": "https://raw.githubusercontent.com/kuru-bana/yt-data/main/piped/suggestions.json",
-}
 _PIPED_INSTANCE_CACHE: dict = {}
 _PIPED_INSTANCE_TTL = 10 * 60
 
 
 async def _get_piped_instances(endpoint: str) -> list[str]:
+    # かつては本家リポジトリ（kuru-bana/yt-data）から稼働インスタンス一覧を
+    # 取得していた。独立に伴い、内蔵のフォールバック一覧のみを使う。
     now = time.time()
     cached = _PIPED_INSTANCE_CACHE.get(endpoint)
     if cached and now - cached["time"] < _PIPED_INSTANCE_TTL:
         return cached["instances"]
-    url = _PIPED_INSTANCE_URLS.get(endpoint)
-    if url:
-        try:
-            client = await get_client()
-            resp = await client.get(url, timeout=httpx.Timeout(8.0))
-            if resp.is_success:
-                data = resp.json()
-                instances = data.get("working_instances", [])
-                if instances:
-                    _PIPED_INSTANCE_CACHE[endpoint] = {"instances": instances, "time": now}
-                    return instances
-        except Exception:
-            pass
     _PIPED_INSTANCE_CACHE[endpoint] = {"instances": _PIPED_FALLBACK_INSTANCES[:], "time": now}
     return _PIPED_FALLBACK_INSTANCES[:]
 

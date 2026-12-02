@@ -309,7 +309,7 @@
     const chatFrame = document.getElementById('chat-frame');
 
     const STORAGE_KEY = 'chatServerUrl';
-    const LATEST_URL_GITHUB = 'https://raw.githubusercontent.com/kuru-bana/choco-chat-tool/refs/heads/main/url.json';
+    const LATEST_URL_GITHUB = '/choco-chat-new'; // 本家依存を解除し内蔵エンドポイントを使う
     const LATEST_URL_LOCAL  = '/choco-chat-new';
 
     function showStatus(type, html) {
@@ -407,7 +407,7 @@
                 const json = await res.json();
                 if (json && json.url) {
                     fetchedUrl = normalizeUrl(json.url);
-                    source = 'GitHub';
+                    source = 'ローカル';
                 }
             }
         } catch (_) {}

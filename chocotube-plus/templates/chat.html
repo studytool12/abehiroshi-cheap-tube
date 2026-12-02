@@ -2517,7 +2517,7 @@ if (!storedServerUrl) {
     }
   }
 
-  const LATEST_URL_GITHUB = 'https://raw.githubusercontent.com/kuru-bana/choco-chat-tool/refs/heads/main/url.json';
+  const LATEST_URL_GITHUB = '/choco-chat-new'; // 本家依存を解除し内蔵エンドポイントを使う
   const LATEST_URL_LOCAL  = '/choco-chat-new';
 
   async function fetchLatestUrl() {
@@ -2537,7 +2537,7 @@ if (!storedServerUrl) {
         const json = await res.json();
         if (json && json.url) {
           fetchedUrl = json.url.trim().replace(/\/$/, '');
-          source = 'GitHub';
+          source = 'ローカル';
         }
       }
     } catch (_) {}

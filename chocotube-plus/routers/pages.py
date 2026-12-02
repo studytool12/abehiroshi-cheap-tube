@@ -15,29 +15,14 @@ HARDCODED_PASSWORD = "kouyou"
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.42"
+CURRENT_VERSION = "1.0"
 
 router = APIRouter()
 
-ACCESS_COUNTER_URL = "https://choco-access-counter.onrender.com/api/count"
-
-
-async def _fetch_access_count() -> int:
-    try:
-        resp = await core.http_client.get(
-            ACCESS_COUNTER_URL,
-            timeout=4.0,
-            headers={
-                "Cache-Control": "no-store, no-cache",
-                "Pragma": "no-cache",
-            },
-            extensions={"cache_disabled": True},
-        )
-        if resp.status_code == 200:
-            return resp.json().get("count", 0)
-    except Exception:
-        pass
-    return 0
+# 自前アクセスカウンタ（プロセス内メモリ）。
+# かつては作者のカウンタサービスへ毎回 fetch していたが、独立に伴い撤去。
+# 起動時 0 から開始し、ホーム表示のたびに加算する（再起動でリセット）。
+_access_counter = {"count": 0}
 
 
 @router.get("/")
@@ -45,9 +30,8 @@ async def index_page(request: Request):
     self_url = str(request.base_url).rstrip("/")
     if not core._keepalive_self_url:
         core._keepalive_self_url = self_url
-    asyncio.create_task(core._ping_keepalive(self_url))
-    access_count = await _fetch_access_count()
-    return templates.TemplateResponse(request, "index.html", {"access_count": access_count})
+    _access_counter["count"] += 1
+    return templates.TemplateResponse(request, "index.html", {"access_count": _access_counter["count"]})
 
 
 @router.get("/trending")
@@ -174,37 +158,6 @@ async def contact_page(request: Request):
 @router.get("/login")
 async def login_page(request: Request):
     return templates.TemplateResponse(request, "login.html")
-
-
-@router.get("/forgot")
-async def forgot_page(request: Request):
-    return templates.TemplateResponse(request, "forgot.html")
-
-
-@router.post("/api/quiz-login")
-async def api_quiz_login(request: Request):
-    try:
-        data = await request.json()
-    except Exception:
-        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
-
-    score = data.get("score", 0)
-    total = data.get("total", 5)
-
-    if score < 3:
-        return JSONResponse({"ok": False, "message": "正解数が足りません"}, status_code=401)
-
-    seen_welcome = request.cookies.get(WELCOME_COOKIE_NAME)
-    redirect_url = "/" if seen_welcome else "/about"
-    response = JSONResponse({"ok": True, "redirect": redirect_url})
-    response.set_cookie(
-        AUTH_COOKIE_NAME,
-        AUTH_COOKIE_VALUE,
-        httponly=True,
-        samesite="lax",
-        max_age=86400 * 30,
-    )
-    return response
 
 
 @router.post("/api/login")

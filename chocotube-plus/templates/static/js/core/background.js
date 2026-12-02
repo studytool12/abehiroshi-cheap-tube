@@ -1,4 +1,10 @@
 (() => {
+  /* abehiroshi-cheap: 星空キャンバスはダーク系テーマ（pro / midnight）でのみ描く。
+     標準（フラット・ライト）と light では描画自体を止めて軽量化する。 */
+  let _theme = 'default';
+  try { _theme = localStorage.getItem('ui-theme') || 'default'; } catch (e) {}
+  if (_theme !== 'pro' && _theme !== 'midnight') return;
+
   const canvas = document.createElement('canvas');
   canvas.id = 'starfield';
   canvas.style.cssText = 'position:fixed;top:0;left:0;width:100%;height:100%;z-index:-1;pointer-events:none;';

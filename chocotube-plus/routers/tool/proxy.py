@@ -1,8 +1,23 @@
+import json
+import pathlib
+
 from fastapi import APIRouter, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from core import templates
 
 router = APIRouter()
+
+# インスタンス一覧はアプリ内蔵データ（routers/tool/proxy_data/）から返す。
+# かつては本家リポジトリ（kuru-bana/Link-list）へブラウザから直接 fetch
+# していたが、独立に伴い内蔵化した。
+_PROXY_DATA_DIR = pathlib.Path(__file__).with_name("proxy_data")
+
+
+def _load_proxy_list(gh_key: str) -> list:
+    try:
+        return json.loads((_PROXY_DATA_DIR / f"{gh_key}.json").read_text(encoding="utf-8"))
+    except Exception:
+        return []
 
 # サービス定義: slug → 表示名・画像・GitHubキー・説明
 SERVICES = {
@@ -20,7 +35,12 @@ SERVICES = {
     "utopia":       {"name": "Utopia",       "image": "/photo/proxy/utopia.png",       "gh": "utopia",       "desc": "使いやすさに定評のあるプロキシサービス。複数のインスタンスリンクを掲載しているので、状況に応じて切り替えてご利用ください。"},
 }
 
-GH_BASE = "https://raw.githubusercontent.com/kuru-bana/Link-list/main/proxy/"
+@router.get("/api/proxy-list/{slug}")
+async def proxy_list(slug: str):
+    service = SERVICES.get(slug)
+    if not service:
+        return JSONResponse({"error": "unknown service"}, status_code=404)
+    return JSONResponse(_load_proxy_list(service["gh"]))
 
 
 @router.get("/tool/proxy")
@@ -33,11 +53,10 @@ async def proxy_detail(request: Request, slug: str):
     service = SERVICES.get(slug)
     if not service:
         return RedirectResponse(url="/tool/proxy")
-    gh_url = GH_BASE + service["gh"] + ".json"
     return templates.TemplateResponse(request, "tool/proxy/detail.html", {
         "slug": slug,
         "service": service,
-        "gh_url": gh_url,
+        "gh_url": f"/api/proxy-list/{slug}",
     })
 
 
@@ -46,10 +65,9 @@ async def proxy_embed(request: Request, slug: str, u: str = ""):
     service = SERVICES.get(slug)
     if not service:
         return RedirectResponse(url="/tool/proxy")
-    gh_url = GH_BASE + service["gh"] + ".json"
     return templates.TemplateResponse(request, "tool/proxy/embed.html", {
         "slug": slug,
         "service": service,
-        "gh_url": gh_url,
+        "gh_url": f"/api/proxy-list/{slug}",
         "initial_url": u,
     })

@@ -3,10 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>{% block title %}Choco-tube-plus{% endblock %}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap">
+  <title>{% block title %}abehiroshi-cheap{% endblock %}</title>
   <link rel="stylesheet" href="/static/css/default/base.css?v={{ static_ver }}" />
   <link rel="stylesheet" href="/static/css/default/global.css?v={{ static_ver }}" />
   <link rel="stylesheet" href="/static/css/default/search.css?v={{ static_ver }}" />
@@ -43,7 +40,7 @@
   <aside id="appSidebar" class="app-sidebar">
     <div class="sidebar-header">
       <a href="/" class="sidebar-logo">
-        <span class="logo-inv">Choco</span><span class="logo-tube">-tube-plus</span>
+        <span class="logo-name">abehiroshi-cheap</span>
       </a>
       <button id="sidebarClose" class="sidebar-close-btn" aria-label="閉じる">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="20" height="20"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -103,7 +100,7 @@
         <span class="hamburger-line"></span>
       </button>
       <a href="/" class="logo">
-        <span class="logo-inv">Choco</span><span class="logo-tube">-tube-plus</span><span class="logo-ver" id="logoVer"></span>
+        <span class="logo-name">abehiroshi-cheap</span><span class="logo-ver" id="logoVer"></span>
       </a>
       <div class="search-wrapper">
         <form class="search-form" id="searchForm">
@@ -289,7 +286,7 @@
       const THEME_ORDER = ['default', 'pro', 'midnight', 'light'];
       const THEME_LABELS = { default: 'Default', pro: 'Pro', midnight: 'Midnight', light: 'Light' };
       const VER = '{{ static_ver }}';
-      const BG = { pro: '#1a0e08', default: '#050914', midnight: '#070818', light: '#e8ecf4' };
+      const BG = { pro: '#1a0e08', default: '#f4f4f2', midnight: '#070818', light: '#e8ecf4' };
 
       const current = localStorage.getItem('ui-theme') || 'default';
       label.textContent = THEME_LABELS[current] || 'Default';

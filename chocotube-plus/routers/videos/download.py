@@ -2,7 +2,7 @@ from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 router = APIRouter()
 
@@ -29,6 +29,11 @@ def _host_allowed(url: str) -> bool:
 async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default="")):
     if not _host_allowed(url):
         return JSONResponse({"error": "host not allowed"}, status_code=400)
+    if via != "pc":
+        # 帯域削減: 動画バイト列をこのサーバー経由で中継しない。
+        # ブラウザが供給元（googlevideo / ytimg）から直接取得する。
+        # サーバー中継が残るのは via=pc（自宅PC中継）だけ。
+        return RedirectResponse(url=url, status_code=302)
     targets = [url]
     if via == "pc":
         # The browser never talks to the PC directly: ts.net is blocked by

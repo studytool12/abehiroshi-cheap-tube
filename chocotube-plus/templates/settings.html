@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}設定 — Choco-tube-plus{% endblock %}
+{% block title %}設定 — abehiroshi-cheap{% endblock %}
 {% block body_class %}page-settings{% endblock %}
 {% set active = "settings" %}
 {% block content %}
@@ -37,8 +37,8 @@
           </div>
           <select class="settings-select" id="thumbnailModeSelect">
             <option value="proxy">プロキシ（wsrv.nl 経由・デフォルト）</option>
-            <option value="server">サーバー処理（このサーバー経由）</option>
-            <option value="base64">Base64 埋め込み（データ URI）</option>
+            <option value="server">直接表示（サムネイル元から直接取得）</option>
+            <option value="base64">直接表示（同上・旧設定との互換用）</option>
           </select>
         </div>
 

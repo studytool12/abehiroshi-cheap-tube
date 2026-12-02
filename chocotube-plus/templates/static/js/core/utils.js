@@ -126,8 +126,9 @@ function wsrv(url, w) {
       ? `https://wsrv.nl/?url=${encoded}&w=${w}&output=webp`
       : `https://wsrv.nl/?url=${encoded}&output=webp`;
   }
-  const encoded = encodeURIComponent(url);
-  return w ? `/api/thumb?url=${encoded}&w=${w}` : `/api/thumb?url=${encoded}`;
+  /* abehiroshi-cheap: サーバー帯域削減のため /api/thumb 中継は使わず
+     サムネイル元（ytimg 等）からブラウザが直接取得する */
+  return url;
 }
 
 const _b64Cache = new Map();

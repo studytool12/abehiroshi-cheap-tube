@@ -20,10 +20,9 @@ from routers.tool import proxy as tool_proxy
 
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
-CF_WORKER_URL = "https://api-nemu.myproxy0108.workers.dev"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
-_PUBLIC_EXACT = {"/login", "/api/login", "/forgot", "/api/quiz-login", "/whats", "/version"}
+_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version"}
 _PUBLIC_PREFIX = ("/static/", "/photo/", "/proxy/", "/thumb/")
 
 
@@ -90,11 +89,28 @@ async def spa_fallback(full_path: str):
 class StaticCacheMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         response = await call_next(request)
-        if request.url.path.startswith("/static/"):
+        path = request.url.path
+        if path.startswith("/static/"):
+            # URLにコンテンツハッシュ（?v=）が付くため長期キャッシュ可。
+            # 再取得を減らして Render の外向き帯域を節約する。
+            response.headers["Cache-Control"] = "public, max-age=2592000, immutable"
+        elif path.startswith("/photo/"):
             response.headers["Cache-Control"] = "public, max-age=86400"
+        return response
+
+
+class SecurityHeadersMiddleware(BaseHTTPMiddleware):
+    """他サイトからの埋め込み（iframe）で表示されないようにする。"""
+
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
 
 app.add_middleware(AuthMiddleware)
 app.add_middleware(StaticCacheMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=500)

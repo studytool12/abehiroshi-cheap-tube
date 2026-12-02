@@ -1,112 +1,131 @@
 import asyncio
+import json
+import os
+import pathlib
 import time
 
 import httpx
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
-from core import get_client
+from core import APP_VERSION, DISPLAY_NAME, get_client
 
 router = APIRouter()
 
 
 @router.get("/whats")
 async def whats():
-    return {"name": "choco-tube-plus"}
+    return {"name": DISPLAY_NAME}
 
 
 @router.get("/version")
 async def version():
-    return {"ver": "1.48"}
+    return {"ver": APP_VERSION}
 
 
-# ── Link list status ──────────────────────────────────────────────────────────
+# ── Choco chat (内蔵データ) ───────────────────────────────────────────────────
+# かつては本家リポジトリ（kuru-bana/choco-chat-tool）から最新URLと利用規約を
+# 取得していた。独立に伴い、最終時点の内容をアプリ内に内蔵して返す。
 
-_LINKLIST_URL = "https://raw.githubusercontent.com/kuru-bana/Link-list/refs/heads/main/choco-tube-plus.json"
+_CHAT_SERVER_URL = "https://choco-chats-production.up.railway.app"
+_TOS_PATH = pathlib.Path(__file__).with_name("chat_tos.json")
 
 
-async def _check_one(url: str) -> dict:
-    base = url.rstrip("/")
+def _load_tos() -> dict:
     try:
-        client = await get_client()
-        r = await client.get(f"{base}/version", timeout=8)
-        if r.status_code == 200:
-            data = r.json()
-            return {"url": base, "ver": data.get("ver", "?"), "online": True}
-        return {"url": base, "ver": None, "online": False}
+        return json.loads(_TOS_PATH.read_text(encoding="utf-8"))
     except Exception:
-        return {"url": base, "ver": None, "online": False}
+        return {"lastUpdated": "", "blocks": []}
 
 
-@router.get("/api/linklist-status")
-async def linklist_status():
-    try:
-        client = await get_client()
-        r = await client.get(_LINKLIST_URL, timeout=10)
-        r.raise_for_status()
-        urls = r.json()
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=502)
-    results = await asyncio.gather(*[_check_one(u) for u in urls])
-    return list(results)
-
-
-# ── Choco chat ────────────────────────────────────────────────────────────────
-
-_CHOCO_CHAT_CACHE: dict = {}
-_CHOCO_CHAT_TTL = 30 * 60
-
-
-_TOS_URL = "https://raw.githubusercontent.com/kuru-bana/choco-chat-tool/refs/heads/main/tos.json"
-_TOS_FALLBACK_URL = "https://cdn.jsdelivr.net/gh/kuru-bana/choco-chat-tool@main/tos.json"
-_TOS_CACHE: dict = {}
-_TOS_TTL = 30 * 60
-
-
-async def _fetch_tos_direct(url: str):
-    client = await get_client()
-    resp = await client.get(url, timeout=10)
-    resp.raise_for_status()
-    return resp.json()
+_TOS_DATA = _load_tos()
 
 
 @router.get("/api/tos")
 async def api_tos():
-    now = time.time()
-    cached = _TOS_CACHE.get("data")
-    if cached and now - cached["time"] < _TOS_TTL:
-        return JSONResponse(cached["json"])
-    try:
-        data = await _fetch_tos_direct(_TOS_URL)
-        _TOS_CACHE["data"] = {"json": data, "time": now}
-        return JSONResponse(data)
-    except Exception:
-        try:
-            data = await _fetch_tos_direct(_TOS_FALLBACK_URL)
-            _TOS_CACHE["data"] = {"json": data, "time": now}
-            return JSONResponse(data)
-        except Exception as e:
-            if cached:
-                return JSONResponse(cached["json"])
-            return JSONResponse({"error": str(e)}, status_code=502)
+    return JSONResponse(_TOS_DATA)
 
 
 @router.get("/choco-chat-new")
 async def choco_chat_new():
-    now = time.time()
-    cached = _CHOCO_CHAT_CACHE.get("data")
-    if cached and now - cached["time"] < _CHOCO_CHAT_TTL:
-        return JSONResponse(cached["json"])
+    return JSONResponse({"url": _CHAT_SERVER_URL})
+
+
+# ── Backend status ────────────────────────────────────────────────────────────
+# 概要ページの「接続状態」表示用。companion / Worker API / Invidious の
+# 到達性をサーバー側で確認する。結果は3分キャッシュし、確認自体も
+# 短いタイムアウトで打ち切るため、表示側は非同期に読み込む前提。
+
+_STATUS_CACHE = {"time": 0.0, "data": None}
+_STATUS_TTL = 180
+
+
+async def _probe(url: str, method: str = "GET") -> bool:
     try:
         client = await get_client()
-        resp = await client.get(
-            "https://raw.githubusercontent.com/kuru-bana/choco-chat-tool/refs/heads/main/url.json"
+        resp = await client.request(method, url, timeout=httpx.Timeout(5.0))
+        return resp.status_code < 500
+    except Exception:
+        return False
+
+
+async def _collect_backend_status() -> dict:
+    results = {}
+
+    comp_bases = [
+        b.rstrip("/")
+        for b in (
+            os.environ.get("COMPANION_BASE_URL", ""),
+            os.environ.get("COMPANION_BASE_URL2", ""),
         )
-        resp.raise_for_status()
-        data = resp.json()
-        _CHOCO_CHAT_CACHE["data"] = {"json": data, "time": now}
-        return JSONResponse(data)
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=502)
+        if b.strip()
+    ]
+    if comp_bases:
+        probes = await asyncio.gather(*[_probe(base + "/") for base in comp_bases])
+        results["companion"] = {
+            "configured": True,
+            "ok": any(probes),
+            "detail": f"{sum(probes)}/{len(probes)} ホスト到達可",
+        }
+    else:
+        results["companion"] = {
+            "configured": False,
+            "ok": False,
+            "detail": "外部ホスト未設定（内蔵companionは本番環境では利用不可）",
+        }
+
+    worker_base = os.environ.get("WORKER_API_BASE_URL", "").strip().rstrip("/")
+    if worker_base:
+        ok = await _probe(f"{worker_base}/api/v1/trending")
+        results["worker"] = {
+            "configured": True,
+            "ok": ok,
+            "detail": "到達可" if ok else "到達不可",
+        }
+    else:
+        results["worker"] = {
+            "configured": False,
+            "ok": False,
+            "detail": "WORKER_API_BASE_URL 未設定",
+        }
+
+    ritoge_ok = await _probe("https://invidious.ritoge.com/api/v1/stats")
+    results["invidious"] = {
+        "configured": True,
+        "ok": ritoge_ok,
+        "detail": "invidious.ritoge.com " + ("到達可" if ritoge_ok else "到達不可"),
+    }
+
+    return {"backends": results, "checked_at": int(time.time())}
 
 
+@router.get("/api/backend-status")
+async def backend_status():
+    now = time.time()
+    cached = _STATUS_CACHE["data"]
+    if cached is not None and now - _STATUS_CACHE["time"] < _STATUS_TTL:
+        return cached
+    data = await _collect_backend_status()
+    _STATUS_CACHE["data"] = data
+    _STATUS_CACHE["time"] = now
+    return data

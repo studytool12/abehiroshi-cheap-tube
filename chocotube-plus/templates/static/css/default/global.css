@@ -1386,3 +1386,15 @@ main {
   transform: translateX(-50%) translateY(0);
 }
 
+/* ── abehiroshi-cheap flat redesign ─────────────────────────────
+   標準テーマは影・発光・グラデーションを排し、薄い境界線と
+   システムフォントで軽く表示する。 */
+*, *::before, *::after { box-shadow: none !important; text-shadow: none !important; }
+.logo-name { color: var(--text); font-weight: 700; letter-spacing: .01em; }
+.logo-inv { background: none; color: var(--accent); -webkit-text-fill-color: currentColor; }
+.logo-tube { color: var(--text); }
+.search-btn, .home-search-btn, .recommend-empty-btn { background: var(--accent) !important; }
+.category-tab.active { background: var(--accent) !important; }
+.badge-live { background: var(--pink) !important; }
+.access-panel { background: var(--surface) !important; border: 1px solid var(--border); color: var(--text); }
+.thumb-wrap { background: var(--surface2) !important; }

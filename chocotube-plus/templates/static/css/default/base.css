@@ -2,26 +2,29 @@
 [hidden] { display: none !important; }
 
 :root {
-  --bg: #050914;
-  --surface: rgba(13, 8, 40, 0.82);
-  --surface2: rgba(22, 14, 58, 0.9);
-  --border: rgba(139, 92, 246, 0.22);
-  --border-glow: rgba(139, 92, 246, 0.55);
-  --accent: #7c3aed;
-  --accent-bright: #a78bfa;
-  --cyan: #06b6d4;
-  --pink: #ec4899;
-  --text: #e2e8f0;
-  --muted: #94a3b8;
-  --card-bg: rgba(9, 5, 28, 0.72);
-  --glow-purple: rgba(124, 58, 237, 0.45);
-  --glow-cyan: rgba(6, 182, 212, 0.35);
-  --skeleton-base: rgba(22, 14, 58, 0.9);
-  --skeleton-shine: rgba(45, 28, 100, 0.9);
-  --accent-rgb: 124, 58, 237;
-  --accent2-rgb: 139, 92, 246;
-  --cyan-rgb: 6, 182, 212;
-  --accent-glow-rgb: 167, 139, 250;
+  /* abehiroshi-cheap 標準テーマ: 軽量・シンプル（白基調・装飾最小限） */
+  --bg: #fdfdfd;
+  --surface: #ffffff;
+  --surface2: #f4f4f4;
+  --border: #cccccc;
+  --border-glow: #999999;
+  --accent: #0066cc;
+  --accent-bright: #004fa3;
+  --cyan: #00707c;
+  --pink: #c2185b;
+  --text: #111111;
+  --muted: #595959;
+  --card-bg: #ffffff;
+  --glow: rgba(0, 0, 0, 0);
+  --glow-purple: rgba(0, 0, 0, 0);
+  --glow-cyan: rgba(0, 0, 0, 0);
+  --glow-pink: rgba(0, 0, 0, 0);
+  --skeleton-base: #eeeeee;
+  --skeleton-shine: #f8f8f8;
+  --accent-rgb: 0, 102, 204;
+  --accent2-rgb: 0, 79, 163;
+  --cyan-rgb: 0, 112, 124;
+  --accent-glow-rgb: 0, 102, 204;
 }
 
 html { scroll-behavior: smooth; }
@@ -82,3 +85,12 @@ body {
   border-color: rgba(210,140,70,0.7);
 }
 
+/* ── alias vars (abehiroshi-cheap): about/contact 等が参照する変数を各テーマの実変数へ割り当てる ── */
+:root {
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --accent-color: var(--accent);
+  --accent-secondary: var(--accent-bright);
+  --card-border: var(--border);
+  --bg-secondary: var(--surface2);
+}

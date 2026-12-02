@@ -32,7 +32,12 @@ _sanitize_proxy_env()
 
 APP_NAME = "choco-tube-plus"
 
-INVIDIOUS_LIST_URL = "https://raw.githubusercontent.com/kuru-bana/yt-data/refs/heads/main/list/injidious.json"
+# 表示専用のブランド名・バージョン（abehiroshi-cheap として独立）。
+# APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
+# 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
+DISPLAY_NAME = "abehiroshi-cheap"
+APP_VERSION = "1.0"
+
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
 # 取得できた一覧にも合成する。
@@ -55,9 +60,9 @@ FALLBACK_INSTANCES = [
 INNERTUBE_BASE = "https://choco-youtube-js.onrender.com"
 CACHE_TTL = 5 * 60
 
-KEEPALIVE_TARGETS = [
-    f"{INNERTUBE_BASE}/version",
-]
+# 外部サービスへの定期 ping は行わない（本家依存の解除＋帯域削減）。
+# _periodic_keepalive は自サービス（/whats）だけを叩く。
+KEEPALIVE_TARGETS = []
 
 # ── HTTP client ───────────────────────────────────────────────────────────────
 
@@ -97,37 +102,6 @@ async def _periodic_keepalive():
             except Exception:
                 pass
         await asyncio.sleep(10 * 60)
-
-
-LINKUP_JSON_URL = "https://raw.githubusercontent.com/kuru-bana/Choco-Tube-Plus/main/linkup.json"
-
-
-async def _fetch_linkup_bases() -> list[str]:
-    """GitHub rawのlinkup.jsonからAPIベースURLリストを取得する。"""
-    try:
-        client = await get_client()
-        resp = await client.get(LINKUP_JSON_URL, timeout=10)
-        text = resp.text
-        # URLを正規表現で抽出（JSONが不正形式でも対応）
-        bases = re.findall(r'https?://[^\s\],\'"]+', text)
-        return [b.rstrip("/") for b in bases if b]
-    except Exception:
-        return []
-
-
-async def _ping_keepalive(self_url: str):
-    """linkup.jsonのAPIを順番に試し、成功したら終了する。"""
-    bases = await _fetch_linkup_bases()
-    if not bases:
-        return
-    for base in bases:
-        try:
-            client = await get_client()
-            resp = await client.get(f"{base}/url={self_url}", timeout=15)
-            if resp.status_code < 500:
-                return
-        except Exception:
-            continue
 
 
 # ── Templates ─────────────────────────────────────────────────────────────────
@@ -204,23 +178,17 @@ async def _fetch_registry_instances() -> list:
 
 
 async def _fetch_invidious_list() -> list:
-    """injidious.json（シンプルなURLリスト）をキャッシュ付きで取得する。"""
+    """インスタンス一覧をキャッシュ付きで取得する。
+
+    かつては本家リポジトリの injidious.json を取得していたが、独立に伴い
+    公式レジストリ（api.invidious.io）と内蔵フォールバックのみを使う。
+    """
     now = time.time()
     cached = category_cache.get(_INVIDIOUS_LIST_KEY)
     if cached and now - cached["time"] < CACHE_TTL:
         return cached["instances"]
-    try:
-        client = await get_client()
-        resp = await client.get(INVIDIOUS_LIST_URL, timeout=10)
-        resp.raise_for_status()
-        instances = resp.json()
-        if not isinstance(instances, list):
-            instances = []
-    except Exception:
-        if cached:
-            return cached["instances"]
-        instances = []
-    # 取得できた一覧に、公式レジストリと動作確認済みフォールバックを合成する。
+    instances = []
+    # 公式レジストリと動作確認済みフォールバックを合成する。
     # インスタンスは入れ替わりが激しいため、複数ソースを束ねて母数を確保し、
     # 一覧の取得失敗・空振りでも探索系（trending/search 等）が全滅しないようにする
     registry = await _fetch_registry_instances()
