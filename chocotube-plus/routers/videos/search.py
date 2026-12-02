@@ -1,5 +1,8 @@
+import os
 import random
+import re
 import time
+from datetime import datetime, timezone
 
 import httpx
 from fastapi import APIRouter, Query
@@ -159,6 +162,142 @@ async def api_piped_search(
     return JSONResponse({"error": str(last_err or "all piped instances failed")}, status_code=502)
 
 
+# ── YouTube Data API v3 search ────────────────────────────────────────────────
+# Enabled only when the YOUTUBE_API_KEY env var is set. Quota strategy:
+# search.list costs 100 units, videos.list costs 1 unit, and identical
+# queries are cached for 3 hours, so the free 10,000 units/day is ample
+# for personal use. Any failure (including quota) returns an error so the
+# frontend falls back to Invidious / Piped as before.
+
+_YTAPI_CACHE: dict = {}
+_YTAPI_TTL = 3 * 60 * 60
+_YTAPI_MAX = 300
+_YTAPI_BASE = "https://www.googleapis.com/youtube/v3"
+
+_DURATION_RE = re.compile(r"^P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$")
+
+
+def _parse_duration(iso: str) -> int:
+    m = _DURATION_RE.match(iso or "")
+    if not m:
+        return 0
+    days, hours, minutes, seconds = (int(g) if g else 0 for g in m.groups())
+    return days * 86400 + hours * 3600 + minutes * 60 + seconds
+
+
+def _parse_published(text: str) -> int:
+    try:
+        dt = datetime.fromisoformat((text or "").replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+    except Exception:
+        return 0
+
+
+@router.get("/api/ytapi-search")
+async def api_ytapi_search(
+    q: str = Query(...),
+    nextpage: str | None = Query(default=None),
+):
+    api_key = os.environ.get("YOUTUBE_API_KEY", "").strip()
+    if not api_key:
+        return JSONResponse({"error": "ytapi not configured"}, status_code=503)
+
+    cache_key = f"ytapi:{q}:{nextpage or ''}"
+    now = time.time()
+    cached = _YTAPI_CACHE.get(cache_key)
+    if cached and now - cached["time"] < _YTAPI_TTL:
+        return JSONResponse(cached["data"])
+
+    client = await get_client()
+    try:
+        params: dict = {
+            "part": "snippet",
+            "type": "video",
+            "maxResults": 20,
+            "q": q,
+            "regionCode": "JP",
+            "key": api_key,
+        }
+        if nextpage:
+            params["pageToken"] = nextpage
+        resp = await client.get(
+            f"{_YTAPI_BASE}/search", params=params, timeout=httpx.Timeout(10.0)
+        )
+        if not resp.is_success:
+            return JSONResponse(
+                {"error": f"ytapi search HTTP {resp.status_code}"}, status_code=502
+            )
+        raw = resp.json()
+        items = raw.get("items", [])
+        video_ids = [
+            it["id"]["videoId"]
+            for it in items
+            if it.get("id", {}).get("videoId")
+        ]
+        details: dict = {}
+        if video_ids:
+            resp2 = await client.get(
+                f"{_YTAPI_BASE}/videos",
+                params={
+                    "part": "contentDetails,statistics",
+                    "id": ",".join(video_ids),
+                    "key": api_key,
+                },
+                timeout=httpx.Timeout(10.0),
+            )
+            if resp2.is_success:
+                for v in resp2.json().get("items", []):
+                    details[v.get("id", "")] = v
+        results = []
+        for it in items:
+            vid = it.get("id", {}).get("videoId")
+            if not vid:
+                continue
+            sn = it.get("snippet", {}) or {}
+            det = details.get(vid, {})
+            thumb = (
+                (sn.get("thumbnails", {}) or {}).get("medium", {}) or {}
+            ).get("url", "")
+            channel_id = sn.get("channelId", "") or ""
+            results.append(
+                {
+                    "type": "video",
+                    "videoId": vid,
+                    "title": sn.get("title", ""),
+                    "author": sn.get("channelTitle", ""),
+                    "authorId": channel_id,
+                    "authorUrl": f"/channel/{channel_id}" if channel_id else "",
+                    "lengthSeconds": _parse_duration(
+                        (det.get("contentDetails", {}) or {}).get("duration", "")
+                    ),
+                    "viewCount": int(
+                        (det.get("statistics", {}) or {}).get("viewCount", 0) or 0
+                    ),
+                    "published": _parse_published(sn.get("publishedAt", "")),
+                    "videoThumbnails": (
+                        [{"quality": "medium", "url": thumb}] if thumb else []
+                    ),
+                    "description": sn.get("description", "") or "",
+                    "_source": "ytapi",
+                }
+            )
+        data = {
+            "results": results,
+            "nextpage": raw.get("nextPageToken"),
+            "_source": "ytapi",
+        }
+        if results:
+            if len(_YTAPI_CACHE) >= _YTAPI_MAX:
+                oldest = min(_YTAPI_CACHE, key=lambda k: _YTAPI_CACHE[k]["time"])
+                _YTAPI_CACHE.pop(oldest, None)
+            _YTAPI_CACHE[cache_key] = {"data": data, "time": time.time()}
+        return JSONResponse(data)
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=502)
+
+
 # ── YouTubei.js search ────────────────────────────────────────────────────────
 
 _YJ_INSTANCES = [
@@ -266,6 +405,27 @@ async def api_piped_suggestions(q: str = Query(...)):
     cached = _SUGGEST_CACHE.get(q)
     if cached and now - cached["time"] < _SUGGEST_TTL:
         return JSONResponse(cached["data"])
+
+    # Google Suggest (no API key required) is far more stable than the
+    # public Piped instances, so try it first and keep Piped as fallback.
+    try:
+        client = await get_client()
+        resp = await client.get(
+            "https://suggestqueries.google.com/complete/search",
+            params={"client": "firefox", "ds": "yt", "q": q},
+            timeout=httpx.Timeout(5.0),
+        )
+        if resp.is_success:
+            raw = resp.json()
+            if isinstance(raw, list) and len(raw) > 1 and isinstance(raw[1], list):
+                result = {"suggestions": [str(s) for s in raw[1]]}
+                if len(_SUGGEST_CACHE) >= _SUGGEST_MAX:
+                    oldest = min(_SUGGEST_CACHE, key=lambda k: _SUGGEST_CACHE[k]["time"])
+                    _SUGGEST_CACHE.pop(oldest, None)
+                _SUGGEST_CACHE[q] = {"data": result, "time": time.time()}
+                return JSONResponse(result)
+    except Exception:
+        pass
 
     instances = await _get_piped_instances("suggestions")
     client = await get_client()

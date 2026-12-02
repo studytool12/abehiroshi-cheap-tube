@@ -6,6 +6,7 @@ let isLoading = false;
 let seenVideoIds = new Set();
 let currentSource = 'invidious';
 let pipedNextpages = {};
+let ytapiNextpages = {};
 
 let allShortsFound = [];
 let shortsSeenIds = new Set();
@@ -43,6 +44,13 @@ function buildPipedApiPath(filters) {
   return `/api/piped-search?${p.toString()}`;
 }
 
+function buildYtApiPath(filters) {
+  const p = new URLSearchParams();
+  if (filters.q) p.set('q', filters.q);
+  if (filters.nextpage) p.set('nextpage', filters.nextpage);
+  return `/api/ytapi-search?${p.toString()}`;
+}
+
 function switchSourceUI(source) {
   if (currentSource === source) return;
   currentSource = source;
@@ -53,7 +61,7 @@ function switchSourceUI(source) {
 function setSourceBadge(source) {
   let badge = document.getElementById('searchSourceBadge');
   if (!badge) return;
-  badge.textContent = source === 'piped' ? 'Piped' : 'Invidious';
+  badge.textContent = source === 'piped' ? 'Piped' : (source === 'ytapi' ? 'YouTube API' : 'Invidious');
   badge.className = `search-source-badge source-${source}`;
   badge.hidden = false;
 }
@@ -493,6 +501,7 @@ async function doSearch(resetPage = false) {
     shortsAutoGen++;
     currentSearchQuery = q;
     pipedNextpages = {};
+    ytapiNextpages = {};
     shortsSourcesUsed = [];
     const section = document.getElementById('shortsSection');
     if (section) { section.innerHTML = ''; section.hidden = true; }
@@ -538,6 +547,27 @@ async function doSearch(resetPage = false) {
     let raw = null;
     let usedSource = 'invidious';
 
+    // YouTube Data API v3 is quota-based and immune to instance outages,
+    // so try it first for plain keyword searches (it ignores the
+    // Invidious-only filters, hence the defaults check). Any failure
+    // (including "not configured") falls through to Invidious / Piped.
+    const filtersAreDefault = (!filters.sort_by || filters.sort_by === 'relevance')
+      && !filters.date && !filters.duration
+      && (!filters.type || filters.type === 'all' || filters.type === 'video')
+      && !filters.features;
+    if (filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
+      try {
+        const ytFilters = { q, nextpage: currentPage > 1 ? (ytapiNextpages[currentPage] || null) : null };
+        const resp = await fetch(buildYtApiPath(ytFilters), { signal: AbortSignal.timeout(12000) });
+        if (!resp.ok) throw new Error(`YTAPI HTTP ${resp.status}`);
+        const ytData = await resp.json();
+        if (ytData.error) throw new Error(ytData.error);
+        if (ytData.results && ytData.results.length) { raw = ytData; usedSource = 'ytapi'; }
+      } catch (ytErr) {
+        console.warn('[Search] YouTube API failed, falling back:', ytErr);
+      }
+    }
+
     const searchOrder = (typeof getSettings === 'function') ? (getSettings().searchSourceOrder || 'inv-piped') : 'inv-piped';
     // page 2+ navigation → stay on currentSource for Piped nextpage token continuity
     // page 1 (initial load, new search, filter change) → always use setting
@@ -545,7 +575,7 @@ async function doSearch(resetPage = false) {
       ? currentSource
       : (searchOrder === 'piped-inv' ? 'piped' : 'invidious');
 
-    if (primarySource === 'piped') {
+    if (!raw && primarySource === 'piped') {
       try {
         const pipedFilters = getPipedFilters();
         const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
@@ -561,7 +591,7 @@ async function doSearch(resetPage = false) {
         } catch (_) {}
         if (!raw) throw pipedErr;
       }
-    } else {
+    } else if (!raw) {
       try {
         raw = await fetchMain(buildApiPath(filters));
         usedSource = 'invidious';
@@ -584,6 +614,10 @@ async function doSearch(resetPage = false) {
 
     if (usedSource === 'piped' && raw.nextpage) {
       pipedNextpages[currentPage + 1] = raw.nextpage;
+    }
+
+    if (usedSource === 'ytapi' && raw.nextpage) {
+      ytapiNextpages[currentPage + 1] = raw.nextpage;
     }
 
     const allResults = Array.isArray(raw) ? raw : (raw.results || []);
