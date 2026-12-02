@@ -14,6 +14,16 @@ function initHeaderSearch(options) {
 
   if (!searchInput || !form) return;
 
+  // 「/」キーでヘッダー検索にフォーカス（YouTube と同じ操作感）
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    e.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  });
+
   let suggestTimer = null;
 
   function decodeHtml(str) {

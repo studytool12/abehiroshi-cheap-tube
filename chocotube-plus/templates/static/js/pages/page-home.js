@@ -102,6 +102,12 @@
       window.location.href = buildSearchUrl({ q });
     });
 
+    // 開いてすぐ検索できるように自動フォーカス（マウス/キーボード環境のみ。
+    // タッチ環境ではキーボードが飛び出さないようにしない）
+    if (window.matchMedia && window.matchMedia('(pointer: fine)').matches) {
+      input.focus();
+    }
+
     input.addEventListener('input', () => {
       clearTimeout(timer);
       const q = input.value.trim();

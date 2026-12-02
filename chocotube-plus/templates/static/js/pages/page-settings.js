@@ -49,6 +49,7 @@ function initSettings() {
   const toast                 = document.getElementById('savedToast');
 
   const thumbnailModeSelect   = document.getElementById('thumbnailModeSelect');
+  const streamSourceSelect    = document.getElementById('streamSourceSelect');
 
   const searchRegionSelect    = document.getElementById('searchRegionSelect');
   const searchSortSelect      = document.getElementById('searchSortSelect');
@@ -68,6 +69,7 @@ function initSettings() {
   volumeSlider.value           = String(settings.defaultVolume ?? 100);
   volumeValue.textContent      = `${settings.defaultVolume ?? 100}%`;
   thumbnailModeSelect.value    = settings.thumbnailMode || 'proxy';
+  if (streamSourceSelect) streamSourceSelect.value = settings.streamSource || 'companion';
 
   searchRegionSelect.value    = settings.searchRegion   || 'JP';
   searchSortSelect.value      = settings.searchSort     || 'relevance';
@@ -107,6 +109,7 @@ function initSettings() {
       savePosition:    savePositionToggle.checked,
       defaultVolume:   parseInt(volumeSlider.value, 10),
       thumbnailMode:   thumbnailModeSelect.value,
+      streamSource:    streamSourceSelect ? streamSourceSelect.value : (getSettings().streamSource || 'companion'),
     });
     showToast();
   }
@@ -150,6 +153,7 @@ function initSettings() {
   autoplayToggle.addEventListener('change', persistPlayback);
   savePositionToggle.addEventListener('change', persistPlayback);
   thumbnailModeSelect.addEventListener('change', persistPlayback);
+  if (streamSourceSelect) streamSourceSelect.addEventListener('change', persistPlayback);
 
   searchRegionSelect.addEventListener('change', persistSearch);
   searchSortSelect.addEventListener('change', persistSearch);
@@ -175,6 +179,7 @@ function initSettings() {
     volumeSlider.value           = String(def.defaultVolume);
     volumeValue.textContent      = `${def.defaultVolume}%`;
     thumbnailModeSelect.value    = def.thumbnailMode || 'proxy';
+    if (streamSourceSelect) streamSourceSelect.value = def.streamSource || 'companion';
     searchRegionSelect.value    = def.searchRegion   || 'JP';
     searchSortSelect.value      = def.searchSort     || 'relevance';
     searchDateSelect.value      = def.searchDate     || '';

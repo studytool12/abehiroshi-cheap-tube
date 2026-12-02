@@ -44,6 +44,21 @@
 
         <div class="settings-row">
           <div class="settings-row-info">
+            <div class="settings-row-label">標準のストリーム取得元</div>
+            <div class="settings-row-desc">動画を開いたときに最初に使う取得元（Bot認証が標準・失敗時は自動で切り替わります）</div>
+          </div>
+          <select class="settings-select" id="streamSourceSelect">
+            <option value="companion">Bot認証（Companion）</option>
+            <option value="auto">自動（並列）</option>
+            <option value="invidious">Invidious</option>
+            <option value="rapidapi">RapidAPI</option>
+            <option value="zernio">Zernio</option>
+            <option value="sia">Sia</option>
+          </select>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
             <div class="settings-row-label">デフォルト再生速度</div>
             <div class="settings-row-desc">動画を開いたときに自動的に適用される速度</div>
           </div>

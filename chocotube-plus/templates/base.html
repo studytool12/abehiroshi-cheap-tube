@@ -17,18 +17,19 @@
   <link rel="stylesheet" href="/static/css/default/shorts.css?v={{ static_ver }}" />
   <script>
     (function() {
+      var THEMES = ['pro', 'midnight', 'light'];
       var theme = localStorage.getItem('ui-theme') || 'default';
-      if (theme === 'pro') {
+      if (THEMES.indexOf(theme) !== -1) {
         var files = ['base','global','search','channel','watch','library','settings','shorts'];
         var ver = '{{ static_ver }}';
         files.forEach(function(f) {
           var el = document.createElement('link');
           el.rel = 'stylesheet';
-          el.href = '/static/css/pro/' + f + '.css?v=' + ver;
-          el.setAttribute('data-ui-pro', '1');
+          el.href = '/static/css/' + theme + '/' + f + '.css?v=' + ver;
+          el.setAttribute('data-ui-theme', theme);
           document.head.appendChild(el);
         });
-        document.documentElement.setAttribute('data-ui', 'pro');
+        document.documentElement.setAttribute('data-ui', theme);
       }
     })();
   </script>
@@ -284,12 +285,14 @@
       const label = document.getElementById('uiThemeLabel');
       if (!btn || !label) return;
 
-      const PRO_FILES = ['base','global','search','channel','watch','library','settings','shorts'];
+      const THEME_FILES = ['base','global','search','channel','watch','library','settings','shorts'];
+      const THEME_ORDER = ['default', 'pro', 'midnight', 'light'];
+      const THEME_LABELS = { default: 'Default', pro: 'Pro', midnight: 'Midnight', light: 'Light' };
       const VER = '{{ static_ver }}';
-      const BG = { pro: '#1a0e08', default: '#050914' };
+      const BG = { pro: '#1a0e08', default: '#050914', midnight: '#070818', light: '#e8ecf4' };
 
       const current = localStorage.getItem('ui-theme') || 'default';
-      label.textContent = current === 'pro' ? 'Pro' : 'Default';
+      label.textContent = THEME_LABELS[current] || 'Default';
       if (current === 'pro') btn.classList.add('ui-btn-pro');
 
       function applyTheme(theme) {
@@ -309,21 +312,21 @@
         }));
 
         setTimeout(function() {
-          if (theme === 'pro') {
-            PRO_FILES.forEach(function(f) {
+          document.querySelectorAll('link[data-ui-theme]').forEach(function(el) { el.remove(); });
+          if (theme !== 'default') {
+            THEME_FILES.forEach(function(f) {
               var el = document.createElement('link');
               el.rel = 'stylesheet';
-              el.href = '/static/css/pro/' + f + '.css?v=' + VER;
-              el.setAttribute('data-ui-pro', '1');
+              el.href = '/static/css/' + theme + '/' + f + '.css?v=' + VER;
+              el.setAttribute('data-ui-theme', theme);
               document.head.appendChild(el);
             });
-            document.documentElement.setAttribute('data-ui', 'pro');
+            document.documentElement.setAttribute('data-ui', theme);
           } else {
-            document.querySelectorAll('link[data-ui-pro]').forEach(function(el) { el.remove(); });
             document.documentElement.removeAttribute('data-ui');
           }
 
-          label.textContent = theme === 'pro' ? 'Pro' : 'Default';
+          label.textContent = THEME_LABELS[theme] || 'Default';
           if (theme === 'pro') btn.classList.add('ui-btn-pro');
           else btn.classList.remove('ui-btn-pro');
 
@@ -339,7 +342,9 @@
       }
 
       btn.addEventListener('click', function() {
-        const next = (localStorage.getItem('ui-theme') || 'default') === 'default' ? 'pro' : 'default';
+        const cur = localStorage.getItem('ui-theme') || 'default';
+        const idx = THEME_ORDER.indexOf(cur);
+        const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
         localStorage.setItem('ui-theme', next);
         applyTheme(next);
       });

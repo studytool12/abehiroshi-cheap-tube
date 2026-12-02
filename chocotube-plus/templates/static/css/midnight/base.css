@@ -1,0 +1,47 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+:root {
+  --bg: #070818;
+  --bg-deep: #04040e;
+  --surface: rgba(16, 20, 48, 0.85);
+  --surface2: rgba(24, 28, 68, 0.92);
+  --border: rgba(99, 140, 246, 0.25);
+  --border-glow: rgba(99, 140, 246, 0.55);
+  --accent: #4263eb;
+  --accent-bright: #91a7ff;
+  --cyan: #3bc9db;
+  --pink: #9775fa;
+  --cocoa: #1b2340;
+  --cream: #e8ecf8;
+  --text: #e8ecf8;
+  --muted: #8a94b8;
+  --card-bg: rgba(13, 16, 38, 0.78);
+  --glow-purple: rgba(66, 99, 235, 0.45);
+  --glow-cyan: rgba(59, 201, 219, 0.35);
+  --skeleton-base: rgba(24, 28, 68, 0.9);
+  --skeleton-shine: rgba(43, 50, 96, 0.9);
+  --gradient-choco: linear-gradient(135deg, #3b5bdb 0%, #748ffc 55%, #3bc9db 100%);
+  --gradient-mocha: linear-gradient(135deg, #1b2340, #3b5bdb 60%, #748ffc);
+  --shadow-soft: 0 10px 35px -10px rgba(0,0,0,0.6);
+  --shadow-glow: 0 0 25px rgba(66, 99, 235, 0.35), 0 8px 30px -10px rgba(0,0,0,0.7);
+  --accent-rgb: 66, 99, 235;
+  --accent2-rgb: 116, 143, 252;
+  --cyan-rgb: 59, 201, 219;
+  --accent-glow-rgb: 145, 167, 255;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background:
+    radial-gradient(1200px 700px at 10% -10%, rgba(66, 99, 235, 0.20), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(59, 201, 219, 0.12), transparent 65%),
+    radial-gradient(700px 500px at 50% 100%, rgba(151, 117, 250, 0.10), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+  color: var(--text);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
