@@ -388,6 +388,7 @@
 .search-source-badge.source-piped    { background: #e8f5e9; color: #2e7d32; border: 1px solid #a5d6a7; }
 .search-source-badge.source-invidious { background: #e3f2fd; color: #1565c0; border: 1px solid #90caf9; }
 .search-source-badge.source-youtubei { background: #fff3e0; color: #e65100; border: 1px solid #ffb74d; }
+.search-source-badge.source-worker   { background: #f3e5f5; color: #7b1fa2; border: 1px solid #ce93d8; }
 
 /* ===== RESPONSIVE ===== */
 @media (max-width: 700px) {

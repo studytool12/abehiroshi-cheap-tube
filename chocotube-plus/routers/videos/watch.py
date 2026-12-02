@@ -752,6 +752,72 @@ async def _fetch_piped_info(video_id: str) -> dict | None:
     return None
 
 
+def _worker_to_invidious_videoinfo(data: dict, video_id: str) -> dict:
+    """Worker /api/v1/videos/{id} レスポンスを Invidious 互換の形式に変換する。"""
+    related = []
+    for v in data.get("recommendedVideos") or []:
+        vid = v.get("videoId", "")
+        if not vid:
+            continue
+        v_thumbs = v.get("videoThumbnails") or (
+            [{"url": v["thumbnail"], "width": 0, "height": 0}]
+            if v.get("thumbnail")
+            else []
+        )
+        related.append({
+            "videoId": vid,
+            "title": v.get("title", ""),
+            "author": v.get("author", ""),
+            "authorId": v.get("authorId", ""),
+            "authorThumbnails": [],
+            "lengthSeconds": v.get("lengthSeconds", 0) or 0,
+            "viewCount": v.get("viewCount", 0) or 0,
+            "publishedText": v.get("publishedText", ""),
+            "videoThumbnails": v_thumbs,
+        })
+
+    author_id = data.get("authorId", "") or ""
+    return {
+        "videoId": video_id,
+        "title": data.get("title", ""),
+        "description": data.get("description", ""),
+        "descriptionHtml": data.get("descriptionHtml", ""),
+        "viewCount": data.get("viewCount", 0) or 0,
+        "likeCount": 0,
+        "publishedText": data.get("publishedText", ""),
+        "lengthSeconds": data.get("lengthSeconds", 0) or 0,
+        "author": data.get("author", ""),
+        "authorId": author_id,
+        "authorUrl": data.get("authorUrl", "")
+        or (f"/channel/{author_id}" if author_id else ""),
+        "authorThumbnails": data.get("authorThumbnails", []) or [],
+        "subCountText": data.get("subCountText", ""),
+        "subCount": 0,
+        "videoThumbnails": data.get("videoThumbnails", []) or [],
+        "recommendedVideos": related,
+        "_source": "worker",
+    }
+
+
+async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
+    """Worker API から動画情報を取得する。未設定・失敗時は None を返す。"""
+    base = os.environ.get("WORKER_API_BASE_URL", "").strip().rstrip("/")
+    if not base:
+        return None
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(12.0), follow_redirects=True
+        ) as cl:
+            r = await cl.get(f"{base}/api/v1/videos/{video_id}")
+            r.raise_for_status()
+            data = r.json()
+            if isinstance(data, dict) and not data.get("error") and data.get("title"):
+                return _worker_to_invidious_videoinfo(data, video_id)
+    except Exception:
+        pass
+    return None
+
+
 _VIDEOINFO_CACHE: dict = {}
 _VIDEOINFO_TTL = 180
 _VIDEOINFO_MAX = 300
@@ -806,6 +872,10 @@ async def api_video_info(video_id: str, nocache: bool = False):
 
         for task in pending:
             task.cancel()
+
+        if result is None:
+            # Invidious / Piped の両方が失敗した場合のみ Worker API を試す
+            result = await _fetch_worker_videoinfo(video_id)
 
         if result is not None:
             is_error = isinstance(result, dict) and result.get("error")

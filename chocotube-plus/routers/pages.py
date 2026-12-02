@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -7,6 +8,7 @@ from starlette.responses import RedirectResponse
 
 import core
 from core import templates
+from routers.links_data import CATEGORIES, DISTRIBUTION_LINKS, LINKS_CHECKED_DATE
 from routers.videos.watch import _EDU_PARAMS_CACHE
 
 HARDCODED_PASSWORD = "kouyou"
@@ -107,7 +109,50 @@ async def settings_page(request: Request):
 
 @router.get("/links")
 async def links_page(request: Request):
-    return templates.TemplateResponse(request, "links.html")
+    link_groups = [
+        {
+            "id": cat["id"],
+            "label": cat["label"],
+            "links": [link for link in DISTRIBUTION_LINKS if link["category"] == cat["id"]],
+        }
+        for cat in CATEGORIES
+    ]
+    return templates.TemplateResponse(
+        request,
+        "links.html",
+        {
+            "active": "links",
+            "link_groups": link_groups,
+            "links_checked_date": LINKS_CHECKED_DATE,
+        },
+    )
+
+
+_LINKS_STATUS_CACHE = {"time": 0.0, "data": None}
+_LINKS_STATUS_TTL = 6 * 3600
+
+
+async def _check_one_link(client, url: str) -> dict:
+    try:
+        async with client.stream("GET", url, timeout=8.0) as resp:
+            return {"alive": resp.status_code < 400, "status": resp.status_code}
+    except Exception:
+        return {"alive": False, "status": None}
+
+
+@router.get("/api/links-status")
+async def links_status():
+    now = time.time()
+    cached = _LINKS_STATUS_CACHE["data"]
+    if cached is not None and now - _LINKS_STATUS_CACHE["time"] < _LINKS_STATUS_TTL:
+        return cached
+    client = core.http_client
+    urls = [link["url"] for link in DISTRIBUTION_LINKS]
+    results = await asyncio.gather(*[_check_one_link(client, url) for url in urls])
+    data = {url: result for url, result in zip(urls, results)}
+    _LINKS_STATUS_CACHE["data"] = data
+    _LINKS_STATUS_CACHE["time"] = now
+    return data
 
 
 @router.get("/about")

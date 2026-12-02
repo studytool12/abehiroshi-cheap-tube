@@ -7,6 +7,7 @@ let seenVideoIds = new Set();
 let currentSource = 'invidious';
 let pipedNextpages = {};
 let ytapiNextpages = {};
+let workerNextpages = {};
 
 let allShortsFound = [];
 let shortsSeenIds = new Set();
@@ -51,6 +52,13 @@ function buildYtApiPath(filters) {
   return `/api/ytapi-search?${p.toString()}`;
 }
 
+function buildWorkerApiPath(filters) {
+  const p = new URLSearchParams();
+  if (filters.q) p.set('q', filters.q);
+  if (filters.nextpage) p.set('nextpage', filters.nextpage);
+  return `/api/worker-search?${p.toString()}`;
+}
+
 function switchSourceUI(source) {
   if (currentSource === source) return;
   currentSource = source;
@@ -61,7 +69,7 @@ function switchSourceUI(source) {
 function setSourceBadge(source) {
   let badge = document.getElementById('searchSourceBadge');
   if (!badge) return;
-  badge.textContent = source === 'piped' ? 'Piped' : (source === 'ytapi' ? 'YouTube API' : 'Invidious');
+  badge.textContent = source === 'piped' ? 'Piped' : (source === 'ytapi' ? 'YouTube API' : (source === 'worker' ? 'Worker API' : 'Invidious'));
   badge.className = `search-source-badge source-${source}`;
   badge.hidden = false;
 }
@@ -502,6 +510,7 @@ async function doSearch(resetPage = false) {
     currentSearchQuery = q;
     pipedNextpages = {};
     ytapiNextpages = {};
+    workerNextpages = {};
     shortsSourcesUsed = [];
     const section = document.getElementById('shortsSection');
     if (section) { section.innerHTML = ''; section.hidden = true; }
@@ -568,6 +577,23 @@ async function doSearch(resetPage = false) {
       }
     }
 
+    // Self-hosted Worker metadata API (Invidious-compatible) comes right
+    // after the YouTube Data API: it needs no quota and is immune to
+    // public-instance outages. Same plain-keyword-only conditions as
+    // ytapi, and any failure falls through to Invidious / Piped.
+    if (!raw && filtersAreDefault && (currentPage === 1 || currentSource === 'worker')) {
+      try {
+        const workerFilters = { q, nextpage: currentPage > 1 ? (workerNextpages[currentPage] || null) : null };
+        const resp = await fetch(buildWorkerApiPath(workerFilters), { signal: AbortSignal.timeout(12000) });
+        if (!resp.ok) throw new Error(`Worker HTTP ${resp.status}`);
+        const workerData = await resp.json();
+        if (workerData.error) throw new Error(workerData.error);
+        if (workerData.results && workerData.results.length) { raw = workerData; usedSource = 'worker'; }
+      } catch (workerErr) {
+        console.warn('[Search] Worker API failed, falling back:', workerErr);
+      }
+    }
+
     const searchOrder = (typeof getSettings === 'function') ? (getSettings().searchSourceOrder || 'inv-piped') : 'inv-piped';
     // page 2+ navigation → stay on currentSource for Piped nextpage token continuity
     // page 1 (initial load, new search, filter change) → always use setting
@@ -618,6 +644,10 @@ async function doSearch(resetPage = false) {
 
     if (usedSource === 'ytapi' && raw.nextpage) {
       ytapiNextpages[currentPage + 1] = raw.nextpage;
+    }
+
+    if (usedSource === 'worker' && raw.nextpage) {
+      workerNextpages[currentPage + 1] = raw.nextpage;
     }
 
     const allResults = Array.isArray(raw) ? raw : (raw.results || []);
@@ -676,6 +706,8 @@ function updatePagination(count) {
   prevBtn.disabled = currentPage <= 1;
   if (currentSource === 'piped') {
     nextBtn.disabled = !pipedNextpages[currentPage + 1];
+  } else if (currentSource === 'worker') {
+    nextBtn.disabled = !workerNextpages[currentPage + 1];
   } else {
     nextBtn.disabled = count < 10;
   }

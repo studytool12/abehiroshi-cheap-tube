@@ -298,6 +298,129 @@ async def api_ytapi_search(
         return JSONResponse({"error": str(e)}, status_code=502)
 
 
+# ── Cloudflare Workers metadata API search ────────────────────────────────────
+# Self-hosted copy of the "api.worker" Invidious-compatible metadata API
+# (originally from myproxy0108-prog/YouTube-api-original; the author's own
+# deployed Worker must not be used, so the base URL is injected via the
+# WORKER_API_BASE_URL env var). Enabled only when that env var is set.
+# The Worker returns metadata only (no streams); identical queries are
+# cached for 3 hours like the YouTube Data API path above.
+
+_WORKER_CACHE: dict = {}
+_WORKER_TTL = 3 * 60 * 60
+_WORKER_MAX = 300
+
+
+def _worker_base_url() -> str:
+    return os.environ.get("WORKER_API_BASE_URL", "").strip().rstrip("/")
+
+
+def _normalize_worker_item(item: dict) -> dict | None:
+    t = item.get("type", "")
+    if t in ("video", "short"):
+        video_id = item.get("videoId", "")
+        if not video_id:
+            return None
+        thumb = item.get("thumbnail", "") or ""
+        thumbs = item.get("videoThumbnails") or (
+            [{"quality": "medium", "url": thumb}] if thumb else []
+        )
+        channel_id = item.get("authorId", "") or ""
+        return {
+            "type": "video",
+            "videoId": video_id,
+            "title": item.get("title", ""),
+            "author": item.get("author", ""),
+            "authorId": channel_id,
+            "authorUrl": f"/channel/{channel_id}" if channel_id else "",
+            "lengthSeconds": item.get("lengthSeconds", 0) or 0,
+            "viewCount": item.get("viewCount", 0) or 0,
+            "publishedText": item.get("publishedText", "") or "",
+            "videoThumbnails": thumbs,
+            "description": item.get("description", "") or "",
+            "isShort": bool(item.get("isShort")) or t == "short",
+            "_source": "worker",
+        }
+    elif t == "channel":
+        channel_id = item.get("authorId", "") or ""
+        if not channel_id:
+            return None
+        thumb = item.get("thumbnail", "") or ""
+        return {
+            "type": "channel",
+            "authorId": channel_id,
+            "author": item.get("author", "") or item.get("title", ""),
+            "description": item.get("description", "") or "",
+            "authorThumbnails": (
+                [{"quality": "medium", "url": thumb}] if thumb else []
+            ),
+            "subCount": item.get("subCount", 0) or 0,
+            "_source": "worker",
+        }
+    elif t == "playlist":
+        playlist_id = item.get("playlistId", "")
+        if not playlist_id:
+            return None
+        thumb = item.get("thumbnail", "") or ""
+        return {
+            "type": "playlist",
+            "playlistId": playlist_id,
+            "title": item.get("title", ""),
+            "author": item.get("author", "") or "",
+            "videoCount": item.get("videoCount", 0) or 0,
+            "playlistThumbnail": thumb,
+            "_source": "worker",
+        }
+    return None
+
+
+@router.get("/api/worker-search")
+async def api_worker_search(
+    q: str = Query(...),
+    nextpage: str | None = Query(default=None),
+):
+    base = _worker_base_url()
+    if not base:
+        return JSONResponse({"error": "worker api not configured"}, status_code=503)
+
+    cache_key = f"worker:{q}:{nextpage or ''}"
+    now = time.time()
+    cached = _WORKER_CACHE.get(cache_key)
+    if cached and now - cached["time"] < _WORKER_TTL:
+        return JSONResponse(cached["data"])
+
+    client = await get_client()
+    try:
+        params: dict = {"q": q, "limit": 20}
+        if nextpage:
+            params["continuation"] = nextpage
+        resp = await client.get(
+            f"{base}/api/v1/search", params=params, timeout=httpx.Timeout(10.0)
+        )
+        if not resp.is_success:
+            return JSONResponse(
+                {"error": f"worker search HTTP {resp.status_code}"}, status_code=502
+            )
+        raw = resp.json()
+        items = raw.get("results", [])
+        results = [
+            r for item in items if (r := _normalize_worker_item(item)) is not None
+        ]
+        data = {
+            "results": results,
+            "nextpage": raw.get("continuation"),
+            "_source": "worker",
+        }
+        if results:
+            if len(_WORKER_CACHE) >= _WORKER_MAX:
+                oldest = min(_WORKER_CACHE, key=lambda k: _WORKER_CACHE[k]["time"])
+                _WORKER_CACHE.pop(oldest, None)
+            _WORKER_CACHE[cache_key] = {"data": data, "time": time.time()}
+        return JSONResponse(data)
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=502)
+
+
 # ── YouTubei.js search ────────────────────────────────────────────────────────
 
 _YJ_INSTANCES = [
