@@ -291,9 +291,13 @@ _COMP_SECRET = "".join(_secrets.choice(_string.ascii_letters + _string.digits) f
 _COMP_CACHE: dict = {}
 _comp_proc = None
 _comp_lock = asyncio.Lock()
-# Optional external companion (e.g. the user's PC over a Tailscale Funnel URL).
-# When both are set, it is tried before the in-process companion.
+# Optional external companions (e.g. the user's PCs over Tailscale Funnel /
+# ngrok URLs). COMPANION_BASE_URL is the primary host and the optional
+# COMPANION_BASE_URL2 a fallback host; both share the same secret. They are
+# tried in order before the in-process companion.
 _COMP_EXT_URL = os.environ.get("COMPANION_BASE_URL", "").rstrip("/")
+_COMP_EXT_URL2 = os.environ.get("COMPANION_BASE_URL2", "").rstrip("/")
+_COMP_EXT_URLS = [u for u in dict.fromkeys([_COMP_EXT_URL, _COMP_EXT_URL2]) if u]
 _COMP_EXT_SECRET = os.environ.get("COMPANION_SECRET", "")
 
 
@@ -378,15 +382,14 @@ async def _comp_player(video_id: str):
         await asyncio.sleep(3)
 
 
-async def _comp_player_ext(video_id: str):
-    """External companion (e.g. the user's PC over Tailscale Funnel).
-    Returns the player JSON, or None when not configured / unreachable."""
-    if not _COMP_EXT_URL or not _COMP_EXT_SECRET:
-        return None
+async def _comp_player_ext_one(base_url: str, video_id: str):
+    """One external companion host. Returns the player JSON, or None when
+    unreachable. A freshly booted companion answers "starting" while its
+    PO token generates, so keep polling it until the per-host deadline."""
     client = await get_client()
-    url = _COMP_EXT_URL + "/companion/youtubei/v1/player"
+    url = base_url + "/companion/youtubei/v1/player"
     headers = {"Authorization": f"Bearer {_COMP_EXT_SECRET}", "Content-Type": "application/json"}
-    deadline = time.time() + 75
+    deadline = time.time() + 40
     data = None
     fails = 0
     while True:
@@ -398,7 +401,7 @@ async def _comp_player_ext(video_id: str):
         except Exception:
             fails += 1
             if fails >= 2:
-                return None  # PC off / funnel down: fall back fast
+                return None  # host off / tunnel down: move on fast
             data = None
         if data is not None:
             ps = data.get("playabilityStatus") or {}
@@ -407,6 +410,18 @@ async def _comp_player_ext(video_id: str):
         if time.time() >= deadline:
             return data
         await asyncio.sleep(3)
+
+
+async def _comp_player_ext(video_id: str):
+    """External companions (primary host, then the fallback host).
+    Returns the player JSON, or None when not configured / unreachable."""
+    if not _COMP_EXT_URLS or not _COMP_EXT_SECRET:
+        return None
+    for base_url in _COMP_EXT_URLS:
+        data = await _comp_player_ext_one(base_url, video_id)
+        if data is not None:
+            return data
+    return None
 
 
 @router.get("/api/companionstream/{video_id}")

@@ -29,33 +29,48 @@ def _host_allowed(url: str) -> bool:
 async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default="")):
     if not _host_allowed(url):
         return JSONResponse({"error": "host not allowed"}, status_code=400)
-    target = url
+    targets = [url]
     if via == "pc":
         # The browser never talks to the PC directly: ts.net is blocked by
         # the user's web filter, and googlevideo refuses this server's own
         # datacenter IP (403). So relay through the download proxy on the
         # user's PC, reached server-side over the Funnel /dl mount; the PC
         # fetches the media from the home IP and we stream it through.
-        from routers.videos.watch import _COMP_EXT_SECRET, _COMP_EXT_URL
+        # Hosts are tried in order (primary PC, then the fallback PC).
+        from routers.videos.watch import _COMP_EXT_SECRET, _COMP_EXT_URLS
 
-        if not _COMP_EXT_URL:
+        if not _COMP_EXT_URLS:
             return JSONResponse({"error": "pc relay not configured"}, status_code=502)
-        target = (
-            f"{_COMP_EXT_URL}/dl?u={quote(url, safe='')}"
+        targets = [
+            f"{base}/dl?u={quote(url, safe='')}"
             f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}"
-        )
+            for base in _COMP_EXT_URLS
+        ]
     client = httpx.AsyncClient(timeout=_DL_TIMEOUT, follow_redirects=True)
     try:
         headers = {}
         range_header = request.headers.get("range")
         if range_header:
             headers["Range"] = range_header
-        req = client.build_request("GET", target, headers=headers)
-        upstream = await client.send(req, stream=True)
-        if not upstream.is_success:
-            await upstream.aclose()
+        upstream = None
+        last_status = None
+        for target in targets:
+            req = client.build_request("GET", target, headers=headers)
+            try:
+                candidate = await client.send(req, stream=True)
+            except Exception:
+                continue  # host unreachable: try the next one
+            if candidate.is_success:
+                upstream = candidate
+                break
+            last_status = candidate.status_code
+            await candidate.aclose()
+        if upstream is None:
             await client.aclose()
-            return JSONResponse({"error": f"HTTP {upstream.status_code}"}, status_code=502)
+            return JSONResponse(
+                {"error": f"HTTP {last_status}" if last_status else "download failed"},
+                status_code=502,
+            )
 
         response_headers = {
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
