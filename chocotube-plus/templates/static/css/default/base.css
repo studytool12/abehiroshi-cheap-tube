@@ -2,39 +2,43 @@
 [hidden] { display: none !important; }
 
 :root {
-  /* abehiroshi-cheap 標準テーマ: 軽量・シンプル（白基調・装飾最小限） */
-  --bg: #fdfdfd;
+  /* abehiroshi-cheap 標準テーマ: 白背景・黒文字・古典的な青リンク。
+     角丸・影・グラデーション・発光は使わない。 */
+  --bg: #ffffff;
   --surface: #ffffff;
-  --surface2: #f4f4f4;
-  --border: #cccccc;
-  --border-glow: #999999;
-  --accent: #0066cc;
-  --accent-bright: #004fa3;
-  --cyan: #00707c;
-  --pink: #c2185b;
-  --text: #111111;
-  --muted: #595959;
+  --surface2: #f0f0f0;
+  --border: #808080;
+  --border-glow: #404040;
+  --accent: #0000ee;
+  --accent-bright: #0000cc;
+  --cyan: #006666;
+  --pink: #cc0000;
+  --text: #000000;
+  --muted: #444444;
   --card-bg: #ffffff;
   --glow: rgba(0, 0, 0, 0);
   --glow-purple: rgba(0, 0, 0, 0);
   --glow-cyan: rgba(0, 0, 0, 0);
   --glow-pink: rgba(0, 0, 0, 0);
-  --skeleton-base: #eeeeee;
-  --skeleton-shine: #f8f8f8;
-  --accent-rgb: 0, 102, 204;
-  --accent2-rgb: 0, 79, 163;
-  --cyan-rgb: 0, 112, 124;
-  --accent-glow-rgb: 0, 102, 204;
+  --skeleton-base: #e8e8e8;
+  --skeleton-shine: #f6f6f6;
+  --accent-rgb: 0, 0, 238;
+  --accent2-rgb: 0, 0, 204;
+  --cyan-rgb: 0, 102, 102;
+  --accent-glow-rgb: 0, 0, 238;
 }
 
 html { scroll-behavior: smooth; }
 
 body {
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: "MS PGothic", "ＭＳ Ｐゴシック", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", YuGothic, Meiryo, sans-serif;
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
 }
+
+/* 古典的なリンク色（コンポーネント側で色を指定しているものはそちらが優先） */
+a { color: var(--accent); }
 
 .header-refresh-btn {
   display: flex;
@@ -45,11 +49,11 @@ body {
   color: var(--muted);
   cursor: pointer;
   padding: 6px;
-  border-radius: 8px;
+  border-radius: 0;
   transition: color 0.2s, background 0.2s, transform 0.4s;
   flex-shrink: 0;
 }
-.header-refresh-btn:hover { color: var(--accent-bright); background: rgba(139,92,246,0.12); }
+.header-refresh-btn:hover { color: var(--accent-bright); background: var(--surface2); }
 .header-refresh-btn.spinning svg { animation: spin360 0.6s linear; }
 @keyframes spin360 { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 
@@ -58,7 +62,7 @@ body {
   align-items: center;
   gap: 0.35rem;
   padding: 0.38rem 0.75rem;
-  border-radius: 8px;
+  border-radius: 0;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--muted);

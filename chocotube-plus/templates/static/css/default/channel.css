@@ -1,17 +1,18 @@
 /* ===== CHANNEL THEME TOKENS =====
    Override these vars in pro/channel.css to retheme without duplicating rules. */
 :root {
-  --ch-banner-bg:       linear-gradient(135deg, #100828 0%, #0c1a2e 100%);
-  --ch-banner-bg-short: linear-gradient(135deg, #1a1040 0%, #0d1f3c 60%, #111827 100%);
-  --ch-tabs-bg:         rgba(5, 9, 20, 0.9);
-  --ch-surface-dark:    rgba(22, 14, 58, 0.85);
-  --ch-tab-bg:          #111;
-  --ch-verified-bg:     #0d0820;
-  --ch-text-secondary:  #7a85a0;
-  --ch-text-dim:        #4b5680;
-  --ch-text-hover:      #c4b5fd;
-  --ch-live:            #fa9d5a;
-  --ch-author-color:    #a78bfa;
+  /* abehiroshi-cheap 標準テーマ: 単色のみ（midnight は midnight/channel.css で暗色を再定義） */
+  --ch-banner-bg:       var(--surface2);
+  --ch-banner-bg-short: var(--surface2);
+  --ch-tabs-bg:         var(--surface);
+  --ch-surface-dark:    var(--surface2);
+  --ch-tab-bg:          var(--surface2);
+  --ch-verified-bg:     var(--accent);
+  --ch-text-secondary:  var(--muted);
+  --ch-text-dim:        var(--muted);
+  --ch-text-hover:      var(--accent);
+  --ch-live:            #cc0000;
+  --ch-author-color:    var(--accent);
 }
 
 /* ===== CHANNEL HERO ===== */
@@ -68,7 +69,7 @@ body.page-channel .channel-avatar {
   border-radius: 50%;
   object-fit: cover;
   border: 3px solid var(--bg);
-  box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.5), 0 0 8px rgba(var(--cyan-rgb), 0.3);
+  box-shadow: none;
   background: var(--skeleton-base);
   display: block;
   opacity: 0;
@@ -195,12 +196,12 @@ body.page-channel .skeleton-avatar-lg {
 body.page-channel .channel-tabs-bar {
   background: var(--ch-tabs-bg);
   border-bottom: 1px solid rgba(var(--accent2-rgb), 0.18);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   position: sticky;
   top: 57px;
   z-index: 90;
-  box-shadow: 0 2px 20px rgba(var(--accent-rgb), 0.08);
+  box-shadow: none;
 }
 
 body.page-channel .channel-tabs-inner {
@@ -259,7 +260,7 @@ body.page-channel .channel-search-form { flex: 1; max-width: 500px; }
 
 body.page-channel .ch-search-bar {
   display: flex;
-  border-radius: 12px;
+  border-radius: 0;
   overflow: hidden;
   border: 1.5px solid var(--border);
   transition: border-color 0.25s, box-shadow 0.25s;
@@ -268,7 +269,7 @@ body.page-channel .ch-search-bar {
 
 body.page-channel .ch-search-bar:focus-within {
   border-color: var(--accent-bright);
-  box-shadow: 0 0 20px var(--glow-purple), 0 0 6px var(--glow-cyan);
+  box-shadow: none;
 }
 
 /* ===== COMMUNITY AREA ===== */
@@ -282,15 +283,15 @@ body.page-channel .community-area {
 body.page-channel .community-post {
   background: var(--card-bg);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 0;
   padding: 1.25rem 1.5rem;
-  backdrop-filter: blur(12px);
+  backdrop-filter: none;
   transition: border-color 0.22s, box-shadow 0.22s;
 }
 
 body.page-channel .community-post:hover {
   border-color: rgba(var(--accent2-rgb), 0.4);
-  box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.2);
+  box-shadow: none;
 }
 
 body.page-channel .community-post-author {
@@ -387,19 +388,19 @@ body.page-channel .ch-load-more {
   background: var(--ch-surface-dark);
   color: var(--text);
   border: 1.5px solid rgba(var(--accent2-rgb), 0.35);
-  border-radius: 12px;
+  border-radius: 0;
   padding: 0.7rem 2.5rem;
   font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
-  backdrop-filter: blur(10px);
+  backdrop-filter: none;
   letter-spacing: 0.02em;
 }
 
 body.page-channel .ch-load-more:hover:not(:disabled) {
   border-color: var(--accent-bright);
-  box-shadow: 0 0 18px var(--glow-purple), 0 0 6px var(--glow-cyan);
+  box-shadow: none;
   background: rgba(var(--accent-rgb), 0.15);
 }
 
@@ -435,7 +436,7 @@ body.page-channel .ch-home-shelf-row {
 body.page-channel .ch-home-shelf-row .skeleton-card {
   flex-shrink: 0;
   width: 220px;
-  border-radius: 12px;
+  border-radius: 0;
 }
 
 /* Featured Video */
@@ -458,15 +459,15 @@ body.page-channel .ch-featured-video {
   gap: 1.25rem;
   background: var(--card-bg);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: 0;
   overflow: hidden;
   transition: border-color 0.22s, box-shadow 0.22s;
-  backdrop-filter: blur(12px);
+  backdrop-filter: none;
 }
 
 body.page-channel .ch-featured-video:hover {
   border-color: rgba(var(--accent2-rgb), 0.5);
-  box-shadow: 0 0 24px rgba(var(--accent-rgb), 0.2), 0 0 8px rgba(var(--cyan-rgb), 0.1);
+  box-shadow: none;
 }
 
 body.page-channel .ch-featured-thumb-wrap {
@@ -612,7 +613,7 @@ body.page-channel .ch-home-play-all-btn {
   align-items: center;
   gap: 0.35rem;
   padding: 0.35rem 0.85rem;
-  border-radius: 20px;
+  border-radius: 0;
   border: 1.5px solid rgba(201, 118, 56, 0.4);
   background: rgba(201, 118, 56, 0.12);
   color: var(--ch-live);
@@ -628,7 +629,7 @@ body.page-channel .ch-home-play-all-btn {
 body.page-channel .ch-home-play-all-btn:hover {
   background: rgba(201, 118, 56, 0.25);
   border-color: var(--ch-live);
-  box-shadow: 0 0 12px rgba(201, 118, 56, 0.45);
+  box-shadow: none;
 }
 
 /* Home video cards */
@@ -638,7 +639,7 @@ body.page-channel .ch-home-video-card {
   color: inherit;
   background: var(--card-bg);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 0;
   overflow: hidden;
   transition: border-color 0.22s, box-shadow 0.22s, transform 0.18s;
   flex-shrink: 0;
@@ -647,7 +648,7 @@ body.page-channel .ch-home-video-card {
 
 body.page-channel .ch-home-video-card:hover {
   border-color: rgba(var(--accent2-rgb), 0.5);
-  box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.2);
+  box-shadow: none;
   transform: translateY(-2px);
 }
 
@@ -728,7 +729,7 @@ body.page-channel .ch-home-channel-card {
   color: inherit;
   background: var(--card-bg);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 0;
   padding: 1rem 0.75rem;
   gap: 0.5rem;
   transition: border-color 0.22s, box-shadow 0.22s, transform 0.18s;
@@ -739,7 +740,7 @@ body.page-channel .ch-home-channel-card {
 
 body.page-channel .ch-home-channel-card:hover {
   border-color: rgba(var(--accent2-rgb), 0.5);
-  box-shadow: 0 0 16px rgba(var(--accent-rgb), 0.2);
+  box-shadow: none;
   transform: translateY(-2px);
 }
 
@@ -819,7 +820,7 @@ body.page-playlist .pl-skeleton-header {
   gap: 1.5rem;
   margin-bottom: 2rem;
   background: var(--surface);
-  border-radius: 14px;
+  border-radius: 0;
   padding: 1.5rem;
 }
 
@@ -827,7 +828,7 @@ body.page-playlist .pl-skeleton-thumb {
   width: 280px;
   min-width: 280px;
   height: 158px;
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--surface2);
 }
 
@@ -864,7 +865,7 @@ body.page-playlist .playlist-header {
   padding: 1.5rem;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 0;
   display: flex;
   gap: 1.5rem;
   align-items: flex-start;
@@ -875,7 +876,7 @@ body.page-playlist .pl-cover {
   width: 280px;
   min-width: 280px;
   aspect-ratio: 16/9;
-  border-radius: 10px;
+  border-radius: 0;
   overflow: hidden;
   background: var(--surface2);
   flex-shrink: 0;

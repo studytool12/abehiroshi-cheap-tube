@@ -15,7 +15,7 @@ HARDCODED_PASSWORD = "kouyou"
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.0"
+CURRENT_VERSION = "1.1"
 
 router = APIRouter()
 

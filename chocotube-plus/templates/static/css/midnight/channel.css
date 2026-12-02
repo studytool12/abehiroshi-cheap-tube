@@ -1,1 +1,14 @@
-/* midnight theme: no page-specific overrides (CSS variables in base.css carry the palette). */
+/* midnight theme: channel page keeps its dark tokens (defaults are now light). */
+:root {
+  --ch-banner-bg:       linear-gradient(135deg, #100828 0%, #0c1a2e 100%);
+  --ch-banner-bg-short: linear-gradient(135deg, #1a1040 0%, #0d1f3c 60%, #111827 100%);
+  --ch-tabs-bg:         rgba(5, 9, 20, 0.9);
+  --ch-surface-dark:    rgba(22, 14, 58, 0.85);
+  --ch-tab-bg:          #111;
+  --ch-verified-bg:     #0d0820;
+  --ch-text-secondary:  #7a85a0;
+  --ch-text-dim:        #4b5680;
+  --ch-text-hover:      #c4b5fd;
+  --ch-live:            #fa9d5a;
+  --ch-author-color:    #a78bfa;
+}

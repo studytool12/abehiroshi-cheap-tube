@@ -27,16 +27,16 @@ body.page-shorts .sf-player-box {
   max-height: calc(100vh - 80px);
   aspect-ratio: 9 / 16;
   background: #000;
-  border-radius: 18px;
+  border-radius: 0;
   overflow: hidden;
-  box-shadow: 0 12px 60px rgba(0,0,0,0.85);
+  box-shadow: none;
   flex-shrink: 0;
 }
 
 body.page-shorts .sf-skeleton {
   position: absolute;
   inset: 0;
-  background: linear-gradient(135deg, var(--surface2) 0%, var(--surface) 100%);
+  background: var(--surface2);
   animation: pulse 1.5s ease-in-out infinite;
   z-index: 1;
 }
@@ -163,7 +163,7 @@ body.page-shorts .sf-action-btn {
   gap: 0.22rem;
   width: 50px;
   height: 54px;
-  border-radius: 14px;
+  border-radius: 0;
   background: var(--surface2);
   border: 1.5px solid var(--border);
   color: var(--text);
@@ -207,7 +207,7 @@ body.page-shorts .sf-param-select {
   appearance: none;
   background: var(--surface2);
   border: 1.5px solid var(--border);
-  border-radius: 10px;
+  border-radius: 0;
   color: var(--text);
   font-size: 0.75rem;
   font-weight: 600;
@@ -273,7 +273,7 @@ body.page-shorts .sf-param-select:focus {
   width: 100%;
   aspect-ratio: 9 / 16;
   background: var(--surface2);
-  border-radius: 12px;
+  border-radius: 0;
   overflow: hidden;
   margin-bottom: 0.5rem;
 }
@@ -414,7 +414,7 @@ body.page-shorts .sf-param-select:focus {
   font-size: 0.68rem;
   font-weight: 600;
   padding: 1px 7px;
-  border-radius: 20px;
+  border-radius: 0;
   white-space: nowrap;
   background: rgba(255,255,255,0.08);
   color: var(--muted);
@@ -452,7 +452,7 @@ body.page-shorts .sf-param-select:focus {
 /* ===== SHORTS THEME TOKENS =====
    Override these vars in pro/shorts.css to retheme without duplicating rules. */
 :root {
-  --shorts-icon-gradient: linear-gradient(135deg, #ff0050, #ff4081);
+  --shorts-icon-gradient: #e00040;
 }
 
 /* ===== CHANNEL GRID SHORTS MODE ===== */
@@ -530,7 +530,7 @@ body.page-shorts .sf-cp-sort {
 
 body.page-shorts .sf-cp-sort-btn {
   padding: 0.22rem 0.65rem;
-  border-radius: 20px;
+  border-radius: 0;
   font-size: 0.73rem;
   font-weight: 600;
   border: 1.5px solid var(--border);
@@ -623,7 +623,7 @@ body.page-shorts .sf-action-btn.active {
     height: 60vh;
     border-left: none;
     border-top: 1px solid var(--border);
-    border-radius: 16px 16px 0 0;
+    border-radius: 0 0 0 0;
     z-index: 200;
     animation: sfCpSlideUp 0.22s ease;
   }
@@ -685,7 +685,7 @@ body.page-shorts .comment-pinned {
   background: rgba(var(--accent-rgb), 0.15);
   border: 1px solid rgba(var(--accent-rgb), 0.3);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: 0;
 }
 body.page-shorts .comment-text {
   font-size: 0.83rem;
