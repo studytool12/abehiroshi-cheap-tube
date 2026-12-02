@@ -71,6 +71,24 @@
     }
     .login-btn:hover { background: #0052a3; }
     .login-btn:disabled { background: #8ab4e0; cursor: default; }
+    .blank-btn {
+      width: 100%;
+      padding: 9px;
+      margin-top: 10px;
+      background: #fff;
+      color: #0066cc;
+      border: 1px solid #0066cc;
+      font-size: 0.85rem;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .blank-btn:hover { background: #eef4fb; }
+    .blank-note {
+      font-size: 0.7rem;
+      color: #767676;
+      text-align: center;
+      margin-top: 8px;
+    }
   </style>
 </head>
 <body>
@@ -85,6 +103,8 @@
       <input class="field-input" type="password" id="password" name="password" placeholder="パスワード" autocomplete="off" />
       <button type="submit" class="login-btn" id="loginBtn">ログイン</button>
     </form>
+    <button type="button" class="blank-btn" id="blankBtn">about:blank で開く</button>
+    <div class="blank-note">アドレスバーと履歴に about:blank とだけ表示されます</div>
   </div>
 
 <script>
@@ -97,6 +117,22 @@
 
   pwInput.addEventListener('input', function() { errorBox.classList.remove('show'); });
   pwInput.focus();
+
+  document.getElementById('blankBtn').addEventListener('click', function() {
+    var w = window.open('about:blank', '_blank');
+    if (!w) {
+      errorText.textContent = 'ポップアップがブロックされました。ブラウザの設定で許可してください';
+      errorBox.classList.add('show');
+      return;
+    }
+    var d = w.document;
+    d.title = 'abehiroshi-cheap';
+    d.body.style.margin = '0';
+    var f = d.createElement('iframe');
+    f.src = window.location.origin + '/';
+    f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:none;';
+    d.body.appendChild(f);
+  });
 
   form.addEventListener('submit', function(e) {
     e.preventDefault();

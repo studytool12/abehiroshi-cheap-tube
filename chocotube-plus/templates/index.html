@@ -107,8 +107,29 @@
         <span class="shortcut-label">配布リンク</span>
         <span class="shortcut-sub">リンク集</span>
       </a>
+      <button type="button" class="shortcut-card sc-blank" id="blankOpenBtn" style="text-align:left;font-family:inherit;cursor:pointer;background:none;">
+        <div class="sc-deco"></div>
+        <div class="shortcut-icon-wrap">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7c2 0 3.6.6 5 1.5M22 12s-3.5 7-10 7c-2 0-3.6-.6-5-1.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>
+        </div>
+        <span class="shortcut-label">about:blankで開く</span>
+        <span class="shortcut-sub">履歴に残さない</span>
+      </button>
     </div>
   </section>
+  <script>
+  document.getElementById('blankOpenBtn').addEventListener('click', function() {
+    var w = window.open('about:blank', '_blank');
+    if (!w) { alert('ポップアップがブロックされました。ブラウザの設定で許可してください'); return; }
+    var d = w.document;
+    d.title = 'abehiroshi-cheap';
+    d.body.style.margin = '0';
+    var f = d.createElement('iframe');
+    f.src = window.location.origin + '/';
+    f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:none;';
+    d.body.appendChild(f);
+  });
+  </script>
 
   <section class="home-features">
     <div class="home-feature">
