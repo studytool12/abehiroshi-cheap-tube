@@ -433,8 +433,8 @@ async function fetchAndRender(videoId) {
       meta = d;
     } catch (dlErr) {
       const [streamResult, videoResult] = await Promise.all([
-        withRetry(() => fetchStream(`/api/stream/${videoId}`)),
-        withRetry(() => fetchStream(`/api/videos/${videoId}`))
+        withRetry(() => fetchStream(`/api/stream/${videoId}`), 2),
+        withRetry(() => fetchStream(`/api/videos/${videoId}`), 2)
       ]);
       streamData = streamResult.data;
       meta = videoResult.data;

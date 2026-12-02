@@ -24,6 +24,7 @@ async def _fetch_access_count() -> int:
     try:
         resp = await core.http_client.get(
             ACCESS_COUNTER_URL,
+            timeout=4.0,
             headers={
                 "Cache-Control": "no-store, no-cache",
                 "Pragma": "no-cache",
@@ -170,7 +171,7 @@ async def api_login(request: Request):
 
     password = (data.get("password") or "").strip()
 
-    if password and password != HARDCODED_PASSWORD:
+    if password != HARDCODED_PASSWORD:
         return JSONResponse({"ok": False, "message": "パスワードが正しくありません"}, status_code=401)
 
     seen_welcome = request.cookies.get(WELCOME_COOKIE_NAME)
