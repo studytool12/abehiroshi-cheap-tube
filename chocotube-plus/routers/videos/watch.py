@@ -434,6 +434,11 @@ async def _comp0(video_id: str):
         return hit[1]
     data = await _comp_player_ext(video_id)
     if data is None:
+        if _COMP_EXT_URLS:
+            # External hosts are configured but unreachable (PC off etc.).
+            # The in-process companion can never finish PO-token generation
+            # on this host, so fail fast instead of hanging the request.
+            return JSONResponse({"error": "companion hosts unreachable"}, status_code=502)
         if not await _comp_ensure():
             return JSONResponse({"error": "companion unavailable"}, status_code=502)
         data = await _comp_player(video_id)
@@ -461,6 +466,8 @@ async def _dlstream(video_id: str):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     data = await _comp_player_ext(video_id)
     if data is None:
+        if _COMP_EXT_URLS:
+            return JSONResponse({"error": "companion hosts unreachable"}, status_code=502)
         if not await _comp_ensure():
             return JSONResponse({"error": "companion unavailable"}, status_code=502)
         data = await _comp_player(video_id)

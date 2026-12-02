@@ -334,8 +334,35 @@ body.about-page {
       <div class="title-line"></div>
     </div>
     <div id="aboutDescWrap">
-      <div class="about-desc-placeholder">読み込み中...</div>
+      <div class="about-desc-text">Choco-Tube-Plus は、YouTube を広告なし・プライバシー重視で楽しむためのフロントエンドです。視聴履歴や検索履歴はサーバーに送られず、あなたの端末の中にだけ保存されます。
+
+再生は「Bot認証（Companion）」が標準です。自宅PCで動く companion が、YouTube の BotGuard 認証（POトークン）を通したストリームを取得するので、公開インスタンスに頼る方式よりずっと安定して再生できます。PC が起動していないときは、他の取得元へ自動で切り替えて再生を続けます。
+
+検索は公式の YouTube Data API を優先し、結果をキャッシュすることで安定して動作します。動画のダウンロードは自宅PCを経由する中継方式で、ブラウザが外部のサイトと直接通信しない設計になっています。</div>
     </div>
+  </div>
+
+  <!-- 仕組み -->
+  <div class="about-card">
+    <div class="about-card-title">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      HOW IT WORKS
+      <div class="title-line"></div>
+    </div>
+    <div class="about-desc-text"><strong>Bot認証（標準）</strong>
+自宅PCの companion が POトークンを生成し、認証済みのストリームURLを返します。取得元の選択は再生画面の「Bot認証」ボタンからいつでも変更できます。
+
+<strong>自動フォールバック</strong>
+Bot認証が使えないとき（PCの電源が切れているときなど）は、並列モード（Invidious / RapidAPI など複数の取得元の競争）へ自動で切り替わります。
+
+<strong>検索</strong>
+公式の YouTube Data API を最優先し、同じ検索はキャッシュから返します。APIが使えない環境では従来の取得元に切り替わります。
+
+<strong>ダウンロード</strong>
+動画ファイルは自宅PCが取得し、このサイト経由で中継します。ブラウザはこのサイトのドメインとだけ通信します。
+
+<strong>プライバシー</strong>
+視聴・検索の履歴は端末のローカルストレージにのみ保存され、サーバーへは送信されません。</div>
   </div>
 
   <!-- バージョン -->
@@ -480,30 +507,9 @@ body.about-page {
   })();
   {% endif %}
 
-  const ABOUT_TXT = 'https://raw.githubusercontent.com/kuru-bana/Choco-Tube-Plus/refs/heads/main/about.txt';
   const VERSION_JSON = 'https://raw.githubusercontent.com/kuru-bana/Choco-Tube-Plus/refs/heads/main/version.json';
   const README_URL = 'https://raw.githubusercontent.com/kuru-bana/Choco-Tube-Plus/refs/heads/main/README.md';
   let currentVer = 0;
-
-  /* ── 説明文 ── */
-  fetch(ABOUT_TXT, {cache:'no-store'})
-    .then(r => r.ok ? r.text() : null)
-    .then(text => {
-      const wrap = document.getElementById('aboutDescWrap');
-      if (text && text.trim()) {
-        const p = document.createElement('div');
-        p.className = 'about-desc-text';
-        p.textContent = text.trim();
-        wrap.innerHTML = '';
-        wrap.appendChild(p);
-      } else {
-        wrap.innerHTML = '<div class="about-desc-placeholder">説明文は準備中です。</div>';
-      }
-    })
-    .catch(() => {
-      document.getElementById('aboutDescWrap').innerHTML =
-        '<div class="about-desc-placeholder">説明文を読み込めませんでした。</div>';
-    });
 
   /* ── バージョン ── */
   Promise.all([

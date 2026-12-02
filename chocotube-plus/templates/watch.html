@@ -132,10 +132,11 @@
                 <button class="pc-mode-btn active" id="modeStream">ストリーム</button>
                 <div class="pc-stream-src-wrap" id="streamSrcWrap">
                   <button class="pc-stream-src-btn" id="streamSrcBtn" title="ストリーム取得元を選択">
-                    <span id="streamSrcLabel">並列</span>
+                    <span id="streamSrcLabel">Bot認証</span>
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="10" height="10"><polyline points="6 9 12 15 18 9"/></svg>
                   </button>
                   <div class="pc-stream-src-panel" id="streamSrcPanel" hidden>
+                    <button class="pc-stream-src-item" data-src="companion">Bot認証（Companion）</button>
                     <button class="pc-stream-src-item" data-src="auto">並列</button>
                     <button class="pc-stream-src-item" data-src="invidious">Invidious</button>
                     <button class="pc-stream-src-item" data-src="rapidapi">RapidAPI</button>
@@ -574,6 +575,7 @@
         <div class="pbset-section">
           <div class="pbset-section-label">ストリーム取得元</div>
           <div class="pbset-mode-row" id="pbsetStreamSrcRow">
+            <button class="pbset-mode-btn" data-src="companion">Bot認証</button>
             <button class="pbset-mode-btn" data-src="auto">自動(並列)</button>
             <button class="pbset-mode-btn" data-src="invidious">Invidious</button>
             <button class="pbset-mode-btn" data-src="rapidapi">RapidAPI</button>

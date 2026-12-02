@@ -1,6 +1,37 @@
 {% extends "base.html" %}
 {% block title %}Choco-tube-plus{% endblock %}
 {% block body_class %}page-home{% endblock %}
+{% block head %}
+<style>
+  /* ホームは YouTube 本家のように「ロゴ＋検索」を中心にした開始ページ。
+     動画グリッドとトレンドは置かず、検索とショートカットに絞る。 */
+  .home-main { padding-top: 6vh; }
+  .home-hero { padding-bottom: 2.2rem; }
+  .home-features {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.7rem;
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 0 1rem 3rem;
+  }
+  .home-feature {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    padding: 0.55rem 0.95rem;
+    border-radius: 999px;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  .home-feature svg { color: var(--accent-bright); flex-shrink: 0; }
+  .home-feature strong { color: var(--text); font-weight: 700; }
+</style>
+{% endblock %}
 {% block content %}
 <main class="home-main">
   <section class="home-hero">
@@ -20,14 +51,6 @@
 
   <section class="home-shortcuts">
     <div class="shortcut-grid">
-      <a href="/trending" class="shortcut-card sc-trend">
-        <div class="sc-deco"></div>
-        <div class="shortcut-icon-wrap">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-        </div>
-        <span class="shortcut-label">トレンド</span>
-        <span class="shortcut-sub">人気動画をチェック</span>
-      </a>
       <a href="/library" class="shortcut-card sc-library">
         <div class="sc-deco"></div>
         <div class="shortcut-icon-wrap">
@@ -68,25 +91,29 @@
         <span class="shortcut-label">設定</span>
         <span class="shortcut-sub">アプリの設定</span>
       </a>
+      <a href="/about" class="shortcut-card sc-about">
+        <div class="sc-deco"></div>
+        <div class="shortcut-icon-wrap">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+        </div>
+        <span class="shortcut-label">概要</span>
+        <span class="shortcut-sub">このサイトについて</span>
+      </a>
     </div>
   </section>
 
-  <section class="home-recommend">
-    <div class="home-tabs">
-      <button class="home-tab active" data-tab="recommend">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-        おすすめ
-      </button>
-      <button class="home-tab" data-tab="trending">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-        トレンド
-      </button>
+  <section class="home-features">
+    <div class="home-feature">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="15" height="15"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
+      <span><strong>Bot認証</strong>が標準</span>
     </div>
-    <div id="recommendGrid" class="video-grid">
-      <div class="loading-state">
-        <div class="spinner"></div>
-        <p>読み込み中...</p>
-      </div>
+    <div class="home-feature">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="15" height="15"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+      <span>取得元が落ちても<strong>自動で切り替え</strong></span>
+    </div>
+    <div class="home-feature">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="15" height="15"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span>履歴は<strong>端末の中だけ</strong></span>
     </div>
   </section>
 </main>

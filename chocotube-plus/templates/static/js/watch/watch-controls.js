@@ -38,7 +38,7 @@ async function fetchYtdlpStream(videoId) {
 
 async function fetchCompanionStream(videoId) {
   const res = await fetch(`/api/companionstream/${encodeURIComponent(videoId)}`, {
-    signal: AbortSignal.timeout(150000)
+    signal: AbortSignal.timeout(60000)
   });
   if (!res.ok) throw new Error(`Companion HTTP ${res.status}`);
   const data = await res.json();
@@ -49,13 +49,20 @@ async function fetchCompanionStream(videoId) {
 
 async function fetchBestStream(videoId, excludeParam) {
   const invPath = `/api/stream/${videoId}${excludeParam || ''}`;
-  const src = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : 'auto';
+  const src = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : 'companion';
+  // 標準は Bot認証（Companion）: 自宅PCの companion が BotGuard 認証
+  // （POトークン）を通したストリームを返す。PCが落ちている等で失敗
+  // したら、並列レース（auto）に自動でフォールバックする。
+  if (src === 'companion') return fetchCompanionStream(videoId).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'invidious') return fetchStream(invPath).catch(() => fetchCompanionStream(videoId)).catch(() => fetchYtdlpStream(videoId));
   if (src === 'rapidapi')  return fetchRapidStream(videoId);
   if (src === 'zernio')    return fetchZernioStreamData(videoId);
   if (src === 'sia')       return fetchSiaStream(videoId);
+  return fetchAutoRace(videoId, invPath);
+}
 
-  // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前) を並列で競争させ最速を使う
+async function fetchAutoRace(videoId, invPath) {
+  // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前)・Companion を並列で競争させ最速を使う
   const invPromise    = fetchStream(invPath);
   const rapidPromise  = fetchRapidStream(videoId);
   const zernioPromise = fetchZernioStreamData(videoId);

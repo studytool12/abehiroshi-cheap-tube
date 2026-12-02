@@ -545,7 +545,7 @@ function _renderSettingsTab() {
   _pbsetSyncToggle('pbsetSavePosToggle',  !!s.savePosition);
   _pbsetSyncToggle('pbsetAutoNextToggle', !!s.autoplayNext);
 
-  const curSrc = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : (s.streamSource || 'auto');
+  const curSrc = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : (s.streamSource || 'companion');
   const srcRow = document.getElementById('pbsetStreamSrcRow');
   if (srcRow) {
     srcRow.querySelectorAll('.pbset-mode-btn').forEach(btn => {

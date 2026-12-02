@@ -12,10 +12,10 @@ function initModeBar(videoId) {
   const streamSrcBtn   = document.getElementById('streamSrcBtn');
   const streamSrcPanel = document.getElementById('streamSrcPanel');
   const streamSrcLabel = document.getElementById('streamSrcLabel');
-  const _srcLabels = { auto: '並列', invidious: 'Inv', rapidapi: 'Rapid', zernio: 'Zernio' };
+  const _srcLabels = { companion: 'Bot認証', auto: '並列', invidious: 'Inv', rapidapi: 'Rapid', zernio: 'Zernio', sia: 'Sia' };
 
   function _isZernioSrc() {
-    return ((typeof streamSourcePref !== 'undefined') ? streamSourcePref : (getSettings().streamSource || 'auto')) === 'zernio';
+    return ((typeof streamSourcePref !== 'undefined') ? streamSourcePref : (getSettings().streamSource || 'companion')) === 'zernio';
   }
 
   function _applyZernioVisibility(val) {
@@ -46,7 +46,7 @@ function initModeBar(videoId) {
   if (streamSrcBtn && streamSrcPanel) {
     const initVal = (typeof streamSourcePref !== 'undefined')
       ? streamSourcePref
-      : (getSettings().streamSource || 'auto');
+      : (getSettings().streamSource || 'companion');
     syncStreamSrcUI(initVal);
 
     streamSrcBtn.addEventListener('click', (e) => {
@@ -132,7 +132,7 @@ function initModeBar(videoId) {
     reloadBtn.hidden = true;
     document.getElementById('vctrls').classList.add('vctrls-show');
     setOverlayQualMode('stream');
-    _applyZernioVisibility((typeof streamSourcePref !== 'undefined') ? streamSourcePref : (getSettings().streamSource || 'auto'));
+    _applyZernioVisibility((typeof streamSourcePref !== 'undefined') ? streamSourcePref : (getSettings().streamSource || 'companion'));
     if (streamAltBarReady) {
       document.getElementById('streamAltBtn').removeAttribute('hidden');
       setInstanceLabel(cachedInvInstance);
@@ -480,7 +480,7 @@ function initZernioBar(videoId) {
 
   // Zernioソースが初期選択済みなら通常を自動アクティブ
   {
-    const _curSrc = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : (getSettings().streamSource || 'auto');
+    const _curSrc = (typeof streamSourcePref !== 'undefined') ? streamSourcePref : (getSettings().streamSource || 'companion');
     if (_curSrc === 'zernio' && !zernioNormalBtn.classList.contains('active') && !zernioVideoBtn.classList.contains('active')) {
       zernioNormalBtn.click();
     }
