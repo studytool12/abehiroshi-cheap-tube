@@ -318,8 +318,13 @@ function renderSections(videoId, streamData, meta) {
     container.appendChild(sec);
   }
 
-  if (container.children.length === 0) {
-    container.innerHTML = '<p class="dl-no-streams">ダウンロード可能なストリームが見つかりませんでした。</p>';
+  // B9修正: サムネイル・ストーリーボード節は常に表示されるため
+  // container.children.length では0件を判定できない。ストリーム件数で判定する。
+  if (formatStreams.length + videoFormats.length + audioFormats.length === 0) {
+    const noStreams = document.createElement('p');
+    noStreams.className = 'dl-no-streams';
+    noStreams.textContent = 'ダウンロード可能なストリームが見つかりませんでした。';
+    container.prepend(noStreams);
   }
 }
 

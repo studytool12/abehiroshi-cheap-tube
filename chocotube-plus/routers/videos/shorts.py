@@ -375,7 +375,7 @@ async def xeroxyt_shorts_search_stream(q: str = Query(...)):
 
     async def generate():
         seen: set[str] = set()
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0)) as client:
             coros = [
                 fetch_one(client, base, search_q, page)
                 for base in XEROXYT_APIS

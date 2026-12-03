@@ -1,5 +1,4 @@
 import os
-import random
 import re
 import time
 from datetime import datetime, timezone
@@ -473,38 +472,44 @@ async def api_yj_search(
     if cached and now - cached["time"] < _YJ_TTL:
         return JSONResponse(cached["data"])
 
-    instance = random.choice(_YJ_INSTANCES)
     client = await get_client()
     params: dict = {"q": q, "page": page}
     if filter and filter != "all":
         params[filter] = "true"
 
-    try:
-        resp = await client.get(
-            f"{instance}/yj/search",
-            params=params,
-            timeout=httpx.Timeout(15.0),
-        )
-        if not resp.is_success:
-            return JSONResponse({"error": f"HTTP {resp.status_code}"}, status_code=502)
-        raw = resp.json()
-        results_raw = raw.get("results", [])
-        results = [r for item in results_raw if (r := _normalize_yj_item(item)) is not None]
-        data = {
-            "results": results,
-            "page": raw.get("page", page),
-            "count": raw.get("count", len(results)),
-            "_source": "youtubei",
-            "_instance": instance,
-        }
-        if results:
-            if len(_YJ_CACHE) >= _YJ_MAX:
-                oldest = min(_YJ_CACHE, key=lambda k: _YJ_CACHE[k]["time"])
-                _YJ_CACHE.pop(oldest, None)
-            _YJ_CACHE[cache_key] = {"data": data, "time": time.time()}
-        return JSONResponse(data)
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=502)
+    # B6修正: 2件のインスタンスを順に試す（以前は1件をランダム選択し、
+    # 失敗時に他方を試さず502を返していた）。
+    last_err: str | None = None
+    for instance in _YJ_INSTANCES:
+        try:
+            resp = await client.get(
+                f"{instance}/yj/search",
+                params=params,
+                timeout=httpx.Timeout(15.0),
+            )
+            if not resp.is_success:
+                last_err = f"HTTP {resp.status_code}"
+                continue
+            raw = resp.json()
+            results_raw = raw.get("results", [])
+            results = [r for item in results_raw if (r := _normalize_yj_item(item)) is not None]
+            data = {
+                "results": results,
+                "page": raw.get("page", page),
+                "count": raw.get("count", len(results)),
+                "_source": "youtubei",
+                "_instance": instance,
+            }
+            if results:
+                if len(_YJ_CACHE) >= _YJ_MAX:
+                    oldest = min(_YJ_CACHE, key=lambda k: _YJ_CACHE[k]["time"])
+                    _YJ_CACHE.pop(oldest, None)
+                _YJ_CACHE[cache_key] = {"data": data, "time": time.time()}
+            return JSONResponse(data)
+        except Exception as e:
+            last_err = str(e)
+            continue
+    return JSONResponse({"error": last_err or "all instances failed"}, status_code=502)
 
 
 @router.get("/api/piped-suggestions")

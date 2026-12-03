@@ -7,7 +7,6 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import RedirectResponse
-from fastapi.responses import FileResponse
 
 import core
 from routers import pages, static
@@ -23,7 +22,11 @@ AUTH_COOKIE_VALUE = "choco_session_ok"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
 _PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version"}
-_PUBLIC_PREFIX = ("/static/", "/photo/", "/proxy/", "/thumb/")
+# B10修正: /proxy/ を公開リストから外した（未認証で Invidious プロキシを
+# 使えてしまい、無料枠の帯域を消費される恐れがあった）。前端は同一オリジン
+# fetch で Cookie を送るため影響なし。/thumb/ も実在するルートがなく、
+# 未認証で Wista ページが漏れる抜け道になっていたため外した。
+_PUBLIC_PREFIX = ("/static/", "/photo/")
 
 
 class AuthMiddleware(BaseHTTPMiddleware):
@@ -69,22 +72,13 @@ app.include_router(tool_proxy.router)
 
 app.mount("/static", StaticFiles(directory="templates/static"), name="static")
 app.mount("/photo", StaticFiles(directory="photo"), name="photo")
-# ↓wistaのサーバー認証偽装（必ず一番最後）
+# ↓不明なパスは 404 を返す。Wista ツールは /tool/youtube/wista* の
+# 専用ルートで提供されており、このフォールバックに依存していない。
+# （旧仕様: 不明URLにも Wista ページを 200 で返していたため、404 が隠れていた）
 @app.get("/{full_path:path}")
 async def spa_fallback(full_path: str):
     from fastapi.responses import Response
-    if (
-        full_path.startswith("__replco")
-        or full_path.startswith("@")
-        or full_path.startswith("node_modules")
-        or full_path.endswith(".js")
-        or full_path.endswith(".ts")
-        or full_path.endswith(".tsx")
-        or full_path.endswith(".jsx")
-        or full_path.endswith(".map")
-    ):
-        return Response(status_code=404)
-    return FileResponse("templates/tool/youtube/wista.html")
+    return Response(status_code=404)
 
 class StaticCacheMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):

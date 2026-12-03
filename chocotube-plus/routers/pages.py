@@ -15,7 +15,7 @@ HARDCODED_PASSWORD = "kouyou"
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.1"
+CURRENT_VERSION = "1.2"
 
 router = APIRouter()
 
@@ -146,7 +146,7 @@ async def about_page(request: Request):
         request, "about.html",
         {"active": "about", "current_version": CURRENT_VERSION, "is_first_visit": is_first_visit},
     )
-    resp.set_cookie(WELCOME_COOKIE_NAME, "1", httponly=True, samesite="lax", max_age=86400 * 365)
+    resp.set_cookie(WELCOME_COOKIE_NAME, "1", httponly=True, samesite="lax", max_age=86400 * 365, secure=request.url.scheme == "https")
     return resp
 
 
@@ -181,14 +181,17 @@ async def api_login(request: Request):
         httponly=True,
         samesite="lax",
         max_age=86400 * 30,
+        # Render では --proxy-headers により https と判定される。
+        # ローカル http では False になり従来通り動作する。
+        secure=request.url.scheme == "https",
     )
     return response
 
 
 @router.get("/logout")
-async def logout():
+async def logout(request: Request):
     response = RedirectResponse(url="/login")
-    response.delete_cookie(AUTH_COOKIE_NAME)
+    response.delete_cookie(AUTH_COOKIE_NAME, secure=request.url.scheme == "https")
     return response
 
 
