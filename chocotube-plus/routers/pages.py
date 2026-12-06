@@ -15,7 +15,7 @@ HARDCODED_PASSWORD = "kouyou"
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.2"
+CURRENT_VERSION = "1.3"
 
 router = APIRouter()
 
@@ -116,12 +116,19 @@ _LINKS_STATUS_CACHE = {"time": 0.0, "data": None}
 _LINKS_STATUS_TTL = 6 * 3600
 
 
+# v1.3: 配布リンクが約700件に増えたため、状態確認の同時実行数を制限する。
+# あわせて「死亡枠」のリンクは確認済みの記録として実測を省略し、
+# 到達不可として返す（実測対象を生存側の約300件に絞り、初回確認を軽くする）。
+_LINKS_STATUS_SEMAPHORE = asyncio.Semaphore(40)
+
+
 async def _check_one_link(client, url: str) -> dict:
-    try:
-        async with client.stream("GET", url, timeout=8.0) as resp:
-            return {"alive": resp.status_code < 400, "status": resp.status_code}
-    except Exception:
-        return {"alive": False, "status": None}
+    async with _LINKS_STATUS_SEMAPHORE:
+        try:
+            async with client.stream("GET", url, timeout=6.0) as resp:
+                return {"alive": resp.status_code < 400, "status": resp.status_code}
+        except Exception:
+            return {"alive": False, "status": None}
 
 
 @router.get("/api/links-status")
@@ -131,9 +138,14 @@ async def links_status():
     if cached is not None and now - _LINKS_STATUS_CACHE["time"] < _LINKS_STATUS_TTL:
         return cached
     client = core.http_client
-    urls = [link["url"] for link in DISTRIBUTION_LINKS]
+    data = {
+        link["url"]: {"alive": False, "status": None}
+        for link in DISTRIBUTION_LINKS
+        if link["category"] == "dead"
+    }
+    urls = [link["url"] for link in DISTRIBUTION_LINKS if link["category"] != "dead"]
     results = await asyncio.gather(*[_check_one_link(client, url) for url in urls])
-    data = {url: result for url, result in zip(urls, results)}
+    data.update({url: result for url, result in zip(urls, results)})
     _LINKS_STATUS_CACHE["data"] = data
     _LINKS_STATUS_CACHE["time"] = now
     return data
