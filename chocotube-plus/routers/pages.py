@@ -1,6 +1,4 @@
-import asyncio
 import json
-import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -112,43 +110,20 @@ async def links_page(request: Request):
     )
 
 
-_LINKS_STATUS_CACHE = {"time": 0.0, "data": None}
-_LINKS_STATUS_TTL = 6 * 3600
-
-
-# v1.3: 配布リンクが約700件に増えたため、状態確認の同時実行数を制限する。
-# あわせて「死亡枠」のリンクは確認済みの記録として実測を省略し、
-# 到達不可として返す（実測対象を生存側の約300件に絞り、初回確認を軽くする）。
-_LINKS_STATUS_SEMAPHORE = asyncio.Semaphore(40)
-
-
-async def _check_one_link(client, url: str) -> dict:
-    async with _LINKS_STATUS_SEMAPHORE:
-        try:
-            async with client.stream("GET", url, timeout=6.0) as resp:
-                return {"alive": resp.status_code < 400, "status": resp.status_code}
-        except Exception:
-            return {"alive": False, "status": None}
+# 配布リンクの状態は、確認日（LINKS_CHECKED_DATE）時点の記録を静的に返す。
+# かつて /api/links-status は生存側の全URL（約300件）へ実測アクセスしていたが、
+# Render 無料枠の月間帯域（5GB）を圧迫するため実測を廃止した。
+# このエンドポイントは外部への HTTP リクエストを一切行わない。
+# 「死亡枠」は到達不可、それ以外は確認日時点の生存として返す。
+_LINKS_STATUS_STATIC = {
+    link["url"]: {"alive": link["category"] != "dead", "status": None}
+    for link in DISTRIBUTION_LINKS
+}
 
 
 @router.get("/api/links-status")
 async def links_status():
-    now = time.time()
-    cached = _LINKS_STATUS_CACHE["data"]
-    if cached is not None and now - _LINKS_STATUS_CACHE["time"] < _LINKS_STATUS_TTL:
-        return cached
-    client = core.http_client
-    data = {
-        link["url"]: {"alive": False, "status": None}
-        for link in DISTRIBUTION_LINKS
-        if link["category"] == "dead"
-    }
-    urls = [link["url"] for link in DISTRIBUTION_LINKS if link["category"] != "dead"]
-    results = await asyncio.gather(*[_check_one_link(client, url) for url in urls])
-    data.update({url: result for url, result in zip(urls, results)})
-    _LINKS_STATUS_CACHE["data"] = data
-    _LINKS_STATUS_CACHE["time"] = now
-    return data
+    return _LINKS_STATUS_STATIC
 
 
 @router.get("/about")
