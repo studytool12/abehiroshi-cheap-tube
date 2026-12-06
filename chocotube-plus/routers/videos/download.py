@@ -1,3 +1,5 @@
+import os
+import time
 from urllib.parse import quote, urlparse
 
 import httpx
@@ -5,6 +7,39 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 router = APIRouter()
+
+# Public base URL of the user's PC download proxy (ngrok fixed domain).
+# When it is reachable, via=pc downloads are 302-redirected straight to the
+# PC so the media bytes never pass through this server (Render free-tier
+# bandwidth is only 5 GB/month). COMPANION_DL_PUBLIC_BASE overrides it.
+_DL_PUBLIC_BASE = os.environ.get(
+    "COMPANION_DL_PUBLIC_BASE", "https://hangup-qualm-census.ngrok-free.dev"
+).rstrip("/")
+
+# Liveness probe for the public base: short timeout, result cached in
+# memory for a short while so /download does not probe on every request.
+_DL_PROBE_TTL = 60.0
+_dl_probe_cache = {"time": 0.0, "alive": False}
+
+
+async def _dl_public_alive() -> bool:
+    if not _DL_PUBLIC_BASE:
+        return False
+    now = time.monotonic()
+    if now - _dl_probe_cache["time"] < _DL_PROBE_TTL:
+        return bool(_dl_probe_cache["alive"])
+    alive = False
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=2.0, read=3.0, write=2.0, pool=2.0)) as probe:
+            resp = await probe.get(f"{_DL_PUBLIC_BASE}/dl")
+            # ngrok answers with its own error page (Ngrok-Error-Code
+            # header, e.g. ERR_NGROK_3200) while the tunnel is down; any
+            # other response means the PC endpoint itself answered.
+            alive = "ngrok-error-code" not in resp.headers
+    except Exception:
+        alive = False
+    _dl_probe_cache.update(time=now, alive=alive)
+    return alive
 
 # Downloads use a dedicated client: the shared client's 5s connect timeout
 # is too tight for media hosts, and its 18s read timeout can abort slow
@@ -36,14 +71,27 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
         return RedirectResponse(url=url, status_code=302)
     targets = [url]
     if via == "pc":
-        # The browser never talks to the PC directly: ts.net is blocked by
-        # the user's web filter, and googlevideo refuses this server's own
-        # datacenter IP (403). So relay through the download proxy on the
-        # user's PC, reached server-side over the Funnel /dl mount; the PC
-        # fetches the media from the home IP and we stream it through.
-        # Hosts are tried in order (primary PC, then the fallback PC).
         from routers.videos.watch import _COMP_EXT_SECRET, _COMP_EXT_URLS
 
+        if await _dl_public_alive():
+            # Preferred path (bandwidth saving): hand the browser straight
+            # to the PC's public /dl endpoint with a 302. The media bytes
+            # flow PC -> browser only; this server just returns the small
+            # redirect, so no download traffic counts against Render.
+            return RedirectResponse(
+                url=f"{_DL_PUBLIC_BASE}/dl?u={quote(url, safe='')}"
+                f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}",
+                status_code=302,
+            )
+        # Fallback (public tunnel down): the previous Render-relayed stream.
+        # The browser never talks to the PC directly here: ts.net is
+        # blocked by the user's web filter, and googlevideo refuses this
+        # server's own datacenter IP (403). So relay through the download
+        # proxy on the user's PC, reached server-side over the Funnel /dl
+        # mount; the PC fetches the media from the home IP and we stream it
+        # through. This fallback DOES consume Render bandwidth, which is
+        # why the redirect above is preferred whenever the tunnel is up.
+        # Hosts are tried in order (primary PC, then the fallback PC).
         if not _COMP_EXT_URLS:
             return JSONResponse({"error": "pc relay not configured"}, status_code=502)
         targets = [
