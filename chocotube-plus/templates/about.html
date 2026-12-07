@@ -322,6 +322,12 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.7 — 自前 Innertube のストリーム取得を追加（公開インスタンスに頼らない取得元）</h3>
+      <ul>
+        <li>サーバーから YouTube の player API へ直接問い合わせる自前取得（/api/selfstream）を追加し、代替ストリーム（/api/altstream）の最優先にした（自前 → Piped 2件 → Invidious 1件の順）</li>
+        <li>Piped 2件は他の動画でほぼ取得できなくなった（NewPipe 抽出器の故障）ため、自前取得がダメなときの予備として残した</li>
+        <li>使える公開インスタンスを公式一覧・公式外とも再調査したが、新たに追加できるものはなかった（詳細は調査記録を参照）</li>
+      </ul>
       <h3>v1.6 — YouTube代替インスタンスをストリームのフォールバックに追加</h3>
       <ul>
         <li>Piped 2件（private.coffee → ducks.party）→ Invidious 1件（chocolatemoo53）の順で試す代替ストリーム取得（/api/altstream）を追加</li>

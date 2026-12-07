@@ -947,6 +947,10 @@ async def api_video_info(video_id: str, nocache: bool = False):
 
 # v1.6: 2026-12-07に生存確認済みの2件のみ。wireway.ch / winscloud.net は
 # 未確認のため除外。順番は private.coffee → ducks.party。
+# v1.7（2026-12-07 23:50 JST 再確認）: 両件ともサンプル動画では 200 だが
+# 他の動画では HTTP 500「ANDROID player response is not valid」が多く、
+# ほぼ半死状態。一部動画では今も取得できるためフォールバックとして残す。
+# wireway.ch は 404、winscloud.net は同じ 500 エラーのため追加しない。
 _PIPED_INSTANCES = [
     "https://api.piped.private.coffee",
     "https://pipedapi.ducks.party",
@@ -1089,18 +1093,26 @@ async def api_piped_stream(video_id: str, want_proxy: bool = True, request: Requ
         })
 
 
-# ── 代替ストリーム（Piped → Invidious のフォールバック） v1.6 ──────────────
+# ── 代替ストリーム（自前 Innertube → Piped → Invidious のフォールバック） v1.7 ─
 # 既存の取得元（Companion / Invidious プール / RapidAPI / Zernio / Sia /
-# yt-dlp）が全滅したときの予備。2026-12-07に生存確認済みの公開
-# インスタンスだけを使う。順番は Piped 2件 → Invidious 1件で、各10秒
-# タイムアウト（最悪でも約30秒で切り上がる）。
+# yt-dlp）が全滅したときの予備。2026-12-07 23:50 JST に再確認した結果、
+# Piped 2件はサンプル動画では 200 を返すが他の動画ではほぼ全滅する
+# （HTTP 500「ANDROID player response is not valid」＝NewPipe 抽出器の
+# 故障。dQw4w9WgXcQ・jNQXAC9IVRw など一部動画では今も取得できる）。
+# そのため v1.7 では自前 Innertube を最優先に追加し、順番は
+# 自前 Innertube → Piped 2件 → Invidious 1件。各10秒タイムアウト。
+# - 自前 Innertube: サーバーから YouTube の player API へ直接 POST
+#   （ANDROID クライアント。/api/selfstream も参照）
 # - Piped: api.piped.private.coffee → pipedapi.ducks.party
 # - Invidious: yt.chocolatemoo53.com（API・CORS 公開あり。formatStreams は
 #   空で adaptiveFormats のみ返すため、前端は HQ モードで再生する）
-# invidious.tiekoetter.com は API 非公開（api: false）で /api/v1/videos が
-# 403 を返すため API フォールバックには使えない（閲覧専用）。条件付きの
-# inv.nadeko.net（断続 502）/ invidious.nerdvpn.de（VM から到達不可）は
-# 不安定のため今回は入れない。
+# invidious.tiekoetter.com / invidious.nerdvpn.de は API 非公開で
+# /api/v1/videos が 403、inv.nadeko.net は 502／403（Endpoint disabled）
+# のため API フォールバックには使えない。公式外の inv.in.projectsegfau.lt
+# は「Service has been shutdown」、invidious.no-logs.com / inv.tux.pizza
+# は VM から到達不可（タイムアウト）。Cobalt は api.cobalt.tools が
+# JWT 認証必須、co.wukko.me は到達不可のため対象外。公式 Piped 一覧の
+# 他13件も 2026-12-07 23:48 JST に再確認して全滅（521/502/410/到達不可）。
 _ALT_INVIDIOUS_INSTANCES = [
     "https://yt.chocolatemoo53.com",
 ]
@@ -1108,6 +1120,76 @@ _ALT_TIMEOUT = 10.0
 _ALT_CACHE: dict = {}
 _ALT_TTL = 120
 _ALT_CACHE_MAX = 200
+
+
+# ── 自前 Innertube ストリーム取得（v1.7・オリジナルAPI） ───────────────────
+# 公開インスタンスに頼らない取得元。YouTube の Innertube player API へ
+# サーバーから直接 POST する（ANDROID クライアント）。API キーは YouTube
+# Web ページに埋め込まれている公開キーで、yt-dlp も同じものを使う
+# （秘密情報ではない）。PO トークンは不要。2026-12-07 23:49 JST に VM
+# から 6動画すべてで playability OK・直 googlevideo URL 付きで取得できた
+# （WEB クライアントは UNPLAYABLE になるため使わない。iOS も OK だが
+# adaptive のみ 8件と少ないため ANDROID を採用）。Render の IP では
+# YouTube 側の bot 判定で弾かれる可能性があり、その場合は素早く失敗して
+# Piped / Invidious へフォールバックする。追加サービスは立てない。
+# 帯域対策：リクエストは JSON 約20KB・1回のみで、結果を 30分キャッシュ
+# （署名 URL の有効期限 ~6時間より十分短い）。再生自体はブラウザ→
+# googlevideo 直通でサーバー帯域は使わない。yt-dlp のような重い
+# サブプロセス起動もない。
+_SELF_INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
+_SELF_INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/player"
+_SELF_CACHE: dict = {}
+_SELF_TTL = 1800  # 30分
+_SELF_CACHE_MAX = 200
+
+
+async def _fetch_self_innertube(video_id: str) -> dict | None:
+    """自前 Innertube（ANDROID）でストリーム情報を取得する。"""
+    now = time.time()
+    hit = _SELF_CACHE.get(video_id)
+    if hit and now - hit[0] < _SELF_TTL:
+        return hit[1]
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(_ALT_TIMEOUT), follow_redirects=True) as cl:
+            r = await cl.post(
+                _SELF_INNERTUBE_URL,
+                params={"key": _SELF_INNERTUBE_KEY},
+                json={
+                    "context": {"client": {"clientName": "ANDROID", "clientVersion": "20.10.38", "androidSdkVersion": 30}},
+                    "videoId": video_id,
+                },
+                headers={"Content-Type": "application/json"},
+            )
+            r.raise_for_status()
+            data = r.json()
+        ps = data.get("playabilityStatus") or {}
+        if ps.get("status") not in ("OK", None):
+            return None
+        sd = data.get("streamingData") or {}
+        if not sd.get("formats") and not sd.get("adaptiveFormats"):
+            return None
+        out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self")
+        if not out["formatStreams"] and not out["adaptiveFormats"]:
+            return None
+        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+        if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
+            _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
+            _SELF_CACHE.pop(_oldest, None)
+        _SELF_CACHE[video_id] = (now, out)
+        return out
+    except Exception:
+        return None
+
+
+@router.get("/api/selfstream/{video_id}")
+async def api_self_stream(video_id: str):
+    """自前 Innertube だけでストリームを取得する（診断・単体テスト用）。"""
+    if not _YDL_ID_RE.match(video_id):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    out = await _fetch_self_innertube(video_id)
+    if not out:
+        return JSONResponse({"error": "self innertube fetch failed"}, status_code=502)
+    return JSONResponse(out, headers={"X-Instance-Used": "self-innertube"})
 
 
 def _piped_streams_to_invidious(data: dict) -> dict:
@@ -1207,14 +1289,23 @@ async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
 
 @router.get("/api/altstream/{video_id}")
 async def api_alt_stream(video_id: str):
-    """Piped → Invidious の順で試す代替ストリーム取得。既存の取得元が
-    失敗したときのフォールバック専用（前端の auto レースから呼ぶ）。"""
+    """自前 Innertube → Piped → Invidious の順で試す代替ストリーム取得。
+    既存の取得元が失敗したときのフォールバック専用（前端の auto レース
+    から呼ぶ）。v1.7 で自前 Innertube を最優先に追加。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     now = time.time()
     hit = _ALT_CACHE.get(video_id)
     if hit and now - hit[0] < _ALT_TTL:
         return JSONResponse(hit[1], headers={"X-Instance-Used": hit[2]})
+    # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
+    self_out = await _fetch_self_innertube(video_id)
+    if self_out:
+        if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
+            _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
+            _ALT_CACHE.pop(_oldest, None)
+        _ALT_CACHE[video_id] = (now, self_out, "self-innertube")
+        return JSONResponse(self_out, headers={"X-Instance-Used": "self-innertube"})
     # 1) Piped インスタンスを順に試す
     for inst in _PIPED_INSTANCES:
         try:
