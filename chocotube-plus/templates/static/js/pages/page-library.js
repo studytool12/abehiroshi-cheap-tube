@@ -112,6 +112,16 @@ function renderHistory() {
       dateEl.className = 'lib-hist-date';
       dateEl.textContent = formatLibDate(v.watchedAt);
       card.appendChild(dateEl);
+      // v1.4: 途中で止めた動画には「続きから」バッジを出す
+      if (typeof getSavedPosition === 'function') {
+        const pos = getSavedPosition(v.videoId);
+        if (pos > 5) {
+          const resumeEl = document.createElement('div');
+          resumeEl.className = 'lib-hist-resume';
+          resumeEl.textContent = '▶ 続きから ' + formatDuration(pos);
+          card.appendChild(resumeEl);
+        }
+      }
       grid.appendChild(card);
       if (!v.authorThumbnails && v.authorId) {
         missingIcons.push({ card, authorId: v.authorId });

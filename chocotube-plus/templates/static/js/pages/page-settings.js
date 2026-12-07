@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
   initTabs();
   initSettings();
+  initWallpaper();
 });
 
 function initTabs() {
@@ -61,6 +62,11 @@ function initSettings() {
   const searchSuggestions        = document.getElementById('searchSuggestionsToggle');
   const searchSourceOrderSelect  = document.getElementById('searchSourceOrderSelect');
 
+  const secretModeToggle       = document.getElementById('secretModeToggle');
+  const titleDisguiseSelect    = document.getElementById('titleDisguiseSelect');
+  const titleDisguiseCustomRow = document.getElementById('titleDisguiseCustomRow');
+  const titleDisguiseCustomInput = document.getElementById('titleDisguiseCustomInput');
+
   speedSelect.value            = String(settings.defaultSpeed);
   loopToggle.checked           = !!settings.loop;
   autoplayNextToggle.checked   = !!settings.autoplayNext;
@@ -79,6 +85,12 @@ function initSettings() {
   searchIncludeShorts.checked     = settings.searchIncludeShorts !== false;
   searchSuggestions.checked       = settings.searchSuggestions  !== false;
   searchSourceOrderSelect.value   = settings.searchSourceOrder  || 'inv-piped';
+  if (secretModeToggle) secretModeToggle.checked = !!settings.secretMode;
+  if (titleDisguiseSelect) {
+    titleDisguiseSelect.value = settings.titleDisguise || 'off';
+    if (titleDisguiseCustomInput) titleDisguiseCustomInput.value = settings.titleDisguiseCustom || '';
+    if (titleDisguiseCustomRow) titleDisguiseCustomRow.hidden = titleDisguiseSelect.value !== 'custom';
+  }
   if (settings.searchFeatures) {
     settings.searchFeatures.split(',').forEach(f => {
       const cb = searchFeaturesWrap.querySelector(`input[value="${f}"]`);
@@ -135,6 +147,17 @@ function initSettings() {
     showToast();
   }
 
+  function persistPrivacy() {
+    saveSettings({
+      ...getSettings(),
+      secretMode:         secretModeToggle ? secretModeToggle.checked : false,
+      titleDisguise:      titleDisguiseSelect ? titleDisguiseSelect.value : 'off',
+      titleDisguiseCustom: titleDisguiseCustomInput ? titleDisguiseCustomInput.value.trim() : '',
+    });
+    if (typeof applyTitleDisguise === 'function') applyTitleDisguise();
+    showToast();
+  }
+
   volumeSlider.addEventListener('input', () => {
     volumeValue.textContent = `${volumeSlider.value}%`;
     updateVolSliderFill();
@@ -165,11 +188,31 @@ function initSettings() {
   searchSuggestions.addEventListener('change', persistSearch);
   searchSourceOrderSelect.addEventListener('change', persistSearch);
 
+  if (secretModeToggle) secretModeToggle.addEventListener('change', () => {
+    if (secretModeToggle.checked) {
+      if (confirm('シークレットモードをオンにします。すでに保存されている視聴履歴・検索履歴・再生位置も削除しますか？')) {
+        clearHistory();
+        clearShortsHistory();
+        clearSearchHistory();
+        if (typeof clearAllPositions === 'function') clearAllPositions();
+      }
+    }
+    persistPrivacy();
+  });
+  if (titleDisguiseSelect) titleDisguiseSelect.addEventListener('change', () => {
+    if (titleDisguiseCustomRow) titleDisguiseCustomRow.hidden = titleDisguiseSelect.value !== 'custom';
+    persistPrivacy();
+  });
+  if (titleDisguiseCustomInput) titleDisguiseCustomInput.addEventListener('input', persistPrivacy);
+
   initShortsSourceOrder(showToast);
 
   resetBtn.addEventListener('click', () => {
     if (!confirm('設定をすべてリセットしますか？')) return;
     localStorage.removeItem('chocotube_settings');
+    // v1.4: 壁紙も一緒にリセットする
+    try { localStorage.removeItem('choco_wallpaper'); } catch (_) {}
+    if (typeof window.applyWallpaper === 'function') window.applyWallpaper();
     const def = getSettings();
     speedSelect.value            = String(def.defaultSpeed);
     loopToggle.checked           = def.loop;
@@ -189,6 +232,11 @@ function initSettings() {
     searchIncludeShorts.checked    = def.searchIncludeShorts !== false;
     searchSuggestions.checked      = def.searchSuggestions  !== false;
     searchSourceOrderSelect.value  = 'inv-piped';
+    if (secretModeToggle) secretModeToggle.checked = false;
+    if (titleDisguiseSelect) titleDisguiseSelect.value = 'off';
+    if (titleDisguiseCustomInput) titleDisguiseCustomInput.value = '';
+    if (titleDisguiseCustomRow) titleDisguiseCustomRow.hidden = true;
+    if (typeof applyTitleDisguise === 'function') applyTitleDisguise();
     updateVolSliderFill();
     initShortsSourceOrder(showToast);
     showToast();
@@ -218,6 +266,111 @@ function initSettings() {
     showToast();
   });
 }
+/* ===== WALLPAPER (v1.4) =====
+   壁紙は localStorage 'choco_wallpaper' ({type:'color'|'image'|'none', value}) に
+   保存し、全ページで background.js が適用する。画像ファイルは
+   canvas で最大1280pxに縮小してから保存し、容量を抑える。 */
+function initWallpaper() {
+  const KEY = 'choco_wallpaper';
+  const preview = document.getElementById('wallpaperPreview');
+  const previewLabel = document.getElementById('wallpaperPreviewLabel');
+  if (!preview) return;
+
+  const toast = document.getElementById('savedToast');
+  let toastTimer = null;
+  function showToast() {
+    if (!toast) return;
+    toast.classList.add('visible');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('visible'), 2000);
+  }
+
+  function getWallpaper() {
+    try { return JSON.parse(localStorage.getItem(KEY) || 'null'); } catch { return null; }
+  }
+
+  function renderPreview() {
+    const wp = getWallpaper();
+    preview.style.backgroundImage = '';
+    preview.style.backgroundColor = '';
+    document.querySelectorAll('.wallpaper-swatch').forEach(b => {
+      b.classList.toggle('active', !!(wp && wp.type === 'color' && wp.value === b.dataset.color));
+    });
+    if (!wp || wp.type === 'none' || !wp.value) {
+      previewLabel.textContent = '壁紙なし';
+      return;
+    }
+    if (wp.type === 'color') {
+      preview.style.backgroundColor = wp.value;
+      previewLabel.textContent = '色: ' + wp.value;
+    } else {
+      preview.style.backgroundImage = 'url("' + wp.value.replace(/"/g, '%22') + '")';
+      previewLabel.textContent = '画像の壁紙';
+    }
+  }
+
+  function saveWallpaper(wp) {
+    try {
+      if (!wp || wp.type === 'none') localStorage.removeItem(KEY);
+      else localStorage.setItem(KEY, JSON.stringify(wp));
+    } catch (e) {
+      alert('壁紙を保存できませんでした（容量オーバーかもしれません）。小さい画像をお試しください。');
+      return;
+    }
+    if (typeof window.applyWallpaper === 'function') window.applyWallpaper();
+    renderPreview();
+    showToast();
+  }
+
+  document.querySelectorAll('.wallpaper-swatch').forEach(btn => {
+    btn.addEventListener('click', () => saveWallpaper({ type: 'color', value: btn.dataset.color }));
+  });
+
+  const picker = document.getElementById('wallpaperColorPicker');
+  document.getElementById('wallpaperColorApplyBtn')?.addEventListener('click', () => {
+    if (picker) saveWallpaper({ type: 'color', value: picker.value });
+  });
+
+  const urlInput = document.getElementById('wallpaperUrlInput');
+  document.getElementById('wallpaperUrlApplyBtn')?.addEventListener('click', () => {
+    const v = (urlInput?.value || '').trim();
+    if (!v) return;
+    if (!/^https?:\/\//i.test(v)) { alert('http(s)から始まる画像URLを入力してください。'); return; }
+    saveWallpaper({ type: 'image', value: v });
+  });
+
+  const fileInput = document.getElementById('wallpaperFileInput');
+  const fileName = document.getElementById('wallpaperFileName');
+  fileInput?.addEventListener('change', () => {
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { alert('画像ファイルを選んでください。'); return; }
+    if (fileName) fileName.textContent = file.name;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const MAX = 1280;
+        const scale = Math.min(1, MAX / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(img.width * scale);
+        canvas.height = Math.round(img.height * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        saveWallpaper({ type: 'image', value: canvas.toDataURL('image/jpeg', 0.82) });
+      };
+      img.onerror = () => alert('画像を読み込めませんでした。');
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById('wallpaperResetBtn')?.addEventListener('click', () => {
+    saveWallpaper({ type: 'none', value: '' });
+  });
+
+  renderPreview();
+}
+
 function initShortsSourceOrder(showToastFn) {
   const SOURCES = {
     xeroxyt:   'Xeroxyt API',

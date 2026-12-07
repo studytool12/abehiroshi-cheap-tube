@@ -228,3 +228,63 @@ function isShortVideo(video) {
   return len > 0 && len <= 90;
 }
 
+
+/* ===== TITLE DISGUISE（タイトル偽装 v1.5）=====
+   タブのタイトルだけを無害なものに見せかける（学校で使う場面を想定）。
+   ページの中身・URL・ファビコンは変わらない。
+   document.title への代入を横取りするため、動画ページ等があとから
+   タイトルを書き換えても偽装が維持される。設定は既存の仕組みと同じく
+   localStorage の chocotube_settings に保存する。 */
+const TITLE_DISGUISE_PRESETS = {
+  google: 'Google',
+  drive: 'Google ドライブ',
+  classroom: 'Google Classroom',
+  docs: 'Google ドキュメント',
+  wiki: 'Wikipedia',
+};
+
+function getTitleDisguiseText() {
+  try {
+    if (typeof getSettings !== 'function') return '';
+    const s = getSettings();
+    if (s.titleDisguise === 'custom') return (s.titleDisguiseCustom || '').trim();
+    if (s.titleDisguise && s.titleDisguise !== 'off') return TITLE_DISGUISE_PRESETS[s.titleDisguise] || '';
+    return '';
+  } catch { return ''; }
+}
+
+let _titleDisguiseInstalled = false;
+let _lastRealTitle = '';
+let _titleProtoDesc = null;
+
+function applyTitleDisguise() {
+  if (!_titleDisguiseInstalled) return false;
+  /* プロトタイプの setter へ直接書く。document.title への代入だと
+     横取り用 setter が偽装後のタイトルを「本当のタイトル」と誤認し、
+     オフに戻したときに復元できなくなるため。 */
+  _titleProtoDesc.set.call(document, getTitleDisguiseText() || _lastRealTitle);
+  return true;
+}
+
+function _installTitleDisguise() {
+  if (_titleDisguiseInstalled) return;
+  const protoDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'title');
+  if (!protoDesc || typeof protoDesc.set !== 'function') return; /* 対応外ブラウザでは無効 */
+  _titleProtoDesc = protoDesc;
+  _lastRealTitle = document.title;
+  Object.defineProperty(document, 'title', {
+    configurable: true,
+    get() { return protoDesc.get.call(document); },
+    set(v) {
+      _lastRealTitle = String(v == null ? '' : v);
+      const disguise = getTitleDisguiseText();
+      protoDesc.set.call(document, disguise || _lastRealTitle);
+    },
+  });
+  _titleDisguiseInstalled = true;
+  /* 初期タイトル（サーバー描画分）にも偽装を適用する */
+  const disguise = getTitleDisguiseText();
+  if (disguise) protoDesc.set.call(document, disguise);
+}
+
+document.addEventListener('DOMContentLoaded', _installTitleDisguise);

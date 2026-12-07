@@ -12,6 +12,7 @@ function getSearchHistory() {
 }
 
 function addSearchHistory(q) {
+  if (isSecretMode()) return;
   if (!q || !q.trim()) return;
   const term = q.trim();
   let hist = getSearchHistory().filter(h => h !== term);
@@ -51,6 +52,7 @@ function getHistory() {
 }
 
 function addHistory(video) {
+  if (isSecretMode()) return;
   const hist = getHistory().filter(h => h.videoId !== video.videoId);
   hist.unshift({ ...video, watchedAt: Date.now() });
   if (hist.length > LIB_HIST_MAX) hist.length = LIB_HIST_MAX;
@@ -70,6 +72,7 @@ function getShortsHistory() {
 }
 
 function addShortsHistory(video) {
+  if (isSecretMode()) return;
   const hist = getShortsHistory().filter(h => h.videoId !== video.videoId);
   hist.unshift({ ...video, watchedAt: Date.now() });
   if (hist.length > LIB_SHORTS_HIST_MAX) hist.length = LIB_SHORTS_HIST_MAX;
@@ -265,6 +268,10 @@ function getSettings() {
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,
     thumbnailMode: 'proxy',
+    /* プライバシー: シークレットモード / タイトル偽装（v1.5追加） */
+    secretMode: false,
+    titleDisguise: 'off',
+    titleDisguiseCustom: '',
   };
   try { return { ...defaults, ...JSON.parse(localStorage.getItem(LIB_SETTINGS_KEY) || '{}') }; }
   catch { return defaults; }
@@ -274,12 +281,27 @@ function saveSettings(s) {
   localStorage.setItem(LIB_SETTINGS_KEY, JSON.stringify(s));
 }
 
+/* ===== SECRET MODE =====
+   オン中は視聴履歴・ショート履歴・検索履歴・再生位置を一切保存しない。
+   判定は保存する側の関数（addHistory / addShortsHistory / addSearchHistory /
+   savePosition）の入口で一括して行うため、呼び出し元の変更は不要。
+   お気に入り・登録チャンネル・プレイリストはユーザーが明示的に行う操作の
+  ため対象外。 */
+function isSecretMode() {
+  try { return !!getSettings().secretMode; } catch { return false; }
+}
+
+function clearAllPositions() {
+  try { localStorage.removeItem(LIB_POSITIONS_KEY); } catch {}
+}
+
 /* ===== PLAYBACK POSITION ===== */
 
 const LIB_POSITIONS_KEY = 'chocotube_positions';
 const POSITIONS_TTL = 30 * 24 * 60 * 60 * 1000;
 
 function getSavedPosition(videoId) {
+  if (isSecretMode()) return 0;
   try {
     const raw = localStorage.getItem(LIB_POSITIONS_KEY);
     if (!raw) return 0;
@@ -292,6 +314,7 @@ function getSavedPosition(videoId) {
 }
 
 function savePosition(videoId, time) {
+  if (isSecretMode()) return;
   try {
     const raw = localStorage.getItem(LIB_POSITIONS_KEY);
     const positions = raw ? JSON.parse(raw) : {};

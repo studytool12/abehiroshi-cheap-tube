@@ -11,6 +11,19 @@ from core import get_client
 
 router = APIRouter()
 
+
+# v1.4 (#5): 検索バックエンドの有効・無効を前端へ知らせる軽量エンドポイント。
+# ytapi / Worker API は環境変数がないと毎回 503 を返すだけなので、
+# 前端はこれを1回だけ確認し、未設定のものは最初から試さない。
+# 外部への問い合わせは一切しない。
+@router.get("/api/search-config")
+async def api_search_config():
+    return JSONResponse({
+        "ytapi": bool(os.environ.get("YOUTUBE_API_KEY", "").strip()),
+        "worker": bool(os.environ.get("WORKER_API_BASE_URL", "").strip()),
+    })
+
+
 # ── Piped search / suggestions ────────────────────────────────────────────────
 
 _PIPED_FALLBACK_INSTANCES = [
@@ -90,7 +103,7 @@ def _normalize_piped_item(item: dict) -> dict | None:
 
 
 _SEARCH_CACHE: dict = {}
-_SEARCH_TTL = 60
+_SEARCH_TTL = 180
 _SEARCH_MAX = 200
 
 _SUGGEST_CACHE: dict = {}
@@ -413,7 +426,7 @@ _YJ_INSTANCES = [
 ]
 
 _YJ_CACHE: dict = {}
-_YJ_TTL = 60
+_YJ_TTL = 120
 _YJ_MAX = 150
 
 
@@ -479,7 +492,11 @@ async def api_yj_search(
 
     # B6修正: 2件のインスタンスを順に試す（以前は1件をランダム選択し、
     # 失敗時に他方を試さず502を返していた）。
+    # v1.4修正(#3): 1件目が200を返しても結果0件なら即returnせず、
+    # もう一方のインスタンスを試す。両方0件の場合は最後の0件応答を
+    # 200で返す（検索結果なしとして表示する）。
     last_err: str | None = None
+    last_empty_data: dict | None = None
     for instance in _YJ_INSTANCES:
         try:
             resp = await client.get(
@@ -505,10 +522,14 @@ async def api_yj_search(
                     oldest = min(_YJ_CACHE, key=lambda k: _YJ_CACHE[k]["time"])
                     _YJ_CACHE.pop(oldest, None)
                 _YJ_CACHE[cache_key] = {"data": data, "time": time.time()}
-            return JSONResponse(data)
+                return JSONResponse(data)
+            # 0件: 次のインスタンスを試すため return しない
+            last_empty_data = data
         except Exception as e:
             last_err = str(e)
             continue
+    if last_empty_data is not None:
+        return JSONResponse(last_empty_data)
     return JSONResponse({"error": last_err or "all instances failed"}, status_code=502)
 
 

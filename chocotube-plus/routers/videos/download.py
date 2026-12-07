@@ -93,7 +93,11 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
         # why the redirect above is preferred whenever the tunnel is up.
         # Hosts are tried in order (primary PC, then the fallback PC).
         if not _COMP_EXT_URLS:
-            return JSONResponse({"error": "pc relay not configured"}, status_code=502)
+            # v1.4 (#4): PC中継がオフであることが分かる文言にする
+            return JSONResponse(
+                {"error": "PC中継がオフです。自宅PCを起動して中継（companion）を開いてから、もう一度お試しください。PCがオフの間はPC経由ダウンロードは使えません。"},
+                status_code=502,
+            )
         targets = [
             f"{base}/dl?u={quote(url, safe='')}"
             f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}"
@@ -120,6 +124,12 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
             await candidate.aclose()
         if upstream is None:
             await client.aclose()
+            if via == "pc":
+                # v1.4 (#4): PC中継のホストに届かなかった = PCオフ・中継停止が原因
+                return JSONResponse(
+                    {"error": "PC中継に接続できませんでした。自宅PCが起動しているか、中継（ngrok / Tailscale）が有効か確認してから、もう一度お試しください。"},
+                    status_code=502,
+                )
             return JSONResponse(
                 {"error": f"HTTP {last_status}" if last_status else "download failed"},
                 status_code=502,
@@ -145,4 +155,10 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
         return StreamingResponse(stream_body(), status_code=upstream.status_code, headers=response_headers)
     except Exception:
         await client.aclose()
+        if via == "pc":
+            # v1.4 (#4): 原因がPC中継側であることを明示する
+            return JSONResponse(
+                {"error": "PC中継経由のダウンロードに失敗しました。自宅PCが起動しているか、中継（ngrok / Tailscale）が有効か確認してから、もう一度お試しください。"},
+                status_code=502,
+            )
         return JSONResponse({"error": "download failed"}, status_code=502)

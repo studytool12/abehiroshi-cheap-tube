@@ -428,6 +428,9 @@ async function fetchAndRender(videoId) {
   fetchEduChoco2();
   initThumbPlay(videoId);
 
+  // v1.4 (#4): PC中継が原因で dlstream が失敗した場合は、その旨を
+  // 覚えておき、最終的なエラー表示で原因と対処を噛み合わせる。
+  let pcOffMsg = '';
   try {
     let streamData, meta;
     try {
@@ -438,6 +441,7 @@ async function fetchAndRender(videoId) {
       streamData = d;
       meta = d;
     } catch (dlErr) {
+      if (String(dlErr && dlErr.message || '').includes('PC中継')) pcOffMsg = String(dlErr.message);
       const [streamResult, videoResult] = await Promise.all([
         withRetry(() => fetchStream(`/api/stream/${videoId}`), 2),
         withRetry(() => fetchStream(`/api/videos/${videoId}`), 2)
@@ -471,7 +475,10 @@ async function fetchAndRender(videoId) {
     if (ctx.cancelled) return;
     loading.setAttribute('hidden', '');
     infoSk.setAttribute('hidden', '');
-    document.getElementById('dlFetchErrorMsg').textContent = '情報の取得に失敗しました。別のインスタンスに切り替えてから再試行してください。';
+    // v1.4 (#4): PC中継オフが原因ならサーバーからの文言をそのまま表示し、
+    // そうでなければ従来の案内を表示する
+    document.getElementById('dlFetchErrorMsg').textContent = pcOffMsg
+      || '情報の取得に失敗しました。別のインスタンスに切り替えてから再試行してください。';
     fetchErr.removeAttribute('hidden');
     console.error(e);
   } finally {

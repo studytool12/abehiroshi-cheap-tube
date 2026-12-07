@@ -1,4 +1,33 @@
 (() => {
+  /* v1.4: 壁紙（localStorage 'choco_wallpaper' {type:'color'|'image'|'none', value}）。
+     全テーマ・全ページで適用する。壁紙がある場合は星空キャンバスを描かない
+     （壁紙を隠してしまうため）。設定ページから window.applyWallpaper() で即時反映する。 */
+  function applyWallpaper() {
+    let wp = null;
+    try { wp = JSON.parse(localStorage.getItem('choco_wallpaper') || 'null'); } catch (e) {}
+    const body = document.body;
+    body.style.backgroundImage = '';
+    body.style.backgroundColor = '';
+    body.style.backgroundSize = '';
+    body.style.backgroundPosition = '';
+    body.style.backgroundAttachment = '';
+    body.classList.remove('has-wallpaper');
+    if (!wp || wp.type === 'none' || !wp.value) return false;
+    body.classList.add('has-wallpaper');
+    if (wp.type === 'color') {
+      body.style.backgroundColor = wp.value;
+    } else if (wp.type === 'image') {
+      body.style.backgroundImage = 'url("' + wp.value.replace(/"/g, '%22') + '")';
+      body.style.backgroundSize = 'cover';
+      body.style.backgroundPosition = 'center';
+      body.style.backgroundAttachment = 'fixed';
+    }
+    return true;
+  }
+  window.applyWallpaper = applyWallpaper;
+  const wallpaperOn = applyWallpaper();
+  if (wallpaperOn) return;
+
   /* abehiroshi-cheap: 星空キャンバスはダーク系テーマ（pro / midnight）でのみ描く。
      標準（フラット・ライト）と light では描画自体を止めて軽量化する。 */
   let _theme = 'default';

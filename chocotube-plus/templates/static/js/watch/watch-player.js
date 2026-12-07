@@ -54,6 +54,9 @@ function setupPlayer(streamData, videoId, instanceUrl) {
         if (hqBtn && !hqBtn.disabled && !isExternalEmbedModeActive() && isStreamModeActive()) {
           hqBtn.click();
         } else if (!isExternalEmbedModeActive()) {
+          // v1.4 (#2): HQにも切り替えられない = この動画はストリーム再生不可。
+          // エラー表示で止めず、埋め込み（Edu / nocookie）へ自動で切り替える。
+          if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) return;
           skeleton.hidden = true;
           errorEl.hidden = false;
           errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
@@ -64,9 +67,16 @@ function setupPlayer(streamData, videoId, instanceUrl) {
       errorEl.hidden = true;
       reloadBtn.hidden = true;
     } else {
-      skeleton.hidden = true;
-      errorEl.hidden = false;
-      errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+      // v1.4 (#2): ストリームが1本も無い場合は即座に埋め込みへ自動切替する。
+      // 切り替え先が無い場合のみエラー表示する。
+      if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) {
+        skeleton.hidden = true;
+        errorEl.hidden = true;
+      } else {
+        skeleton.hidden = true;
+        errorEl.hidden = false;
+        errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+      }
     }
     const qualityLoading = document.getElementById('qualityLoading');
     if (qualityLoading) qualityLoading.hidden = true;
@@ -105,6 +115,9 @@ function setupPlayer(streamData, videoId, instanceUrl) {
         const savedTime = player.currentTime;
         player.setAttribute('hidden', '');
         doStreamAlt(videoId, savedTime).catch(() => {
+          // v1.4 (#2): 代替ストリームも全滅したら、再読み込みを繰り返さず
+          // 埋め込みへ自動切替する。切り替え先が無い場合のみ再読み込みする。
+          if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) return;
           reloadAll(videoId);
         });
       }

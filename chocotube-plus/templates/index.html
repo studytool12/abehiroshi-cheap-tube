@@ -3,7 +3,7 @@
 {% block body_class %}page-home{% endblock %}
 {% block head %}
 <style>
-  /* ホームは YouTube 本家のように「ロゴ＋検索」を中心にした開始ページ。
+  /* ホームは「ロゴ＋検索」を中心にした開始ページ。
      動画グリッドとトレンドは置かず、検索とショートカットに絞る。 */
   .home-main { padding-top: 6vh; }
   .home-hero { padding-bottom: 2.2rem; }
@@ -36,6 +36,7 @@
 <main class="home-main">
   <section class="home-hero">
     <div class="home-hero-logo">
+      <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><polygon points="7,4 20,12 7,20" fill="#fff"/></svg></span>
       <span class="logo-name">abehiroshi-cheap</span>
     </div>
     <p class="home-hero-sub">プライバシーを守りながら動画を楽しもう</p>

@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.3"
+APP_VERSION = "1.5"
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
@@ -138,7 +138,7 @@ _proxy_resp_ttl: dict = {
     "trending_gaming": 300,
     "trending_news":   300,
     "trending_movies": 300,
-    "search":          60,
+    "search":          180,
     "search_suggestions": 30,
     "channel":         120,
     "channel_videos":  120,

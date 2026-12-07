@@ -14,6 +14,10 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="15" height="15"><polygon points="5,3 19,12 5,21"/></svg>
       動画再生
     </button>
+    <button class="settings-tab" data-tab="appearance" role="tab" aria-selected="false">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+      画面・壁紙
+    </button>
     <button class="settings-tab" data-tab="data" role="tab" aria-selected="false">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
       データ管理
@@ -21,6 +25,10 @@
     <button class="settings-tab" data-tab="search" role="tab" aria-selected="false">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
       検索方法
+    </button>
+    <button class="settings-tab" data-tab="privacy" role="tab" aria-selected="false">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      プライバシー
     </button>
   </div>
 
@@ -127,6 +135,66 @@
             <input type="checkbox" id="savePositionToggle" />
             <span class="settings-toggle-track"><span class="settings-toggle-thumb"></span></span>
           </label>
+        </div>
+
+      </section>
+    </div>
+
+    <!-- ===== 画面・壁紙タブ（v1.4） ===== -->
+    <div class="settings-tab-panel" data-panel="appearance">
+      <section class="settings-section">
+
+        <div class="settings-row settings-row--col">
+          <div class="settings-row-info">
+            <div class="settings-row-label">壁紙プレビュー</div>
+            <div class="settings-row-desc">今の壁紙の見た目です。設定はこのブラウザにだけ保存されます（localStorage）</div>
+          </div>
+          <div class="wallpaper-preview" id="wallpaperPreview"><span id="wallpaperPreviewLabel">壁紙なし</span></div>
+        </div>
+
+        <div class="settings-row settings-row--col">
+          <div class="settings-row-info">
+            <div class="settings-row-label">壁紙の色</div>
+            <div class="settings-row-desc">好きな色をタップすると背景色になります</div>
+          </div>
+          <div class="wallpaper-swatches" id="wallpaperSwatches">
+            <button type="button" class="wallpaper-swatch" data-color="#0e7490" style="background:#0e7490" title="ティール"></button>
+            <button type="button" class="wallpaper-swatch" data-color="#1d4ed8" style="background:#1d4ed8" title="ブルー"></button>
+            <button type="button" class="wallpaper-swatch" data-color="#7c3aed" style="background:#7c3aed" title="バイオレット"></button>
+            <button type="button" class="wallpaper-swatch" data-color="#be185d" style="background:#be185d" title="ピンク"></button>
+            <button type="button" class="wallpaper-swatch" data-color="#b45309" style="background:#b45309" title="アンバー"></button>
+            <button type="button" class="wallpaper-swatch" data-color="#166534" style="background:#166534" title="グリーン"></button>
+            <button type="button" class="wallpaper-swatch" data-color="#111827" style="background:#111827" title="ダーク"></button>
+            <button type="button" class="wallpaper-swatch" data-color="#f4f4f2" style="background:#f4f4f2" title="ライトグレー"></button>
+          </div>
+          <div class="wallpaper-custom-row">
+            <input type="color" id="wallpaperColorPicker" value="#0e7490" aria-label="好きな色を選ぶ" />
+            <button class="settings-danger-btn wallpaper-apply-btn" id="wallpaperColorApplyBtn" type="button">この色にする</button>
+          </div>
+        </div>
+
+        <div class="settings-row settings-row--col">
+          <div class="settings-row-info">
+            <div class="settings-row-label">壁紙の画像</div>
+            <div class="settings-row-desc">好きな画像を壁紙にできます。画像URLを貼るか、ファイルを選んでください（ファイルは自動で小さくして保存します）</div>
+          </div>
+          <div class="wallpaper-custom-row">
+            <input type="url" class="settings-text-input" id="wallpaperUrlInput" placeholder="https://example.com/wallpaper.jpg" />
+            <button class="settings-danger-btn wallpaper-apply-btn" id="wallpaperUrlApplyBtn" type="button">この画像にする</button>
+          </div>
+          <div class="wallpaper-custom-row">
+            <label class="wallpaper-file-label" for="wallpaperFileInput">画像ファイルを選ぶ</label>
+            <input type="file" id="wallpaperFileInput" accept="image/*" hidden />
+            <span class="settings-row-desc" id="wallpaperFileName"></span>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">壁紙をやめる</div>
+            <div class="settings-row-desc">背景をテーマの標準に戻します</div>
+          </div>
+          <button class="settings-danger-btn" id="wallpaperResetBtn" type="button">壁紙なしに戻す</button>
         </div>
 
       </section>
@@ -315,6 +383,48 @@
             <div class="settings-row-desc">上から順に試み、5件以上取得できたら次のソースをスキップ</div>
           </div>
           <div id="shortsSourceList" class="shorts-source-list"></div>
+        </div>
+
+      </section>
+    </div>
+
+    <!-- ===== プライバシータブ ===== -->
+    <div class="settings-tab-panel" data-panel="privacy">
+      <section class="settings-section">
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">シークレットモード</div>
+            <div class="settings-row-desc">オンの間は視聴履歴・ショート履歴・検索履歴・再生位置をこの端末に一切保存しません。お気に入り・登録チャンネル・プレイリストは自分で登録するものなので保存されます。オンにするとき、すでに保存されている履歴も削除するか聞きます</div>
+          </div>
+          <label class="settings-toggle">
+            <input type="checkbox" id="secretModeToggle" />
+            <span class="settings-toggle-track"><span class="settings-toggle-thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">タイトル偽装</div>
+            <div class="settings-row-desc">ブラウザのタブに表示されるタイトルを無害なものに変えます。ページの中身やアドレスは変わりません</div>
+          </div>
+          <select class="settings-select" id="titleDisguiseSelect">
+            <option value="off">オフ（通常のタイトル）</option>
+            <option value="google">Google</option>
+            <option value="drive">Google ドライブ</option>
+            <option value="classroom">Google Classroom</option>
+            <option value="docs">Google ドキュメント</option>
+            <option value="wiki">Wikipedia</option>
+            <option value="custom">カスタム（下で入力）</option>
+          </select>
+        </div>
+
+        <div class="settings-row" id="titleDisguiseCustomRow" hidden>
+          <div class="settings-row-info">
+            <div class="settings-row-label">カスタムタイトル</div>
+            <div class="settings-row-desc">タブに表示したいタイトルを入力します（空のときは偽装しません）</div>
+          </div>
+          <input type="text" class="settings-select" id="titleDisguiseCustomInput" placeholder="例：数学の宿題" maxlength="60" />
         </div>
 
       </section>

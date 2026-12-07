@@ -27,7 +27,9 @@ async function fetchZernioStreamData(videoId) {
 
 async function fetchYtdlpStream(videoId) {
   const res = await fetch(`/api/ytdlpstream/${encodeURIComponent(videoId)}`, {
-    signal: AbortSignal.timeout(60000)
+    // v1.4 (#6): サーバー側は最悪約15秒で切り上がるようになったため、
+    // 前端の待ち時間も 60秒→25秒に短縮する
+    signal: AbortSignal.timeout(25000)
   });
   if (!res.ok) throw new Error(`yt-dlp HTTP ${res.status}`);
   const data = await res.json();
@@ -156,8 +158,13 @@ async function doStreamAlt(videoId, restoreTime = 0) {
     const formats = newStreamData.formatStreams || [];
     if (formats.length === 0) {
       if (isStreamModeActive()) {
-        errorEl.hidden = false;
-        document.getElementById('playerErrorMsg').textContent = 'このAPIではストリームURLが取得できませんでした。';
+        // v1.4 (#2): 代替取得でもストリーム0件なら埋め込みへ自動切替する
+        if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) {
+          errorEl.hidden = true;
+        } else {
+          errorEl.hidden = false;
+          document.getElementById('playerErrorMsg').textContent = 'このAPIではストリームURLが取得できませんでした。';
+        }
         if (status) { status.textContent = 'ストリームURLなし'; status.className = 'pc-alt-status stream-alt-fail'; }
       }
     } else {
@@ -497,14 +504,19 @@ function initCustomControls() {
       b.classList.toggle('active', parseFloat(b.dataset.speed) === currentSpeed);
     });
     vcSpeedWrap.classList.remove('dd-open');
+    // v1.4: 最後に使った速度を覚えておき、次に開く動画にも適用する
+    try { localStorage.setItem('choco_last_speed', String(currentSpeed)); } catch (_) {}
   }
   vcSpeedPanel.querySelectorAll('.vctrls-dd-opt').forEach(btn => {
     btn.addEventListener('click', (e) => { e.stopPropagation(); setSpeed(btn.dataset.speed); });
   });
 
   // Apply settings: default speed + loop + volume
+  // v1.4: 前回使った速度があればそれを優先し、無ければデフォルト速度を使う
   const _initSettings = getSettings();
-  if (_initSettings.defaultSpeed !== 1) setSpeed(_initSettings.defaultSpeed);
+  const _lastSpeed = parseFloat(localStorage.getItem('choco_last_speed') || '');
+  if (!isNaN(_lastSpeed) && _lastSpeed > 0) setSpeed(_lastSpeed);
+  else if (_initSettings.defaultSpeed !== 1) setSpeed(_initSettings.defaultSpeed);
   player.loop = listParam ? false : !!_initSettings.loop;
 
   // ── 再生設定アコーディオン + トグル ──

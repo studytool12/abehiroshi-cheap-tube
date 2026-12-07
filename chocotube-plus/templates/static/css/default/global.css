@@ -84,7 +84,7 @@
   align-items: center;
   gap: 0.7rem;
   padding: 0.55rem 0.8rem;
-  border-radius: 0;
+  border-radius: 10px;
   color: var(--text);
   text-decoration: none;
   font-size: 0.92rem;
@@ -97,8 +97,8 @@
 }
 
 .sidebar-nav-link.active {
-  color: var(--accent);
-  background: var(--surface2);
+  color: var(--accent-bright);
+  background: rgba(14, 116, 144, 0.12);
   font-weight: 700;
 }
 
@@ -170,6 +170,15 @@ header {
   border-bottom: 1px solid var(--border);
 }
 
+/* v1.4: ヘッダー下のグラデーションライン（ティール→バイオレット→ピンク）。
+   本家とは違う配色の目印。 */
+header::after {
+  content: '';
+  display: block;
+  height: 3px;
+  background: linear-gradient(90deg, #0e7490 0%, #7c3aed 55%, #db2777 100%);
+}
+
 .header-inner {
   max-width: 1400px;
   margin: 0 auto;
@@ -181,12 +190,42 @@ header {
 
 /* ===== LOGO ===== */
 .logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
   text-decoration: none;
   font-size: 1.3rem;
   font-weight: 700;
   color: var(--text);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+/* v1.4: ロゴマーク（ティール→バイオレット→ピンクの角丸タイル＋白い三角）。
+   文字だけだったロゴを図形付きにし、本家との見分けをつける。 */
+.logo-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, #0e7490 0%, #7c3aed 55%, #db2777 100%);
+  box-shadow: 0 2px 8px rgba(14, 116, 144, 0.35);
+}
+
+.sidebar-logo {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  text-decoration: none;
+}
+
+.home-hero-logo .logo-mark {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
 }
 
 .logo-name {
@@ -278,6 +317,10 @@ header {
 }
 
 .home-hero-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
   font-size: 2rem;
   font-weight: 700;
   margin-bottom: 0.4rem;

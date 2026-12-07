@@ -59,6 +59,33 @@ function buildWorkerApiPath(filters) {
   return `/api/worker-search?${p.toString()}`;
 }
 
+// v1.4 (#5): ytapi / Worker API が未設定なら最初から試さない。
+// /api/search-config をセッション中1回だけ確認し、結果を sessionStorage に
+// 1時間キャッシュする。取得に失敗した場合は従来通り試す（安全側に倒す）。
+let _searchConfigPromise = null;
+function getSearchConfig() {
+  if (_searchConfigPromise) return _searchConfigPromise;
+  _searchConfigPromise = (async () => {
+    try {
+      const raw = sessionStorage.getItem('choco_search_config');
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached && Date.now() - cached.ts < 3600 * 1000) return cached.cfg;
+      }
+    } catch (_) {}
+    try {
+      const r = await fetch('/api/search-config', { signal: AbortSignal.timeout(5000) });
+      if (r.ok) {
+        const cfg = await r.json();
+        try { sessionStorage.setItem('choco_search_config', JSON.stringify({ cfg, ts: Date.now() })); } catch (_) {}
+        return cfg;
+      }
+    } catch (_) {}
+    return { ytapi: true, worker: true };
+  })();
+  return _searchConfigPromise;
+}
+
 function switchSourceUI(source) {
   if (currentSource === source) return;
   currentSource = source;
@@ -560,11 +587,13 @@ async function doSearch(resetPage = false) {
     // so try it first for plain keyword searches (it ignores the
     // Invidious-only filters, hence the defaults check). Any failure
     // (including "not configured") falls through to Invidious / Piped.
+    // v1.4 (#5): 未設定の場合は /api/search-config で確認して試さない。
     const filtersAreDefault = (!filters.sort_by || filters.sort_by === 'relevance')
       && !filters.date && !filters.duration
       && (!filters.type || filters.type === 'all' || filters.type === 'video')
       && !filters.features;
-    if (filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
+    const searchCfg = await getSearchConfig();
+    if (searchCfg.ytapi && filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
       try {
         const ytFilters = { q, nextpage: currentPage > 1 ? (ytapiNextpages[currentPage] || null) : null };
         const resp = await fetch(buildYtApiPath(ytFilters), { signal: AbortSignal.timeout(12000) });
@@ -581,7 +610,8 @@ async function doSearch(resetPage = false) {
     // after the YouTube Data API: it needs no quota and is immune to
     // public-instance outages. Same plain-keyword-only conditions as
     // ytapi, and any failure falls through to Invidious / Piped.
-    if (!raw && filtersAreDefault && (currentPage === 1 || currentSource === 'worker')) {
+    // v1.4 (#5): 未設定の場合は試さない。
+    if (searchCfg.worker && !raw && filtersAreDefault && (currentPage === 1 || currentSource === 'worker')) {
       try {
         const workerFilters = { q, nextpage: currentPage > 1 ? (workerNextpages[currentPage] || null) : null };
         const resp = await fetch(buildWorkerApiPath(workerFilters), { signal: AbortSignal.timeout(12000) });

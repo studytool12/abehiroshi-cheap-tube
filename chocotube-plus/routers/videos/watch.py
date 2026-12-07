@@ -54,7 +54,7 @@ async def _rs0(video_id:str):
         if not k or k in tk:break
         tk.add(k)
         try:
-            cl=await get_client();rp=await cl.get(f'https://{_YH}/dl',params={'id':video_id},headers={'X-RapidAPI-Key':k,'X-RapidAPI-Host':_YH},timeout=httpx.Timeout(18.0))
+            cl=await get_client();rp=await cl.get(f'https://{_YH}/dl',params={'id':video_id},headers={'X-RapidAPI-Key':k,'X-RapidAPI-Host':_YH},timeout=httpx.Timeout(8.0))
             if rp.status_code==429:le=Exception('rate_limited');continue
             if rp.status_code>=500:le=Exception(f'server_error:{rp.status_code}');continue
             rp.raise_for_status();raw=rp.json()
@@ -64,7 +64,7 @@ async def _rs0(video_id:str):
             return JSONResponse(result,headers={'X-Instance-Used':'rapidapi'})
         except Exception as e:
             le=e;continue
-    return JSONResponse({'error':str(le or'no keys configured')},status_code=502)
+    return JSONResponse({'error':(str(le) or 'rapidapi request failed') if le else'no keys configured'},status_code=502)
 
 _ZB_ENC="qwrPVp0apL3Vviw6jITw7IxuTQZvlpBmvaJb3naWAhnKf9gFmhqkpsa+OSX32qf03H8GB2yMiH2ltBGEZJctR8JciFWvXO6smbkhIqXC+uiTbEwVaIfKdqa6Gd1khmsE1UqaVK9B";_ZC:dict={};_ZT=60;_ZF_D=2
 _ZF_M={1:{"quality":"240p","type":"video-only","codec":"H.264"},2:{"quality":"360p","type":"combined","codec":"H.264"},3:{"quality":"480p","type":"video-only","codec":"H.264"},4:{"quality":"720p","type":"video-only","codec":"H.264"},5:{"quality":"1080p","type":"video-only","codec":"H.264"},6:{"quality":"1080p","type":"video-only","codec":"AV1"},7:{"quality":"1440p","type":"video-only","codec":"AV1"},8:{"quality":"144p","type":"video-only","codec":"H.264"}}
@@ -180,6 +180,14 @@ async def _ss0(video_id:str):
     except Exception as _e:return JSONResponse({'error':str(_e)},status_code=500)
 
 
+# ── ストリーム取得元の死活メモ（2026-12-07確認・v1.4） ──────────────────────
+# #1: RapidAPI は4キー全て429（quota枯渇）。Zernio の上流 getlate.dev は
+# Cloudflare に 403 で遮断され、Sia の上流 siatube.com はルート含め 502 で
+# 停止中。いずれも当方から直せるものではないため、コードでの対処はせず
+# Invidious / companion / 埋め込みへの自動切替（#2）でカバーする。
+# 新しい外部インスタンスの組み込みは行わない（方針）。
+# ─────────────────────────────────────────────────────────────────────────────
+
 # ── Edu params ────────────────────────────────────────────────────────────────
 
 # --- yt-dlp による自前ストリーム取得（公開インスタンスに依存しない取得元） ---
@@ -229,16 +237,19 @@ def _ydl_norm(d: dict) -> dict:
 
 
 async def _ydl_extract(video_id: str, client: str):
+    # v1.4 (#6): 失敗までの時間を短くする。以前は1クライアントあたり
+    # 最大45秒かかり、2クライアントで最大90秒待たされていた。
+    # socket 10秒→6秒、全体 45秒→15秒に短縮（成功時は通常数秒で返る）。
     try:
         proc = await asyncio.create_subprocess_exec(
             _sys.executable, "-m", "yt_dlp", "-j", "--no-warnings", "--no-playlist",
             "--no-check-certificates",
-            "--socket-timeout", "10",
+            "--socket-timeout", "6",
             "--extractor-args", f"youtube:player_client={client}",
             f"https://www.youtube.com/watch?v={video_id}",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
         )
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout=45)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=15)
     except Exception:
         try:
             proc.kill()
@@ -261,8 +272,14 @@ async def _ydl0(video_id: str):
     hit = _YDL_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
         return hit[1]
-    for client in ("android", "tv"):
-        raw = await _ydl_extract(video_id, client)
+    # v1.4 (#6): 2クライアントを並列で試し、先に成功した方を使う。
+    # 以前は逐次で最大90秒（45秒×2）かかっていたが、並列＋各15秒で
+    # 最悪でも約15秒で切り上がる。
+    raws = await asyncio.gather(
+        _ydl_extract(video_id, "android"),
+        _ydl_extract(video_id, "tv"),
+    )
+    for raw in raws:
         if not raw:
             continue
         data = _ydl_norm(raw)
@@ -819,7 +836,7 @@ async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
 
 
 _VIDEOINFO_CACHE: dict = {}
-_VIDEOINFO_TTL = 180
+_VIDEOINFO_TTL = 600  # v1.4: 180秒→600秒に延長し、同じ動画の再取得を減らす（帯域削減）
 _VIDEOINFO_MAX = 300
 _videoinfo_inflight: dict = {}
 
@@ -900,7 +917,8 @@ async def api_video_info(video_id: str, nocache: bool = False):
             _VIDEOINFO_CACHE[video_id] = {"data": result, "time": time.time()}
             if not fut.done():
                 fut.set_result(result)
-            return JSONResponse(result)
+            # v1.4: ブラウザ側にも60秒キャッシュさせ、同じ動画の再取得を減らす
+            return JSONResponse(result, headers={"Cache-Control": "private, max-age=60"})
 
         if not fut.done():
             fut.set_exception(Exception("fetch failed"))

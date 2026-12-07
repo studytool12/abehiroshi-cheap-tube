@@ -2,17 +2,18 @@
 [hidden] { display: none !important; }
 
 :root {
-  /* abehiroshi-cheap 標準テーマ: 白背景・黒文字・古典的な青リンク。
-     角丸・影・グラデーション・発光は使わない。 */
+  /* abehiroshi-cheap 標準テーマ v1.4: 白背景・黒文字・ティール×バイオレット。
+     本家YouTubeの赤とは明確に違う配色。角丸・影・グラデーションは
+     ロゴとヘッダーのアクセントにだけ使う。 */
   --bg: #ffffff;
   --surface: #ffffff;
   --surface2: #f0f0f0;
   --border: #808080;
   --border-glow: #404040;
-  --accent: #0000ee;
-  --accent-bright: #0000cc;
-  --cyan: #006666;
-  --pink: #cc0000;
+  --accent: #0e7490;
+  --accent-bright: #155e75;
+  --cyan: #0f766e;
+  --pink: #be185d;
   --text: #000000;
   --muted: #444444;
   --card-bg: #ffffff;
@@ -22,10 +23,10 @@
   --glow-pink: rgba(0, 0, 0, 0);
   --skeleton-base: #e8e8e8;
   --skeleton-shine: #f6f6f6;
-  --accent-rgb: 0, 0, 238;
-  --accent2-rgb: 0, 0, 204;
-  --cyan-rgb: 0, 102, 102;
-  --accent-glow-rgb: 0, 0, 238;
+  --accent-rgb: 14, 116, 144;
+  --accent2-rgb: 21, 94, 117;
+  --cyan-rgb: 15, 118, 110;
+  --accent-glow-rgb: 14, 116, 144;
 }
 
 html { scroll-behavior: smooth; }

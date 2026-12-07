@@ -254,6 +254,14 @@ body.page-library .lib-hist-date {
   padding: 0 0.4rem 0.4rem;
 }
 
+/* v1.4: 「続きから見る」バッジ */
+body.page-library .lib-hist-resume {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--accent-bright);
+  padding: 0 0.4rem 0.5rem;
+}
+
 /* ===== PLAYLIST GRID ===== */
 body.page-library .lib-pl-toolbar {
   display: flex;

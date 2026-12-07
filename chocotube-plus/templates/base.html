@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>{% block title %}abehiroshi-cheap{% endblock %}</title>
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png?v={{ static_ver }}" />
+  <link rel="icon" type="image/x-icon" href="/static/favicon.ico?v={{ static_ver }}" />
   <link rel="stylesheet" href="/static/css/default/base.css?v={{ static_ver }}" />
   <link rel="stylesheet" href="/static/css/default/global.css?v={{ static_ver }}" />
   <link rel="stylesheet" href="/static/css/default/search.css?v={{ static_ver }}" />
@@ -40,6 +42,7 @@
   <aside id="appSidebar" class="app-sidebar">
     <div class="sidebar-header">
       <a href="/" class="sidebar-logo">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><polygon points="7,4 20,12 7,20" fill="#fff"/></svg></span>
         <span class="logo-name">abehiroshi-cheap</span>
       </a>
       <button id="sidebarClose" class="sidebar-close-btn" aria-label="閉じる">
@@ -95,6 +98,7 @@
   <header>
     <div class="header-inner">
       <a href="/" class="logo">
+        <span class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><polygon points="7,4 20,12 7,20" fill="#fff"/></svg></span>
         <span class="logo-name">abehiroshi-cheap</span><span class="logo-ver" id="logoVer"></span>
       </a>
       <div class="search-wrapper">

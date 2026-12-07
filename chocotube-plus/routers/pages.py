@@ -13,7 +13,7 @@ HARDCODED_PASSWORD = "kouyou"
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.3"
+CURRENT_VERSION = "1.5"
 
 router = APIRouter()
 
@@ -114,7 +114,8 @@ async def links_page(request: Request):
 # かつて /api/links-status は生存側の全URL（約300件）へ実測アクセスしていたが、
 # Render 無料枠の月間帯域（5GB）を圧迫するため実測を廃止した。
 # このエンドポイントは外部への HTTP リクエストを一切行わない。
-# 「死亡枠」は到達不可、それ以外は確認日時点の生存として返す。
+# 死亡枠は 2026-12-07 の方針転換で廃止されたため、掲載中の全リンクを
+# 確認日時点の生存として返す（到達不可になるのは未掲載URLのみ）。
 _LINKS_STATUS_STATIC = {
     link["url"]: {"alive": link["category"] != "dead", "status": None}
     for link in DISTRIBUTION_LINKS
