@@ -322,6 +322,12 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.8 — 自前 Innertube の強化（Piped方式＋実機ヘッダ）と失敗理由の表示</h3>
+      <ul>
+        <li>本番（Render）では自前 Innertube が全動画で失敗することを確認（Render の IP が YouTube の bot 判定で弾かれるのが最有力）。Piped private.coffee は復旧し、代替ストリームはそちらで取得できている</li>
+        <li>自前取得を NewPipe 抽出器と同等の形に改善：実機の YouTube アプリ相当の UA・ヘッダ、contentCheckOk／racyCheckOk を追加し、ANDROID を2世代（20.10.38→20.09.36）試すようにした</li>
+        <li>自前取得が失敗したとき理由（タイムアウト／bot判定など）を返すようにし、タイムアウト等が続いたら5分だけ休止して代替ストリームがすぐ Piped へ行けるようにした</li>
+      </ul>
       <h3>v1.7 — 自前 Innertube のストリーム取得を追加（公開インスタンスに頼らない取得元）</h3>
       <ul>
         <li>サーバーから YouTube の player API へ直接問い合わせる自前取得（/api/selfstream）を追加し、代替ストリーム（/api/altstream）の最優先にした（自前 → Piped 2件 → Invidious 1件の順）</li>

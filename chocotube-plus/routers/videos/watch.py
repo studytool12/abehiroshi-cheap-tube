@@ -1106,13 +1106,13 @@ async def api_piped_stream(video_id: str, want_proxy: bool = True, request: Requ
 # - Piped: api.piped.private.coffee → pipedapi.ducks.party
 # - Invidious: yt.chocolatemoo53.com（API・CORS 公開あり。formatStreams は
 #   空で adaptiveFormats のみ返すため、前端は HQ モードで再生する）
-# invidious.tiekoetter.com / invidious.nerdvpn.de は API 非公開で
-# /api/v1/videos が 403、inv.nadeko.net は 502／403（Endpoint disabled）
-# のため API フォールバックには使えない。公式外の inv.in.projectsegfau.lt
-# は「Service has been shutdown」、invidious.no-logs.com / inv.tux.pizza
-# は VM から到達不可（タイムアウト）。Cobalt は api.cobalt.tools が
-# JWT 認証必須、co.wukko.me は到達不可のため対象外。公式 Piped 一覧の
-# 他13件も 2026-12-07 23:48 JST に再確認して全滅（521/502/410/到達不可）。
+# 2026-12-08 追記：Piped private.coffee は 500 から復旧し本番でも 200 を
+# 返すようになった。ducks.party は逆に SignInConfirmNotBot
+# （LOGIN_REQUIRED「Sign in to confirm that you're not a bot」）で弾かれる
+# ようになった。順番は変えず private.coffee 優先のまま残す。
+# Worker API（ねむ）は /api/v1/videos で動画情報は返せるが
+# directStreamUrl が空で formatStreams も無いため、ストリーム取得元の
+# フォールバックには組み込めない（動画情報の取得元としては既に利用中）。
 _ALT_INVIDIOUS_INSTANCES = [
     "https://yt.chocolatemoo53.com",
 ]
@@ -1122,63 +1122,126 @@ _ALT_TTL = 120
 _ALT_CACHE_MAX = 200
 
 
-# ── 自前 Innertube ストリーム取得（v1.7・オリジナルAPI） ───────────────────
+# ── 自前 Innertube ストリーム取得（v1.7・オリジナルAPI。v1.8で強化） ──────
 # 公開インスタンスに頼らない取得元。YouTube の Innertube player API へ
 # サーバーから直接 POST する（ANDROID クライアント）。API キーは YouTube
 # Web ページに埋め込まれている公開キーで、yt-dlp も同じものを使う
 # （秘密情報ではない）。PO トークンは不要。2026-12-07 23:49 JST に VM
 # から 6動画すべてで playability OK・直 googlevideo URL 付きで取得できた
 # （WEB クライアントは UNPLAYABLE になるため使わない。iOS も OK だが
-# adaptive のみ 8件と少ないため ANDROID を採用）。Render の IP では
-# YouTube 側の bot 判定で弾かれる可能性があり、その場合は素早く失敗して
-# Piped / Invidious へフォールバックする。追加サービスは立てない。
-# 帯域対策：リクエストは JSON 約20KB・1回のみで、結果を 30分キャッシュ
-# （署名 URL の有効期限 ~6時間より十分短い）。再生自体はブラウザ→
-# googlevideo 直通でサーバー帯域は使わない。yt-dlp のような重い
-# サブプロセス起動もない。
+# adaptive のみ 8件と少ないため ANDROID を採用）。
+# 【v1.8・2026-12-08 判明】本番（Render シンガポール）からは全動画で
+# 502（6〜10秒かけて失敗。VM からは 0.5秒で成功）。Render のデータセンター
+# IP が YouTube の bot 判定で弾かれているのが最有力（v1.7 の懸念が的中）。
+# yt-dlp（android/tv）も本番では 502、companion も unreachable、rapid は
+# rate_limited、sia は e403 で、直接 YouTube へ行く経路は本番では全滅。
+# 動くのは Piped private.coffee（2026-12-08 に 500 から復旧）と
+# Invidious プール（invidious.ducks.party）のみ。
+# v1.8 の改善（Piped＝NewPipe 抽出器と同方式＋α）：
+# - httpx の既定 UA（python-httpx＝bot 丸出し）をやめ、実機の YouTube
+#   Android アプリ相当の UA＋X-YouTube-Client ヘッダを送る。
+# - contentCheckOk / racyCheckOk＋hl/gl を付け、NewPipe 抽出器と同等の
+#   リクエスト形にする。ANDROID は 20.10.38→20.09.36 の順に2世代試す。
+# - 失敗理由をログ＋502 の reason に出し、原因特定できるようにした。
+# - タイムアウト／LOGIN_REQUIRED が続いたら 5分間だけ自前取得を休止し、
+#   altstream がすぐ Piped へ行けるようにした（ネガティブキャッシュ）。
+#   追加サービスは立てない。帯域対策：結果を 30分キャッシュ（署名 URL の
+#   有効期限 ~6時間より十分短い）。再生自体はブラウザ→googlevideo 直通。
 _SELF_INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
 _SELF_INNERTUBE_URL = "https://www.youtube.com/youtubei/v1/player"
 _SELF_CACHE: dict = {}
 _SELF_TTL = 1800  # 30分
 _SELF_CACHE_MAX = 200
+# v1.8: ANDROID クライアントを2世代試す（VM で両方 OK を確認済み）
+_SELF_CLIENTS = [
+    ("ANDROID", "20.10.38", "com.google.android.youtube/20.10.38 (Linux; U; Android 11; Pixel 5) gzip"),
+    ("ANDROID", "20.09.36", "com.google.android.youtube/20.09.36 (Linux; U; Android 11; Pixel 5) gzip"),
+]
+_SELF_ATTEMPT_TIMEOUT = 4.0  # 1クライアントあたり（altstream 全体を遅らせない）
+_SELF_LAST_REASON: str = ""
+_SELF_DISABLED_UNTIL: float = 0.0  # IPブロック疑い時の休止期限
+_SELF_DISABLE_SECS = 300.0
+
+
+def _self_innertube_disabled() -> bool:
+    return time.time() < _SELF_DISABLED_UNTIL
 
 
 async def _fetch_self_innertube(video_id: str) -> dict | None:
-    """自前 Innertube（ANDROID）でストリーム情報を取得する。"""
+    """自前 Innertube（ANDROID）でストリーム情報を取得する。v1.8で複数
+    クライアント＋実機 UA ヘッダ＋失敗理由の記録を追加。"""
+    global _SELF_LAST_REASON, _SELF_DISABLED_UNTIL
     now = time.time()
     hit = _SELF_CACHE.get(video_id)
     if hit and now - hit[0] < _SELF_TTL:
         return hit[1]
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(_ALT_TIMEOUT), follow_redirects=True) as cl:
-            r = await cl.post(
-                _SELF_INNERTUBE_URL,
-                params={"key": _SELF_INNERTUBE_KEY},
-                json={
-                    "context": {"client": {"clientName": "ANDROID", "clientVersion": "20.10.38", "androidSdkVersion": 30}},
-                    "videoId": video_id,
-                },
-                headers={"Content-Type": "application/json"},
-            )
-            r.raise_for_status()
-            data = r.json()
-        ps = data.get("playabilityStatus") or {}
-        if ps.get("status") not in ("OK", None):
-            return None
-        sd = data.get("streamingData") or {}
-        if not sd.get("formats") and not sd.get("adaptiveFormats"):
-            return None
-        out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self")
-        if not out["formatStreams"] and not out["adaptiveFormats"]:
-            return None
-        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-        if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
-            _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
-            _SELF_CACHE.pop(_oldest, None)
-        _SELF_CACHE[video_id] = (now, out)
-        return out
-    except Exception:
+    if _self_innertube_disabled():
+        _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
         return None
+    last_reason = "unknown"
+    for client_name, client_ver, ua in _SELF_CLIENTS:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(_SELF_ATTEMPT_TIMEOUT), follow_redirects=True) as cl:
+                r = await cl.post(
+                    _SELF_INNERTUBE_URL,
+                    params={"key": _SELF_INNERTUBE_KEY},
+                    json={
+                        "context": {"client": {"clientName": client_name, "clientVersion": client_ver, "androidSdkVersion": 30, "hl": "en", "gl": "US"}},
+                        "videoId": video_id,
+                        "contentCheckOk": True,
+                        "racyCheckOk": True,
+                    },
+                    headers={
+                        "Content-Type": "application/json",
+                        "User-Agent": ua,
+                        "Accept-Language": "en-US,en;q=0.9",
+                        "X-YouTube-Client-Name": "3",
+                        "X-YouTube-Client-Version": client_ver,
+                    },
+                )
+                if r.status_code == 429:
+                    last_reason = "http_429_rate_limited"
+                    continue
+                r.raise_for_status()
+                data = r.json()
+            ps = data.get("playabilityStatus") or {}
+            status = ps.get("status")
+            if status == "LOGIN_REQUIRED":
+                last_reason = "login_required_sign_in_to_confirm_not_bot"
+                continue
+            if status not in ("OK", None):
+                last_reason = f"playability_{str(status).lower()}"
+                continue
+            sd = data.get("streamingData") or {}
+            if not sd.get("formats") and not sd.get("adaptiveFormats"):
+                last_reason = "no_streaming_data"
+                continue
+            out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self")
+            if not out["formatStreams"] and not out["adaptiveFormats"]:
+                last_reason = "no_playable_formats_after_normalize"
+                continue
+            out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+            if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
+                _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
+                _SELF_CACHE.pop(_oldest, None)
+            _SELF_CACHE[video_id] = (now, out)
+            _SELF_LAST_REASON = ""
+            return out
+        except httpx.TimeoutException:
+            last_reason = "timeout"
+        except httpx.HTTPStatusError as e:
+            last_reason = f"http_{e.response.status_code}"
+        except Exception as e:
+            last_reason = f"error_{type(e).__name__}"
+    _SELF_LAST_REASON = last_reason
+    # タイムアウト／bot 判定が続いたら 5分だけ休止し、altstream を速くする
+    if last_reason in ("timeout", "login_required_sign_in_to_confirm_not_bot", "http_429_rate_limited", "http_403"):
+        _SELF_DISABLED_UNTIL = time.time() + _SELF_DISABLE_SECS
+    try:
+        print(f"[self-innertube] {video_id} failed: {last_reason}", flush=True)
+    except Exception:
+        pass
+    return None
 
 
 @router.get("/api/selfstream/{video_id}")
@@ -1188,7 +1251,7 @@ async def api_self_stream(video_id: str):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     out = await _fetch_self_innertube(video_id)
     if not out:
-        return JSONResponse({"error": "self innertube fetch failed"}, status_code=502)
+        return JSONResponse({"error": "self innertube fetch failed", "reason": _SELF_LAST_REASON or "unknown"}, status_code=502)
     return JSONResponse(out, headers={"X-Instance-Used": "self-innertube"})
 
 
