@@ -322,6 +322,12 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.10 — GAS 中継に対応（自前 Innertube の取得経路を追加）</h3>
+      <ul>
+        <li>プロセス内 companion は Render 上で PO トークン生成が終わらず（190秒以上）、サーバー完結の切り札にはならなかった。代わりに Google Apps Script の中継（Google の IP から youtubei を叩く）に対応した</li>
+        <li>Render の環境変数 GAS_INNERTUBE_URL に GAS ウェブアプリの URL を設定すると、自前取得がそちら経由になる。未設定なら従来通り（Piped・Invidious へのフォールバックは変わらない）</li>
+        <li>PCオフ時の読み込みは Piped（private.coffee）と Invidious プールで成立していることを本番で確認済み</li>
+      </ul>
       <h3>v1.9 — プロセス内 companion の診断経路と youtubei.googleapis.com の追加</h3>
       <ul>
         <li>自前 Innertube は UA 改善でも本番では直らず、失敗はタイムアウト（接続層の遮断）と判明。別ホスト youtubei.googleapis.com も試すようにした</li>

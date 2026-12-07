@@ -1137,12 +1137,15 @@ _ALT_CACHE_MAX = 200
 # から 6動画すべてで playability OK・直 googlevideo URL 付きで取得できた
 # （WEB クライアントは UNPLAYABLE になるため使わない。iOS も OK だが
 # adaptive のみ 8件と少ないため ANDROID を採用）。
-# 【v1.9・2026-12-08 判明】v1.8 の UA 改善でも本番では直らなかった。
-# 失敗理由は reason=timeout（2試行とも 4秒でタイムアウト。速い 403 では
-# ない）。Render→youtubei は接続層で止められている（tarpit 疑い）ため、
-# ヘッダやクライアント種別の変更では通らない。v1.9 では
-# youtubei.googleapis.com も試すほか、プロセス内 companion（POトークン）
-# の診断経路（/api/companionstream?local=1）を開けた。
+# 【v1.10・2026-12-08】プロセス内 companion は Render 上で PO トークン
+# 生成が 190秒以上終わらず、長いリクエストは空の 502 で切られる。
+# Render 上では PO 生成は実質不可（当初の「このホストでは生成できない」
+# という判断が正しかった）。残るサーバー側の切り札は GAS 中継
+# （GAS_INNERTUBE_URL 設定時に自前取得の経路として使う）。
+# なお現時点でも PCオフ時の読み込みは Piped（private.coffee）と
+# Invidious プールで成立している（altstream・/proxy/stream とも本番で
+# 200 を確認）。直接 YouTube へ行く経路（自前・yt-dlp・companion・
+# RapidAPI・Sia）は本番では全滅。
 # v1.8 の改善（Piped＝NewPipe 抽出器と同方式＋α）：
 # - httpx の既定 UA（python-httpx＝bot 丸出し）をやめ、実機の YouTube
 #   Android アプリ相当の UA＋X-YouTube-Client ヘッダを送る。
@@ -1191,6 +1194,47 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
     if _self_innertube_disabled():
         _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
         return None
+    # v1.10: GAS 中継（Google Apps Script の UrlFetchApp から youtubei を叩く。
+    # Render から youtubei への直結は接続層で遮断されるが、Google の IP からは
+    # 通ると期待できる。Render 環境変数 GAS_INNERTUBE_URL にウェブアプリの
+    # exec URL を設定すると有効になる。未設定なら従来の直結を試す。
+    # GAS が設定済みのときは直結は試さない（Render からは通らないことが確定
+    # 済みのため、待たせない）。GAS の応答は既に _ny 互換の簡易形。
+    gas_url = os.environ.get("GAS_INNERTUBE_URL", "").strip().rstrip("/")
+    if gas_url:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(10.0), follow_redirects=True) as cl:
+                r = await cl.get(gas_url, params={"videoId": video_id})
+                if r.status_code == 429:
+                    _SELF_LAST_REASON = "gas_http_429"
+                    return None
+                r.raise_for_status()
+                data = r.json()
+            if isinstance(data, dict) and data.get("error"):
+                _SELF_LAST_REASON = f"gas_{data.get('error')}"
+                return None
+            fs = data.get("formatStreams") or []
+            af = data.get("adaptiveFormats") or []
+            if not fs and not af:
+                _SELF_LAST_REASON = "gas_no_streams"
+                return None
+            out = {"formatStreams": fs, "adaptiveFormats": af, "_source": "gas-innertube",
+                   "title": data.get("title") or ""}
+            if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
+                _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
+                _SELF_CACHE.pop(_oldest, None)
+            _SELF_CACHE[video_id] = (now, out)
+            _SELF_LAST_REASON = ""
+            return out
+        except httpx.TimeoutException:
+            _SELF_LAST_REASON = "gas_timeout"
+            return None
+        except httpx.HTTPStatusError as e:
+            _SELF_LAST_REASON = f"gas_http_{e.response.status_code}"
+            return None
+        except Exception as e:
+            _SELF_LAST_REASON = f"gas_error_{type(e).__name__}"
+            return None
     last_reason = "unknown"
     # 試行順：youtube.com×20.10.38 → googleapis×20.10.38 → youtube.com×20.09.36
     attempts = [
