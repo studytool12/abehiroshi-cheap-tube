@@ -443,26 +443,33 @@ async def _comp_player_ext(video_id: str):
 
 
 @router.get("/api/companionstream/{video_id}")
-async def _comp0(video_id: str):
+async def _comp0(video_id: str, local: bool = False):
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     now = time.time()
     hit = _COMP_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
         return hit[1]
-    data = await _comp_player_ext(video_id)
-    if data is None:
-        if _COMP_EXT_URLS:
+    # v1.9: ?local=1 でプロセス内 companion（POトークン生成）を強制する。
+    # 通常は外部ホスト（ユーザーのPC）が設定済みだとそちら優先で、PCオフ時は
+    # 即502になる。プロセス内 companion が Render 上で PO 生成できるかは
+    # 未検証のため、まず診断用にこの経路を開ける。動けば PCオフでも
+    # サーバー側だけでストリームが取れるようになる。
+    data = None
+    if local or not _COMP_EXT_URLS:
+        if not await _comp_ensure():
+            return JSONResponse({"error": "companion unavailable", "detail": _comp_log_tail()}, status_code=502)
+        data = await _comp_player(video_id)
+        if not data:
+            rc = _comp_proc.returncode if _comp_proc is not None else "none"
+            return JSONResponse({"error": f"companion request failed (rc={rc})", "detail": _comp_log_tail()}, status_code=502)
+    else:
+        data = await _comp_player_ext(video_id)
+        if data is None:
             # External hosts are configured but unreachable (PC off etc.).
             # The in-process companion can never finish PO-token generation
             # on this host, so fail fast instead of hanging the request.
             return JSONResponse({"error": "companion hosts unreachable"}, status_code=502)
-        if not await _comp_ensure():
-            return JSONResponse({"error": "companion unavailable"}, status_code=502)
-        data = await _comp_player(video_id)
-        if not data:
-            rc = _comp_proc.returncode if _comp_proc is not None else "none"
-            return JSONResponse({"error": f"companion request failed (rc={rc}): {_comp_log_tail()}"}, status_code=502)
     ps = data.get("playabilityStatus") or {}
     if ps.get("status") not in ("OK", None):
         return JSONResponse({"error": f"not playable: {ps.get('reason') or ps.get('status')}"}, status_code=502)
@@ -1130,13 +1137,12 @@ _ALT_CACHE_MAX = 200
 # から 6動画すべてで playability OK・直 googlevideo URL 付きで取得できた
 # （WEB クライアントは UNPLAYABLE になるため使わない。iOS も OK だが
 # adaptive のみ 8件と少ないため ANDROID を採用）。
-# 【v1.8・2026-12-08 判明】本番（Render シンガポール）からは全動画で
-# 502（6〜10秒かけて失敗。VM からは 0.5秒で成功）。Render のデータセンター
-# IP が YouTube の bot 判定で弾かれているのが最有力（v1.7 の懸念が的中）。
-# yt-dlp（android/tv）も本番では 502、companion も unreachable、rapid は
-# rate_limited、sia は e403 で、直接 YouTube へ行く経路は本番では全滅。
-# 動くのは Piped private.coffee（2026-12-08 に 500 から復旧）と
-# Invidious プール（invidious.ducks.party）のみ。
+# 【v1.9・2026-12-08 判明】v1.8 の UA 改善でも本番では直らなかった。
+# 失敗理由は reason=timeout（2試行とも 4秒でタイムアウト。速い 403 では
+# ない）。Render→youtubei は接続層で止められている（tarpit 疑い）ため、
+# ヘッダやクライアント種別の変更では通らない。v1.9 では
+# youtubei.googleapis.com も試すほか、プロセス内 companion（POトークン）
+# の診断経路（/api/companionstream?local=1）を開けた。
 # v1.8 の改善（Piped＝NewPipe 抽出器と同方式＋α）：
 # - httpx の既定 UA（python-httpx＝bot 丸出し）をやめ、実機の YouTube
 #   Android アプリ相当の UA＋X-YouTube-Client ヘッダを送る。
@@ -1157,7 +1163,14 @@ _SELF_CLIENTS = [
     ("ANDROID", "20.10.38", "com.google.android.youtube/20.10.38 (Linux; U; Android 11; Pixel 5) gzip"),
     ("ANDROID", "20.09.36", "com.google.android.youtube/20.09.36 (Linux; U; Android 11; Pixel 5) gzip"),
 ]
-_SELF_ATTEMPT_TIMEOUT = 4.0  # 1クライアントあたり（altstream 全体を遅らせない）
+# v1.9: youtubei.googleapis.com も試す。www.youtube.com への直結は Render
+# からタイムアウトする（v1.8 で確認。UA 変更では直らない接続層の遮断）
+# が、googleapis 側のフロントは別経路のため通る可能性がある。
+_SELF_HOSTS = [
+    "https://www.youtube.com/youtubei/v1/player",
+    "https://youtubei.googleapis.com/youtubei/v1/player",
+]
+_SELF_ATTEMPT_TIMEOUT = 3.0  # 1試行あたり（試行は最大3回・合計9秒以内）
 _SELF_LAST_REASON: str = ""
 _SELF_DISABLED_UNTIL: float = 0.0  # IPブロック疑い時の休止期限
 _SELF_DISABLE_SECS = 300.0
@@ -1179,11 +1192,17 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
         _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
         return None
     last_reason = "unknown"
-    for client_name, client_ver, ua in _SELF_CLIENTS:
+    # 試行順：youtube.com×20.10.38 → googleapis×20.10.38 → youtube.com×20.09.36
+    attempts = [
+        (_SELF_HOSTS[0], *_SELF_CLIENTS[0]),
+        (_SELF_HOSTS[1], *_SELF_CLIENTS[0]),
+        (_SELF_HOSTS[0], *_SELF_CLIENTS[1]),
+    ]
+    for url, client_name, client_ver, ua in attempts:
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(_SELF_ATTEMPT_TIMEOUT), follow_redirects=True) as cl:
                 r = await cl.post(
-                    _SELF_INNERTUBE_URL,
+                    url,
                     params={"key": _SELF_INNERTUBE_KEY},
                     json={
                         "context": {"client": {"clientName": client_name, "clientVersion": client_ver, "androidSdkVersion": 30, "hl": "en", "gl": "US"}},

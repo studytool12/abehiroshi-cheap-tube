@@ -322,6 +322,12 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.9 — プロセス内 companion の診断経路と youtubei.googleapis.com の追加</h3>
+      <ul>
+        <li>自前 Innertube は UA 改善でも本番では直らず、失敗はタイムアウト（接続層の遮断）と判明。別ホスト youtubei.googleapis.com も試すようにした</li>
+        <li>PCオフでもサーバー側だけで見られるようにする切り札として、プロセス内 companion（POトークン生成）を診断できる経路（/api/companionstream?local=1）を開けた。動くかは本番で検証中</li>
+        <li>代替ストリームは Piped private.coffee（復旧済み）で取得できており、引き続きフォールバックの要として残す</li>
+      </ul>
       <h3>v1.8 — 自前 Innertube の強化（Piped方式＋実機ヘッダ）と失敗理由の表示</h3>
       <ul>
         <li>本番（Render）では自前 Innertube が全動画で失敗することを確認（Render の IP が YouTube の bot 判定で弾かれるのが最有力）。Piped private.coffee は復旧し、代替ストリームはそちらで取得できている</li>
