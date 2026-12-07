@@ -180,12 +180,13 @@ async def _ss0(video_id:str):
     except Exception as _e:return JSONResponse({'error':str(_e)},status_code=500)
 
 
-# ── ストリーム取得元の死活メモ（2026-12-07確認・v1.4） ──────────────────────
+# ── ストリーム取得元の死活メモ（2026-12-07確認・v1.6） ──────────────────────
 # #1: RapidAPI は4キー全て429（quota枯渇）。Zernio の上流 getlate.dev は
 # Cloudflare に 403 で遮断され、Sia の上流 siatube.com はルート含め 502 で
 # 停止中。いずれも当方から直せるものではないため、コードでの対処はせず
 # Invidious / companion / 埋め込みへの自動切替（#2）でカバーする。
-# 新しい外部インスタンスの組み込みは行わない（方針）。
+# v1.6: さらに Piped 2件＋Invidious 1件を /api/altstream として組み込み済み
+# （ユーザー承認）。tiekoetter は API 非公開で 403 のため対象外。
 # ─────────────────────────────────────────────────────────────────────────────
 
 # ── Edu params ────────────────────────────────────────────────────────────────
@@ -944,10 +945,11 @@ async def api_video_info(video_id: str, nocache: bool = False):
 
 # ── Piped stream ───────────────────────────────────────────────────────────────
 
+# v1.6: 2026-12-07に生存確認済みの2件のみ。wireway.ch / winscloud.net は
+# 未確認のため除外。順番は private.coffee → ducks.party。
 _PIPED_INSTANCES = [
-    "https://pipedapi.wireway.ch",
     "https://api.piped.private.coffee",
-    "https://pipedapi.winscloud.net",
+    "https://pipedapi.ducks.party",
 ]
 _PIPED_DAILY_PROXY_LIMIT = 2
 _piped_daily: dict = {"date": "", "ips": {}}
@@ -1087,6 +1089,164 @@ async def api_piped_stream(video_id: str, want_proxy: bool = True, request: Requ
         })
 
 
+# ── 代替ストリーム（Piped → Invidious のフォールバック） v1.6 ──────────────
+# 既存の取得元（Companion / Invidious プール / RapidAPI / Zernio / Sia /
+# yt-dlp）が全滅したときの予備。2026-12-07に生存確認済みの公開
+# インスタンスだけを使う。順番は Piped 2件 → Invidious 1件で、各10秒
+# タイムアウト（最悪でも約30秒で切り上がる）。
+# - Piped: api.piped.private.coffee → pipedapi.ducks.party
+# - Invidious: yt.chocolatemoo53.com（API・CORS 公開あり。formatStreams は
+#   空で adaptiveFormats のみ返すため、前端は HQ モードで再生する）
+# invidious.tiekoetter.com は API 非公開（api: false）で /api/v1/videos が
+# 403 を返すため API フォールバックには使えない（閲覧専用）。条件付きの
+# inv.nadeko.net（断続 502）/ invidious.nerdvpn.de（VM から到達不可）は
+# 不安定のため今回は入れない。
+_ALT_INVIDIOUS_INSTANCES = [
+    "https://yt.chocolatemoo53.com",
+]
+_ALT_TIMEOUT = 10.0
+_ALT_CACHE: dict = {}
+_ALT_TTL = 120
+_ALT_CACHE_MAX = 200
+
+
+def _piped_streams_to_invidious(data: dict) -> dict:
+    """Piped /streams レスポンスを Invidious 互換の形に変換する。"""
+    fs, af = [], []
+    _qo = {'144p': 7, '240p': 6, '360p': 5, '480p': 4, '720p': 3, '1080p': 2, '1440p': 1, '2160p': 0}
+    for s in data.get("videoStreams", []) or []:
+        url = s.get("url") or ""
+        if not url:
+            continue
+        fmt = (s.get("format") or "").upper()
+        mime = s.get("mimeType") or ""
+        quality = str(s.get("quality") or "")
+        h = s.get("height") or 0
+        w = s.get("width") or 0
+        ext = "mp4" if "mp4" in mime.lower() else ("m3u8" if fmt == "HLS" else (mime.split("/")[-1].split(";")[0] or "mp4"))
+        container = "mp4" if fmt in ("MP4", "MPEG_4", "MPEG4") else ("m3u8" if fmt == "HLS" else ext)
+        item = {
+            "url": url,
+            "itag": str(s.get("itag", "")),
+            "type": mime,
+            "quality": quality,
+            "qualityLabel": quality if quality else (f"{h}p" if h else ""),
+            "fps": s.get("fps") or 0,
+            "size": f"{w}x{h}" if w and h else "",
+            "bitrate": str(int(s.get("bitrate") or 0)),
+            "container": container,
+            "encoding": _sc(s.get("codec") or ""),
+        }
+        if fmt == "HLS":
+            item["isHls"] = True
+        if s.get("videoOnly"):
+            af.append(item)
+        else:
+            fs.append(item)
+    for s in data.get("audioStreams", []) or []:
+        url = s.get("url") or ""
+        if not url:
+            continue
+        mime = s.get("mimeType") or ""
+        af.append({
+            "url": url,
+            "itag": str(s.get("itag", "")),
+            "type": mime,
+            "quality": str(s.get("quality") or ""),
+            "qualityLabel": "",
+            "fps": 0,
+            "size": "",
+            "bitrate": str(int(s.get("bitrate") or 0)),
+            "container": "webm" if "webm" in mime else "m4a",
+            "encoding": _sc(s.get("codec") or ""),
+        })
+    if not fs and data.get("hls"):
+        fs.append({
+            "url": data["hls"],
+            "itag": "",
+            "type": "application/x-mpegurl",
+            "quality": "",
+            "qualityLabel": "",
+            "fps": 0,
+            "size": "",
+            "bitrate": "0",
+            "container": "m3u8",
+            "encoding": "",
+            "isHls": True,
+        })
+    fs.sort(key=lambda f: _qo.get(f.get("quality", ""), 9))
+    return {"formatStreams": fs, "adaptiveFormats": af, "_source": "piped-alt"}
+
+
+async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
+    for base in _ALT_INVIDIOUS_INSTANCES:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(_ALT_TIMEOUT), follow_redirects=True) as cl:
+                r = await cl.get(f"{base}/api/v1/videos/{video_id}")
+                r.raise_for_status()
+                data = r.json()
+                if isinstance(data, dict) and data.get("error"):
+                    continue
+                fs = data.get("formatStreams") or []
+                af = data.get("adaptiveFormats") or []
+                if not fs and not af:
+                    continue
+                out = {
+                    "formatStreams": fs,
+                    "adaptiveFormats": af,
+                    "_source": "invidious-alt",
+                    "_invidious_instance": base,
+                }
+                if data.get("title"):
+                    out["title"] = data["title"]
+                return out, base
+        except Exception:
+            continue
+    return None, None
+
+
+@router.get("/api/altstream/{video_id}")
+async def api_alt_stream(video_id: str):
+    """Piped → Invidious の順で試す代替ストリーム取得。既存の取得元が
+    失敗したときのフォールバック専用（前端の auto レースから呼ぶ）。"""
+    if not _YDL_ID_RE.match(video_id):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    now = time.time()
+    hit = _ALT_CACHE.get(video_id)
+    if hit and now - hit[0] < _ALT_TTL:
+        return JSONResponse(hit[1], headers={"X-Instance-Used": hit[2]})
+    # 1) Piped インスタンスを順に試す
+    for inst in _PIPED_INSTANCES:
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(_ALT_TIMEOUT), follow_redirects=True) as cl:
+                r = await cl.get(f"{inst}/streams/{video_id}")
+                r.raise_for_status()
+                data = r.json()
+                if isinstance(data, dict) and data.get("error"):
+                    continue
+                out = _piped_streams_to_invidious(data)
+                if not out["formatStreams"] and not out["adaptiveFormats"]:
+                    continue
+                out["title"] = data.get("title") or ""
+                out["_invidious_instance"] = inst
+                if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
+                    _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
+                    _ALT_CACHE.pop(_oldest, None)
+                _ALT_CACHE[video_id] = (now, out, inst)
+                return JSONResponse(out, headers={"X-Instance-Used": inst})
+        except Exception:
+            continue
+    # 2) Invidious（chocolatemoo53）を試す
+    out, used = await _fetch_alt_invidious(video_id)
+    if out:
+        if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
+            _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
+            _ALT_CACHE.pop(_oldest, None)
+        _ALT_CACHE[video_id] = (now, out, used)
+        return JSONResponse(out, headers={"X-Instance-Used": used})
+    return JSONResponse({"error": "no alternative stream source available"}, status_code=502)
+
+
 def _is_piped_proxy_url_allowed(url: str) -> bool:
     from urllib.parse import urlparse
 
@@ -1095,9 +1255,10 @@ def _is_piped_proxy_url_allowed(url: str) -> bool:
     return (
         hostname.startswith("pipedproxy.")
         or hostname.startswith("proxy.")
-        or hostname in {"pipedapi.wireway.ch", "api.piped.private.coffee", "pipedapi.winscloud.net"}
+        or hostname in {"api.piped.private.coffee", "pipedapi.ducks.party", "piped-proxy.ducks.party"}
         or hostname.endswith(".piped.private.coffee")
         or hostname == "proxy.piped.private.coffee"
+        or hostname.endswith(".ducks.party")
         or hostname.endswith(".googlevideo.com")
         or hostname == "googlevideo.com"
         or hostname.endswith(".youtube.com")

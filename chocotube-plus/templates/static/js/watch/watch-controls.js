@@ -25,6 +25,21 @@ async function fetchZernioStreamData(videoId) {
   };
 }
 
+async function fetchAltStream(videoId) {
+  // v1.6: Piped 2件 → Invidious 1件の代替ストリーム取得（サーバー側で
+  // 順に試す。各10秒タイムアウトで最悪約30秒のため前端は35秒で切る）
+  const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}`, {
+    signal: AbortSignal.timeout(35000)
+  });
+  if (!res.ok) throw new Error(`AltStream HTTP ${res.status}`);
+  const data = await res.json();
+  const has = (data.formatStreams || []).some(f => f.url) || (data.adaptiveFormats || []).some(f => f.url);
+  if (!has) throw new Error('AltStream: no playable formats');
+  const inst = res.headers.get('X-Instance-Used') || data._invidious_instance || 'piped';
+  data._invidious_instance = inst;
+  return { data, instanceUrl: inst };
+}
+
 async function fetchYtdlpStream(videoId) {
   const res = await fetch(`/api/ytdlpstream/${encodeURIComponent(videoId)}`, {
     // v1.4 (#6): サーバー側は最悪約15秒で切り上がるようになったため、
@@ -64,15 +79,17 @@ async function fetchBestStream(videoId, excludeParam) {
 }
 
 async function fetchAutoRace(videoId, invPath) {
-  // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前)・Companion を並列で競争させ最速を使う
+  // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前)・Companion・
+  // 代替インスタンス(Piped→Invidious) を並列で競争させ最速を使う
   const invPromise    = fetchStream(invPath);
   const rapidPromise  = fetchRapidStream(videoId);
   const zernioPromise = fetchZernioStreamData(videoId);
   const siaPromise    = fetchSiaStream(videoId);
   const ydlPromise    = fetchYtdlpStream(videoId);
   const compPromise   = fetchCompanionStream(videoId);
+  const altPromise    = fetchAltStream(videoId);
 
-  const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise, ydlPromise, compPromise])
+  const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise, ydlPromise, compPromise, altPromise])
     .catch(() => fetchStream(invPath));
 
   // Zernio が勝った場合：HQ・音声のみ用に Inv/Rapid の結果をバックグラウンドで待つ

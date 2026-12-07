@@ -322,6 +322,12 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.6 — YouTube代替インスタンスをストリームのフォールバックに追加</h3>
+      <ul>
+        <li>Piped 2件（private.coffee → ducks.party）→ Invidious 1件（chocolatemoo53）の順で試す代替ストリーム取得（/api/altstream）を追加</li>
+        <li>既存の取得元が失敗したとき、再生画面の自動フォールバックで代替インスタンスも使うようにした</li>
+        <li>Piped の動画情報・ストリーム取得は生存確認済みの2件のみに絞った</li>
+      </ul>
       <h3>v1.5 — 壁紙・デザイン刷新と再生まわりの修正</h3>
       <ul>
         <li>ストリームが全部失敗したとき、エラーで止まらず埋め込み（Edu／nocookie）へ自動で切り替わるよう修正</li>
