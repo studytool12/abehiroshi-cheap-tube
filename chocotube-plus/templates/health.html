@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>health — abehiroshi-cheap</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, Arial, sans-serif;
+      background: #f8f9fa; color: #202124; min-height: 100vh; padding: 24px 16px;
+    }
+    .card { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #dadce0; border-radius: 12px; padding: 24px; }
+    h1 { font-size: 20px; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: #5f6368; margin-bottom: 20px; }
+    .row { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-top: 1px solid #e8eaed; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; background: #9aa0a6; }
+    .dot.ok { background: #34a853; }
+    .dot.ng { background: #ea4335; }
+    .name { flex: 1; font-size: 15px; }
+    .detail { font-size: 12px; color: #5f6368; text-align: right; }
+    .ms { font-size: 12px; color: #9aa0a6; min-width: 52px; text-align: right; }
+    .checked { font-size: 12px; color: #5f6368; margin-top: 16px; text-align: right; }
+    .btn {
+      display: inline-block; margin-top: 16px; padding: 9px 18px; border-radius: 999px;
+      border: 1px solid #dadce0; background: #fff; color: #1a73e8; font-size: 14px;
+      font-family: inherit; cursor: pointer;
+    }
+    .btn:hover { background: #f0f4f9; }
+    .note { font-size: 12px; color: #5f6368; margin-top: 12px; line-height: 1.6; }
+    a { color: #1a73e8; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>health</h1>
+    <p class="sub">各サービスの状態（30秒ごとに自動更新・タブが隠れている間は止まる）</p>
+    <div id="rows"></div>
+    <div class="checked" id="checkedAt">確認中…</div>
+    <button class="btn" id="deepBtn" type="button">APIの詳細を確認する</button>
+    <div id="deepRows"></div>
+    <p class="note">PC中継が赤いのは、パソコンがオフか中継が止まっているだけ。GAS中継は「未設定」のまま残してある。戻るときは <a href="/login">Googlə</a> へ。</p>
+  </div>
+<script>
+(function() {
+  var rowsEl = document.getElementById('rows');
+  var checkedEl = document.getElementById('checkedAt');
+  var deepRowsEl = document.getElementById('deepRows');
+  var deepBtn = document.getElementById('deepBtn');
+
+  function renderRows(el, checks) {
+    el.innerHTML = '';
+    checks.forEach(function(c) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      var dot = document.createElement('span');
+      dot.className = 'dot ' + (c.ok ? 'ok' : 'ng');
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = c.name;
+      var detail = document.createElement('span');
+      detail.className = 'detail';
+      detail.textContent = c.detail || '';
+      var ms = document.createElement('span');
+      ms.className = 'ms';
+      ms.textContent = (c.ms == null ? '—' : c.ms + 'ms');
+      row.appendChild(dot); row.appendChild(name); row.appendChild(detail); row.appendChild(ms);
+      el.appendChild(row);
+    });
+  }
+
+  function refresh() {
+    // 8.6: タブが隠れている間は裏の通信を止める。
+    if (document.hidden) return;
+    fetch('/api/health', { cache: 'no-store' })
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        renderRows(rowsEl, d.checks || []);
+        checkedEl.textContent = '確認時刻：' + (d.checked_at || '');
+      })
+      .catch(function() {
+        checkedEl.textContent = '確認に失敗しました（アプリ本体に届かない）';
+      });
+  }
+
+  deepBtn.addEventListener('click', function() {
+    deepBtn.disabled = true;
+    deepBtn.textContent = '確認中…';
+    fetch('/api/health/deep', { cache: 'no-store' })
+      .then(function(r) { return r.json(); })
+      .then(function(d) { renderRows(deepRowsEl, d.checks || []); })
+      .catch(function() { deepRowsEl.textContent = '詳細の確認に失敗しました'; })
+      .finally(function() { deepBtn.disabled = false; deepBtn.textContent = 'APIの詳細を確認する'; });
+  });
+
+  refresh();
+  setInterval(refresh, 30000);
+  document.addEventListener('visibilitychange', function() {
+    if (!document.hidden) refresh();
+  });
+})();
+</script>
+</body>
+</html>

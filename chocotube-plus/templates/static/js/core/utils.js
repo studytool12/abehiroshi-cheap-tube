@@ -117,6 +117,30 @@ function getThumbMode() {
   } catch { return 'proxy'; }
 }
 
+// 役割（free / vip / owner）を sessionStorage に 1時間キャッシュする。
+// サムネイル画質の free 固定やプリフェッチの判定で使う。
+function getCachedRole() {
+  try {
+    const raw = sessionStorage.getItem('choco_role');
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (Date.now() - d.at > 3600 * 1000) return null;
+    return d.role || null;
+  } catch { return null; }
+}
+function refreshCachedRole() {
+  try {
+    if (getCachedRole()) return;
+    fetch('/api/vip/status', { credentials: 'same-origin' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        if (d && d.role) sessionStorage.setItem('choco_role', JSON.stringify({ role: d.role, at: Date.now() }));
+      })
+      .catch(() => {});
+  } catch {}
+}
+document.addEventListener('DOMContentLoaded', refreshCachedRole);
+
 const WORKER_THUMB_BASE = 'https://abe.abehiroshi-cheap.workers.dev/api/thumb';
 
 function workerThumbUrl(url) {
@@ -133,7 +157,11 @@ function wsrv(url, w) {
     // 仕様 8.4: 動画サムネイルは Cloudflare のエッジキャッシュから配信する。
     // 画質は owner の設定で決まる（高画質・標準・節約）。
     const workerUrl = workerThumbUrl(url);
-    if (workerUrl) return workerUrl;
+    // free はサムネイルを標準画質（320x180・字がギリギリ読める程度）に固定。
+    if (workerUrl) {
+      if (getCachedRole() === 'free') return workerUrl + '?q=standard';
+      return workerUrl;
+    }
     const encoded = encodeURIComponent(url);
     return w
       ? `https://wsrv.nl/?url=${encoded}&w=${w}&output=webp`

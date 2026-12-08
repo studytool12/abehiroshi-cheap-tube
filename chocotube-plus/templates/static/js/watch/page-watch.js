@@ -286,6 +286,14 @@ function setupQualities(formatStreams) {
     }
   });
 
+  // 8.11: 低速回線・データセーバーでは初期画質を一番低くして帯域を節約する。
+  // （画質ボタンから手動で上げることはできる）
+  try {
+    const conn = navigator.connection;
+    if (conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g')) {
+      return sorted[sorted.length - 1];
+    }
+  } catch {}
   return sorted[0];
 }
 

@@ -9,7 +9,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import RedirectResponse
 
 import core
-from routers import owner, pages, static, vip
+from routers import health, owner, pages, static, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
 from routers.tool import youtube as tool_youtube
@@ -21,7 +21,7 @@ AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
-_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings"}
+_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/api/health", "/api/health/deep"}
 # B10修正: /proxy/ を公開リストから外した（未認証で Invidious プロキシを
 # 使えてしまい、無料枠の帯域を消費される恐れがあった）。前端は同一オリジン
 # fetch で Cookie を送るため影響なし。/thumb/ も実在するルートがなく、
@@ -84,6 +84,7 @@ app.include_router(static.router)
 app.include_router(pages.router)
 app.include_router(vip.router)
 app.include_router(owner.router)
+app.include_router(health.router)
 app.include_router(tool_youtube.router)
 app.include_router(tool_game.router)
 app.include_router(tool_programing.router)

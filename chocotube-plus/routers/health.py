@@ -1,0 +1,179 @@
+"""Health page: /health (HTML) + /api/health (JSON).
+
+Public endpoints (like /version). Checks the app itself, the Cloudflare
+Worker, the PC companion, the GAS relay config state and nemu's Worker,
+plus the key API routes on demand. Auto-refresh on the page pauses while
+the tab is hidden (spec 8.6).
+"""
+
+import asyncio
+import time
+
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+
+from core import get_client
+from routers.vip import WORKER_BASE_URL
+
+router = APIRouter()
+
+_STARTED_AT = time.time()
+
+# Short per-check timeouts so the page never hangs on a dead dependency.
+_CHECK_TIMEOUT = 3.0
+
+
+async def _check_worker() -> dict:
+    try:
+        client = await get_client()
+        t0 = time.monotonic()
+        resp = await client.get(f"{WORKER_BASE_URL}/health", timeout=httpx.Timeout(_CHECK_TIMEOUT))
+        ms = int((time.monotonic() - t0) * 1000)
+        if resp.status_code == 200:
+            return {"name": "Worker（Cloudflare）", "ok": True, "detail": "abe ワーカーが応答", "ms": ms}
+        return {"name": "Worker（Cloudflare）", "ok": False, "detail": f"HTTP {resp.status_code}", "ms": ms}
+    except Exception as e:
+        return {"name": "Worker（Cloudflare）", "ok": False, "detail": str(e)[:80], "ms": None}
+
+
+async def _check_companion() -> dict:
+    import os
+
+    base = os.environ.get("COMPANION_BASE_URL") or ""
+    if not base:
+        return {"name": "PC中継（companion）", "ok": False, "detail": "未設定", "ms": None}
+    try:
+        client = await get_client()
+        t0 = time.monotonic()
+        resp = await client.get(base.rstrip("/"), timeout=httpx.Timeout(_CHECK_TIMEOUT))
+        ms = int((time.monotonic() - t0) * 1000)
+        # Any HTTP response means the PC is reachable; the companion root
+        # may answer 404/405 and that still counts as alive.
+        return {"name": "PC中継（companion）", "ok": True, "detail": f"応答あり（HTTP {resp.status_code}）", "ms": ms}
+    except Exception:
+        return {"name": "PC中継（companion）", "ok": False, "detail": "PCがオフか中継が止まっている", "ms": None}
+
+
+async def _check_gas() -> dict:
+    import os
+
+    url = os.environ.get("GAS_INNERTUBE_URL") or ""
+    if not url:
+        return {"name": "GAS中継", "ok": False, "detail": "未設定（GASは残してあるが未デプロイ）", "ms": None}
+    return {"name": "GAS中継", "ok": True, "detail": "設定あり", "ms": None}
+
+
+async def _check_nemu() -> dict:
+    import os
+
+    base = os.environ.get("WORKER_API_BASE_URL") or "https://yt-api.myproxy0108.workers.dev"
+    try:
+        client = await get_client()
+        t0 = time.monotonic()
+        resp = await client.get(base.rstrip("/"), timeout=httpx.Timeout(_CHECK_TIMEOUT))
+        ms = int((time.monotonic() - t0) * 1000)
+        return {"name": "ねむのWorker", "ok": True, "detail": f"応答あり（HTTP {resp.status_code}）", "ms": ms}
+    except Exception:
+        return {"name": "ねむのWorker", "ok": False, "detail": "応答なし", "ms": None}
+
+
+async def _check_thumb_cache() -> dict:
+    try:
+        client = await get_client()
+        t0 = time.monotonic()
+        resp = await client.get(
+            f"{WORKER_BASE_URL}/api/thumb/dQw4w9WgXcQ",
+            timeout=httpx.Timeout(_CHECK_TIMEOUT),
+            follow_redirects=False,
+        )
+        ms = int((time.monotonic() - t0) * 1000)
+        if resp.status_code in (200, 304):
+            return {"name": "サムネイル配信（Cloudflare）", "ok": True, "detail": "キャッシュから配信", "ms": ms}
+        return {"name": "サムネイル配信（Cloudflare）", "ok": False, "detail": f"HTTP {resp.status_code}", "ms": ms}
+    except Exception as e:
+        return {"name": "サムネイル配信（Cloudflare）", "ok": False, "detail": str(e)[:80], "ms": None}
+
+
+@router.get("/api/health")
+async def api_health():
+    """Light checks only, safe to call every 30s from the page."""
+    results = await asyncio.gather(
+        _check_worker(),
+        _check_companion(),
+        _check_gas(),
+        _check_nemu(),
+        _check_thumb_cache(),
+    )
+    checks = list(results)
+    uptime = int(time.time() - _STARTED_AT)
+    checks.insert(
+        0,
+        {
+            "name": "アプリ本体（Render）",
+            "ok": True,
+            "detail": f"稼働中（起動から {uptime // 3600}時間{(uptime % 3600) // 60}分）",
+            "ms": 0,
+        },
+    )
+    all_ok = all(c["ok"] for c in checks)
+    return JSONResponse(
+        {
+            "ok": all_ok,
+            "checked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+            "checks": checks,
+        }
+    )
+
+
+@router.get("/api/health/deep")
+async def api_health_deep():
+    """On-demand API checks (a real search + a video-info lookup).
+    Not part of the 30s auto-refresh, to avoid hammering YouTube."""
+    out = {}
+    try:
+        # 自作検索APIの本体は Worker の /api/yt/search。アプリの
+        # /api/selfsearch は同じ先を呼ぶので、ここでは Worker 直で確認する。
+        client = await get_client()
+        t0 = time.monotonic()
+        resp = await client.get(
+            f"{WORKER_BASE_URL}/api/yt/search",
+            params={"q": "test"},
+            timeout=httpx.Timeout(15.0),
+        )
+        ms = int((time.monotonic() - t0) * 1000)
+        data = resp.json() if resp.status_code == 200 else {}
+        ok = resp.status_code == 200 and bool(data.get("results"))
+        out["selfsearch"] = {
+            "name": "自作検索API",
+            "ok": ok,
+            "detail": f"{len(data.get('results', []))}件" if ok else f"HTTP {resp.status_code}",
+            "ms": ms,
+        }
+    except Exception as e:
+        out["selfsearch"] = {"name": "自作検索API", "ok": False, "detail": str(e)[:80], "ms": None}
+    try:
+        client = await get_client()
+        t0 = time.monotonic()
+        resp = await client.get(
+            f"{WORKER_BASE_URL}/api/cache/videoinfo/dQw4w9WgXcQ",
+            timeout=httpx.Timeout(10.0),
+        )
+        ms = int((time.monotonic() - t0) * 1000)
+        ok = resp.status_code == 200
+        out["videoinfo"] = {
+            "name": "動画情報キャッシュ（Cloudflare）",
+            "ok": ok,
+            "detail": resp.headers.get("X-Cache", "") if ok else f"HTTP {resp.status_code}",
+            "ms": ms,
+        }
+    except Exception as e:
+        out["videoinfo"] = {"name": "動画情報キャッシュ（Cloudflare）", "ok": False, "detail": str(e)[:80], "ms": None}
+    return JSONResponse({"ok": all(v["ok"] for v in out.values()), "checks": list(out.values())})
+
+
+@router.get("/health")
+async def health_page(request: Request):
+    from routers.pages import templates
+
+    return templates.TemplateResponse(request, "health.html", {})

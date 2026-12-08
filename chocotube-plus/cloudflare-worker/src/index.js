@@ -1011,7 +1011,12 @@ async function handleThumb(request, env, videoId) {
   await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
 
   const cfg = await readSiteConfig(env);
-  const quality = cfg.thumb_quality || "standard";
+  // ?q= があればそちらを優先（free ユーザーは標準画質に固定される）。
+  const reqUrl = new URL(request.url);
+  const qParam = reqUrl.searchParams.get("q");
+  const quality = (qParam === "high" || qParam === "standard" || qParam === "economy")
+    ? qParam
+    : (cfg.thumb_quality || "standard");
   const files = THUMB_FILES[quality] || THUMB_FILES.standard;
 
   // 画質を含むキャッシュキーにする（画質を変えたときに古い画質が残らない）。

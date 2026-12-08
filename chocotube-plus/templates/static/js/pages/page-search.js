@@ -528,6 +528,36 @@ function renderRegularResults(results, q) {
   info.textContent = `「${q}」の検索結果 — ${results.length}件`;
   document.getElementById('resultHeader').hidden = false;
   updatePagination(results.length);
+  maybePrefetchVideoInfo(results);
+}
+
+// 8.5 スマートプリフェッチ：VIP/owner かつ節約モードOFF のときだけ、
+// 1ページ目の先頭3件の動画情報を Worker キャッシュ経由で先読みする
+// （Render は通らない）。低速回線・データセーバーでは行わない。
+let _prefetchDone = false;
+async function maybePrefetchVideoInfo(results) {
+  try {
+    if (_prefetchDone) return;
+    if (!results || !results.length) return;
+    if (typeof currentPage !== 'undefined' && currentPage !== 1) return;
+    const conn = navigator.connection;
+    if (conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g')) return;
+    let role = (typeof getCachedRole === 'function') ? getCachedRole() : null;
+    if (!role) {
+      const r = await fetch('/api/vip/status');
+      const d = await r.json().catch(() => ({}));
+      role = d && d.role;
+    }
+    if (role !== 'vip' && role !== 'owner') return;
+    const cfgRes = await fetch('/api/site-settings', { cache: 'no-store' });
+    const cfg = await cfgRes.json().catch(() => ({}));
+    if (cfg && cfg.bandwidth_mode === 'limited') return;
+    _prefetchDone = true;
+    const ids = results.slice(0, 3).map(r => r.videoId).filter(Boolean);
+    ids.forEach(id => {
+      fetch('https://abe.abehiroshi-cheap.workers.dev/api/cache/videoinfo/' + id, { mode: 'cors' }).catch(() => {});
+    });
+  } catch {}
 }
 
 async function doSearch(resetPage = false) {
