@@ -592,6 +592,16 @@ async function doSearch(resetPage = false) {
     let raw = null;
     let usedSource = 'invidious';
 
+    // フィルター既定かどうかと検索バックエンドの有効・無効は、
+    // 自作API・ytapi・Worker のどのブロックよりも先に決める。
+    // （自作APIブロックがこれらを参照するため。const の後方参照は
+    // ReferenceError になり検索全体が失敗する）
+    const filtersAreDefault = (!filters.sort_by || filters.sort_by === 'relevance')
+      && !filters.date && !filters.duration
+      && (!filters.type || filters.type === 'all' || filters.type === 'video')
+      && !filters.features;
+    const searchCfg = await getSearchConfig();
+
     // 自作検索 API（v1.16・Cloudflare 優先）: Worker から YouTube へ直結する
     // 自前ルート。フィルター既定のときだけ試し、ダメなら下の ytapi / Worker
     // / Piped / Invidious へ落ちる。search-config に self が無くても試す
@@ -614,11 +624,6 @@ async function doSearch(resetPage = false) {
     // Invidious-only filters, hence the defaults check). Any failure
     // (including "not configured") falls through to Invidious / Piped.
     // v1.4 (#5): 未設定の場合は /api/search-config で確認して試さない。
-    const filtersAreDefault = (!filters.sort_by || filters.sort_by === 'relevance')
-      && !filters.date && !filters.duration
-      && (!filters.type || filters.type === 'all' || filters.type === 'video')
-      && !filters.features;
-    const searchCfg = await getSearchConfig();
     if (!raw && searchCfg.ytapi && filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
       try {
         const ytFilters = { q, nextpage: currentPage > 1 ? (ytapiNextpages[currentPage] || null) : null };
