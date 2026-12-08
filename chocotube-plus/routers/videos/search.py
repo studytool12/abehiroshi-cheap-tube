@@ -497,7 +497,7 @@ async def api_self_search(
             params["nextpage"] = nextpage
         resp = await client.get(
             f"{_self_worker_base_url()}/api/yt/search",
-            params=params, timeout=httpx.Timeout(10.0),
+            params=params, timeout=httpx.Timeout(15.0),
         )
         if resp.is_success:
             data = resp.json()

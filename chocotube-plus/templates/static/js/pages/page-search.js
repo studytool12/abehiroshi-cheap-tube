@@ -532,8 +532,9 @@ function renderRegularResults(results, q) {
 }
 
 // 8.5 スマートプリフェッチ：VIP/owner かつ節約モードOFF のときだけ、
-// 1ページ目の先頭3件の動画情報を Worker キャッシュ経由で先読みする
+// 1ページ目の先頭の動画情報を Worker キャッシュ経由で先読みする
 // （Render は通らない）。低速回線・データセーバーでは行わない。
+// owner は最高速（5件先読み）、VIP はその廉価版（1件だけ）。free はなし。
 let _prefetchDone = false;
 async function maybePrefetchVideoInfo(results) {
   try {
@@ -553,7 +554,7 @@ async function maybePrefetchVideoInfo(results) {
     const cfg = await cfgRes.json().catch(() => ({}));
     if (cfg && cfg.bandwidth_mode === 'limited') return;
     _prefetchDone = true;
-    const ids = results.slice(0, 3).map(r => r.videoId).filter(Boolean);
+    const ids = results.slice(0, role === 'owner' ? 5 : 1).map(r => r.videoId).filter(Boolean);
     ids.forEach(id => {
       fetch('https://abe.abehiroshi-cheap.workers.dev/api/cache/videoinfo/' + id, { mode: 'cors' }).catch(() => {});
     });

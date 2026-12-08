@@ -1201,6 +1201,33 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
     hit = _SELF_CACHE.get(video_id)
     if hit and now - hit[0] < _SELF_TTL:
         return hit[1]
+    # v1.22: Worker 経由の自作プレイヤー API を最優先で試す。Render からは
+    # YouTube へ直結できないため、Cloudflare 経由で Innertube を叩く。
+    # Worker がダメなら従来の GAS／直結へフォールバックする。
+    # 直結の休止フラグとは別系統なので、ここでは休止を無視して試す。
+    try:
+        from routers.vip import WORKER_BASE_URL
+
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0), follow_redirects=True) as cl:
+            r = await cl.get(f"{WORKER_BASE_URL}/api/yt/player/{video_id}")
+            if r.status_code == 200:
+                data = r.json()
+                ps = data.get("playabilityStatus") or {}
+                status = ps.get("status")
+                if status in ("OK", None):
+                    sd = data.get("streamingData") or {}
+                    if sd.get("formats") or sd.get("adaptiveFormats"):
+                        out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-worker")
+                        if out["formatStreams"] or out["adaptiveFormats"]:
+                            out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                            if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
+                                _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
+                                _SELF_CACHE.pop(_oldest, None)
+                            _SELF_CACHE[video_id] = (now, out)
+                            _SELF_LAST_REASON = ""
+                            return out
+    except Exception:
+        pass
     if _self_innertube_disabled():
         _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
         return None

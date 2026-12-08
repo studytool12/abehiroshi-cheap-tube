@@ -35,6 +35,7 @@
  *                                     は Cloudflare のエッジキャッシュに保存し、
  *                                     一覧表示の再取得を防ぐ
  *   - GET  /api/yt/search?q=...     : 自作 YouTube 検索 API（v1.16 予定）。
+ *   - GET  /api/yt/player/:video_id : 自作プレイヤー API（v1.22・Innertube player を Cloudflare から叩く）。
  *                                     Cloudflare から YouTube の Innertube
  *                                     search API へ ANDROID で直結する。
  *                                     Render からは接続層で弾かれるため、
@@ -149,6 +150,11 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/api/yt/search") {
       return handleYtSearch(request, env);
+    }
+
+    const playerMatch = url.pathname.match(/^\/api\/yt\/player\/([A-Za-z0-9_-]{11})$/);
+    if (request.method === "GET" && playerMatch) {
+      return handleYtPlayer(request, env, playerMatch[1]);
     }
 
     if (request.method === "POST" && url.pathname === "/api/dl/consume") {
@@ -846,6 +852,77 @@ const YT_SEARCH_HOSTS = [
 const YT_SEARCH_UA =
   "com.google.android.youtube/20.10.38 (Linux; U; Android 11; Pixel 5) gzip";
 
+/**
+ * GET /api/yt/player/:video_id（v1.22 自作APIの安定化）
+ * Innertube player API を Cloudflare から叩いて生の応答を返す。
+ * Render からは YouTube へ直結できないため、アプリの自前ストリーム取得は
+ * まずここを試す。検索と同じ公開キー・ANDROID クライアント。
+ * 外部 API（Piped／Invidious／ねむの Worker）に頼らず自前で取るための軸。
+ */
+const YT_PLAYER_HOSTS = [
+  "https://www.youtube.com/youtubei/v1/player",
+  "https://youtubei.googleapis.com/youtubei/v1/player",
+];
+
+async function handleYtPlayer(request, env, videoId) {
+  const clientIp = getClientIp(request);
+  const rateKey = `ytplayer_rate:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
+  const effectiveCount = inWindow ? rate.count : 0;
+  if (effectiveCount >= 60) {
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  }
+  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+
+  const body = {
+    context: {
+      client: {
+        clientName: "ANDROID",
+        clientVersion: "20.10.38",
+        androidSdkVersion: 30,
+        hl: "ja",
+        gl: "JP",
+      },
+    },
+    videoId,
+    contentCheckOk: true,
+    racyCheckOk: true,
+  };
+  const attempts = YT_PLAYER_HOSTS.map((host) =>
+    fetch(`${host}?key=${YT_SEARCH_KEY}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": YT_SEARCH_UA,
+        "X-YouTube-Client-Name": "3",
+        "X-YouTube-Client-Version": "20.10.38",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    }).then(async (resp) => {
+      if (!resp.ok) throw new Error(`http_${resp.status}`);
+      const d = await resp.json();
+      if (!d || !d.streamingData) throw new Error("no_streaming_data");
+      return d;
+    })
+  );
+  let data = null;
+  let lastError = "";
+  try {
+    data = await Promise.any(attempts);
+  } catch (e) {
+    const errs = e && e.errors ? e.errors : [e];
+    lastError = errs.map((x) => String(x && x.message ? x.message : x)).join("; ");
+  }
+  if (!data) {
+    return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502);
+  }
+  data._source = "self-worker";
+  return jsonResponse(data);
+}
+
 async function handleYtSearch(request, env) {
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") || "").trim();
@@ -878,31 +955,33 @@ async function handleYtSearch(request, env) {
   };
   if (nextpage) body.continuation = nextpage;
 
+  // v1.22 安定化：2つのホストを同時に叩き、先に返ってきた方を使う。
+  // 順番に待つと片方が遅いだけで全体が遅くなり、失敗も増えるため。
   let data = null;
   let lastError = "";
-  for (const host of YT_SEARCH_HOSTS) {
-    try {
-      const resp = await fetch(`${host}?key=${YT_SEARCH_KEY}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": YT_SEARCH_UA,
-          "X-YouTube-Client-Name": "3",
-          "X-YouTube-Client-Version": "20.10.38",
-        },
-        body: JSON.stringify(body),
-        signal: AbortSignal.timeout(10000),
-      });
-      if (!resp.ok) {
-        lastError = `http_${resp.status}`;
-        continue;
-      }
-      data = await resp.json();
-      if (data) break;
-    } catch (e) {
-      lastError = String(e && e.name ? e.name : e);
-      continue;
-    }
+  const attempts = YT_SEARCH_HOSTS.map((host) =>
+    fetch(`${host}?key=${YT_SEARCH_KEY}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": YT_SEARCH_UA,
+        "X-YouTube-Client-Name": "3",
+        "X-YouTube-Client-Version": "20.10.38",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(8000),
+    }).then(async (resp) => {
+      if (!resp.ok) throw new Error(`http_${resp.status}`);
+      const d = await resp.json();
+      if (!d) throw new Error("empty");
+      return d;
+    })
+  );
+  try {
+    data = await Promise.any(attempts);
+  } catch (e) {
+    const errs = e && e.errors ? e.errors : [e];
+    lastError = errs.map((x) => String(x && x.message ? x.message : x)).join("; ");
   }
   if (!data) {
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502);
