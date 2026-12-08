@@ -3,7 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Googla</title>
+  <title>Googlə</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;700&display=swap" rel="stylesheet" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
@@ -61,12 +64,13 @@
       justify-content: flex-start;
       padding: 12vh 16px 40px;
     }
-    /* オリジナルの丸みのあるロゴ文字。Google のロゴ・G マーク・Doodle は使わない。
-       色味だけ Google 風に寄せた多色の文字色。 */
+    /* Googla のワードマーク。Google のロゴフォントに寄せた丸みのある
+       幾何学サンセリフで、多色の文字色。最後の文字は a ではなく ə
+       （シュワ・逆さ e）で、パッと見は Google と見分けがつきにくい。 */
     .googla-logo {
-      font-family: "Arial Rounded MT Bold", "Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
+      font-family: "Poppins", "Century Gothic", "Futura", "Avenir Next", "Arial Rounded MT Bold", "Hiragino Maru Gothic ProN", "Yu Gothic", "Meiryo", sans-serif;
       font-size: clamp(56px, 11vw, 92px);
-      font-weight: 700;
+      font-weight: 500;
       letter-spacing: -0.04em;
       line-height: 1;
       margin-bottom: 34px;
@@ -136,6 +140,112 @@
       text-align: center;
     }
 
+    /* ---- favorites bar (Googla お気に入り・ローカル保存) ---- */
+    .fav-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px 20px;
+      width: min(584px, 100%);
+      margin-top: 30px;
+    }
+    .fav-item {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      width: 64px;
+      position: relative;
+      cursor: pointer;
+      background: none;
+      border: none;
+      padding: 4px 0;
+      font-family: inherit;
+    }
+    .fav-item:hover .fav-icon { box-shadow: 0 1px 6px rgba(32,33,36,.25); }
+    .fav-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      background: #f8f9fa;
+      border: 1px solid #e8eaed;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 20px;
+      font-weight: 700;
+      color: #5f6368;
+      overflow: hidden;
+    }
+    .fav-icon img { width: 24px; height: 24px; }
+    .fav-name {
+      font-size: 12px;
+      color: #202124;
+      max-width: 64px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .fav-del {
+      position: absolute;
+      top: -2px;
+      right: 2px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      border: none;
+      background: #fff;
+      color: #5f6368;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+      box-shadow: 0 1px 3px rgba(32,33,36,.3);
+      display: none;
+    }
+    .fav-item:hover .fav-del { display: block; }
+    .fav-add-form {
+      display: none;
+      gap: 8px;
+      width: min(584px, 100%);
+      margin-top: 12px;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .fav-add-form.open { display: flex; }
+    .fav-add-form input {
+      border: 1px solid #dadce0;
+      border-radius: 999px;
+      padding: 8px 14px;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+    }
+    .fav-add-form input:focus { border-color: #1a73e8; }
+    .fav-add-form button {
+      border: none;
+      border-radius: 999px;
+      background: #1a73e8;
+      color: #fff;
+      padding: 8px 16px;
+      font-size: 14px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .ai-mode-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #fff;
+      border: 1px solid #dadce0;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-family: inherit;
+      color: #1a73e8;
+      cursor: pointer;
+    }
+    .ai-mode-btn:hover { background: #f0f4f9; box-shadow: 0 1px 2px rgba(60,64,67,.2); }
+
     /* ---- footer ---- */
     .portal-footer {
       background: #f2f2f2;
@@ -155,7 +265,7 @@
     }
     .portal-footer .links a { margin-right: 24px; color: #4d5156; }
 
-    /* ---- login modal ---- */
+    /* ---- login modal (Google のサインイン画面風) ---- */
     .modal-overlay {
       display: none;
       position: fixed;
@@ -168,13 +278,14 @@
     }
     .modal-overlay.open { display: flex; }
     .modal-card {
-      width: min(360px, 100%);
-      border: 1px solid #ccc;
+      width: min(450px, 100%);
+      border: 1px solid #dadce0;
       background: #fff;
-      padding: 28px 24px 24px;
+      padding: 36px 40px;
       border-radius: 8px;
       box-shadow: 0 8px 28px rgba(0,0,0,.28);
       position: relative;
+      text-align: center;
     }
     .modal-close {
       position: absolute;
@@ -188,54 +299,78 @@
       cursor: pointer;
       padding: 4px 6px;
     }
-    .login-logo {
-      font-size: 1.35rem;
-      font-weight: 700;
-      text-align: center;
-      margin-bottom: 4px;
+    /* G風マーク：パッと見は Google の G、よく見ると横棒が Googla 色（ティール）で
+       先に小さな点があるオリジナル。Google の G マークそのものは使わない。 */
+    .g-mark { display: block; margin: 0 auto 16px; }
+    .login-title {
+      font-size: 24px;
+      font-weight: 400;
+      color: #202124;
+      margin-bottom: 8px;
     }
     .login-subtitle {
-      font-size: 0.8rem;
-      color: #595959;
-      text-align: center;
-      margin-bottom: 20px;
+      font-size: 16px;
+      color: #202124;
+      margin-bottom: 24px;
     }
     .login-error {
       display: none;
-      font-size: 0.8rem;
+      font-size: 0.85rem;
       color: #b00020;
       border: 1px solid #e5a3ad;
       background: #fdf0f2;
       padding: 8px 10px;
       margin-bottom: 14px;
+      text-align: left;
     }
     .login-error.show { display: block; }
-    .field-label {
-      display: block;
-      font-size: 0.75rem;
-      color: #595959;
-      margin-bottom: 6px;
-    }
     .field-input {
       width: 100%;
-      padding: 9px 10px;
-      border: 1px solid #999;
-      font-size: 0.95rem;
+      padding: 13px 15px;
+      border: 1px solid #80868b;
+      border-radius: 4px;
+      font-size: 16px;
       font-family: inherit;
-      margin-bottom: 16px;
+      margin-bottom: 8px;
+      text-align: left;
     }
-    .field-input:focus { outline: 2px solid #0000ee; outline-offset: 0; border-color: #0000ee; }
+    .field-input:focus { outline: none; border: 2px solid #1a73e8; padding: 12px 14px; }
+    .login-forgot {
+      display: block;
+      text-align: left;
+      font-size: 14px;
+      color: #1a73e8;
+      font-weight: 500;
+      margin: 4px 0 32px;
+      cursor: pointer;
+    }
+    .login-actions {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 24px;
+    }
+    .login-create {
+      color: #1a73e8;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      background: none;
+      border: none;
+      font-family: inherit;
+    }
     .login-btn {
-      width: 100%;
-      padding: 10px;
-      background: #0000ee;
+      padding: 10px 24px;
+      background: #1a73e8;
       color: #fff;
       border: none;
-      font-size: 0.95rem;
+      border-radius: 999px;
+      font-size: 14px;
+      font-weight: 500;
       font-family: inherit;
       cursor: pointer;
     }
-    .login-btn:hover { background: #0052a3; }
+    .login-btn:hover { background: #1765cc; box-shadow: 0 1px 3px rgba(60,64,67,.3); }
     .login-btn:disabled { background: #8ab4e0; cursor: default; }
 
     @media (max-width: 600px) {
@@ -247,7 +382,7 @@
 <body>
   <header class="topbar">
     <nav class="topbar-left">
-      <a href="https://www.google.com/intl/ja/about/" target="_blank" rel="noopener">Googlaについて</a>
+      <a href="https://www.google.com/intl/ja/about/" target="_blank" rel="noopener">Googləについて</a>
       <a href="https://www.google.com/search?q=%E3%82%B9%E3%83%88%E3%82%A2">ストア</a>
     </nav>
     <nav class="topbar-right">
@@ -259,7 +394,7 @@
   </header>
 
   <main class="portal">
-    <div class="googla-logo" aria-label="Googla"><span class="c1">G</span><span class="c2">o</span><span class="c3">o</span><span class="c4">g</span><span class="c5">l</span><span class="c6">a</span></div>
+    <div class="googla-logo" aria-label="Googlə"><span class="c1">G</span><span class="c2">o</span><span class="c3">o</span><span class="c4">g</span><span class="c5">l</span><span class="c6">ə</span></div>
 
     <form class="search-form" id="googlaSearchForm" action="https://www.google.com/search" method="get">
       <div class="search-box">
@@ -270,11 +405,25 @@
         </button>
       </div>
       <div class="search-actions">
-        <button type="submit" class="search-action-btn">Googla 検索</button>
+        <button type="submit" class="search-action-btn">Googlə 検索</button>
+        <button type="button" class="ai-mode-btn" id="aiModeBtn">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" width="16" height="16"><path d="M12 2l1.8 5.7L19.5 9l-5.7 1.8L12 16.5l-1.8-5.7L4.5 9l5.7-1.3L12 2zM19 14l.9 2.6 2.6.9-2.6.9L19 21l-.9-2.6-2.6-.9 2.6-.9L19 14z"/></svg>
+          AIモード
+        </button>
       </div>
     </form>
 
-    <p class="portal-note">Googla は検索ポータルです。ログインするとプライベートアクセスが利用できます。</p>
+    <!-- お気に入りバー（Google本家のお気に入りと融合：標準ショートカットを
+         初期表示し、自分のiPhoneスタートページの分は手動で追加する。
+         この端末の localStorage にだけ保存される） -->
+    <div class="fav-bar" id="favBar" aria-label="お気に入り"></div>
+    <div class="fav-add-form" id="favAddForm">
+      <input type="text" id="favAddName" placeholder="名前（例：YouTube）" />
+      <input type="url" id="favAddUrl" placeholder="URL（例：https://www.youtube.com/）" />
+      <button type="button" id="favAddBtn">追加</button>
+    </div>
+
+    <p class="portal-note">Googlə は検索ポータルです。ログインするとプライベートアクセスが利用できます。</p>
   </main>
 
   <footer class="portal-footer">
@@ -292,19 +441,31 @@
     </div>
   </footer>
 
-  <!-- ログインモーダル（「ログイン」ボタンを押したときだけ表示） -->
+  <!-- ログインモーダル（Google のサインイン画面風。「ログイン」ボタンを押したときだけ表示） -->
   <div class="modal-overlay" id="loginModal" role="dialog" aria-modal="true" aria-label="ログイン">
     <div class="modal-card">
       <button type="button" class="modal-close" id="loginModalClose" aria-label="閉じる">&times;</button>
-      <div class="login-logo">abehiroshi-cheap</div>
-      <div class="login-subtitle">プライベートアクセス</div>
+      <!-- G風マーク：パッと見は Google の G。よく見ると横棒がティールで先に点がある -->
+      <svg class="g-mark" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
+        <path fill="#4285f4" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+        <path fill="#34a853" d="M46.5 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.61-10.38 7.61-17.65z"/>
+        <path fill="#fbbc05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+        <path fill="#ea4335" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        <rect x="22" y="22" width="20" height="4.5" rx="2.25" fill="#0e7490"/>
+        <circle cx="44" cy="24.25" r="2.2" fill="#0e7490"/>
+      </svg>
+      <div class="login-title">ログイン</div>
+      <div class="login-subtitle">Googlə アカウントで続ける</div>
 
       <div class="login-error" id="loginError"><span id="loginErrorText">パスワードが正しくありません</span></div>
 
       <form id="loginForm" autocomplete="off">
-        <label class="field-label" for="password">PASSWORD</label>
-        <input class="field-input" type="password" id="password" name="password" placeholder="パスワード" autocomplete="off" />
-        <button type="submit" class="login-btn" id="loginBtn">ログイン</button>
+        <input class="field-input" type="password" id="password" name="password" placeholder="パスワードを入力" autocomplete="off" />
+        <span class="login-forgot" id="loginForgot">パスワードをお忘れの場合</span>
+        <div class="login-actions">
+          <button type="button" class="login-create" id="loginCreate">アカウントを作成</button>
+          <button type="submit" class="login-btn" id="loginBtn">ログイン</button>
+        </div>
       </form>
     </div>
   </div>
@@ -320,6 +481,102 @@
   var errorText = document.getElementById('loginErrorText');
   var pwInput = document.getElementById('password');
   var queryInput = document.getElementById('googlaQuery');
+
+  /* ---- お気に入りバー（この端末の localStorage にだけ保存） ---- */
+  var FAV_KEY = 'googla_favs_v1';
+  var FAV_DEFAULTS = [
+    { name: 'Google', url: 'https://www.google.com/', letter: 'G', color: '#4285f4' },
+    { name: 'YouTube', url: 'https://www.youtube.com/', letter: '▶', color: '#ff0000' },
+    { name: 'Gmail', url: 'https://mail.google.com/', letter: 'M', color: '#ea4335' },
+    { name: 'ドライブ', url: 'https://drive.google.com/', letter: 'D', color: '#0f9d58' },
+    { name: 'マップ', url: 'https://maps.google.com/', letter: 'M', color: '#34a853' },
+  ];
+  function loadFavs() {
+    try {
+      var raw = localStorage.getItem(FAV_KEY);
+      if (!raw) return FAV_DEFAULTS.slice();
+      var arr = JSON.parse(raw);
+      return Array.isArray(arr) ? arr : FAV_DEFAULTS.slice();
+    } catch (e) { return FAV_DEFAULTS.slice(); }
+  }
+  function saveFavs(favs) {
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) {}
+  }
+  function renderFavs() {
+    var bar = document.getElementById('favBar');
+    if (!bar) return;
+    var favs = loadFavs();
+    bar.innerHTML = '';
+    favs.forEach(function(fav, idx) {
+      var a = document.createElement('a');
+      a.className = 'fav-item';
+      a.href = fav.url;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      var icon = document.createElement('span');
+      icon.className = 'fav-icon';
+      icon.textContent = fav.letter || (fav.name || '?').charAt(0);
+      if (fav.color) icon.style.color = fav.color;
+      var name = document.createElement('span');
+      name.className = 'fav-name';
+      name.textContent = fav.name;
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'fav-del';
+      del.textContent = '×';
+      del.setAttribute('aria-label', fav.name + ' を削除');
+      del.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var next = loadFavs();
+        next.splice(idx, 1);
+        saveFavs(next);
+        renderFavs();
+      });
+      a.appendChild(icon);
+      a.appendChild(name);
+      a.appendChild(del);
+      bar.appendChild(a);
+    });
+    var add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'fav-item';
+    add.innerHTML = '<span class="fav-icon">＋</span><span class="fav-name">追加</span>';
+    add.addEventListener('click', function() {
+      var f = document.getElementById('favAddForm');
+      if (f) { f.classList.toggle('open'); var n = document.getElementById('favAddName'); if (n) n.focus(); }
+    });
+    bar.appendChild(add);
+  }
+  var favAddBtn = document.getElementById('favAddBtn');
+  if (favAddBtn) {
+    favAddBtn.addEventListener('click', function() {
+      var nameEl = document.getElementById('favAddName');
+      var urlEl = document.getElementById('favAddUrl');
+      var name = (nameEl.value || '').trim();
+      var url = (urlEl.value || '').trim();
+      if (!name || !url) return;
+      if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+      var favs = loadFavs();
+      favs.push({ name: name, url: url, letter: name.charAt(0) });
+      saveFavs(favs);
+      nameEl.value = '';
+      urlEl.value = '';
+      document.getElementById('favAddForm').classList.remove('open');
+      renderFavs();
+    });
+  }
+  renderFavs();
+
+  /* ---- AIモード（Google AI Mode へ。クエリがあればそのまま検索） ---- */
+  var aiBtn = document.getElementById('aiModeBtn');
+  if (aiBtn) {
+    aiBtn.addEventListener('click', function() {
+      var q = (queryInput.value || '').trim();
+      if (!q) { queryInput.focus(); return; }
+      window.location.href = 'https://www.google.com/search?q=' + encodeURIComponent(q) + '&udm=50';
+    });
+  }
 
   function openModal() {
     modal.classList.add('open');
@@ -341,6 +598,21 @@
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') closeModal();
   });
+
+  var forgotEl = document.getElementById('loginForgot');
+  if (forgotEl) {
+    forgotEl.addEventListener('click', function() {
+      errorText.textContent = 'パスワードを忘れた場合は、サイトの管理者に連絡してください。';
+      errorBox.classList.add('show');
+    });
+  }
+  var createEl = document.getElementById('loginCreate');
+  if (createEl) {
+    createEl.addEventListener('click', function() {
+      errorText.textContent = 'アカウントの作成はできません。管理者が発行したパスワードでログインしてください。';
+      errorBox.classList.add('show');
+    });
+  }
 
   pwInput.addEventListener('input', function() { errorBox.classList.remove('show'); });
 
