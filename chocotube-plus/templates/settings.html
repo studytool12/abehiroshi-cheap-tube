@@ -508,6 +508,19 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">サムネイル画質（全員に適用・owner専用）</div>
+              <div class="settings-row-desc">一覧のサムネイルを Cloudflare のキャッシュから配信します。高画質は 480×360、標準は 320×180、節約は 120×90 の画像を使います。節約にするほど転送量が減ります</div>
+            </div>
+            <div class="wallpaper-custom-row" id="ownerThumbRow">
+              <button class="settings-danger-btn" type="button" data-quality="high">高画質</button>
+              <button class="settings-danger-btn" type="button" data-quality="standard">標準</button>
+              <button class="settings-danger-btn" type="button" data-quality="economy">節約</button>
+            </div>
+            <div class="settings-row-desc" id="ownerThumbMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">ログインパスワードを変更（owner専用）</div>
               <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
             </div>

@@ -27,8 +27,9 @@ abehiroshi-cheap の Cloudflare 側の土台。Workers で動く小さな API �
 | `GET /api/cache/videoinfo/:video_id` | 動画情報の KV キャッシュ（Step 6・仕様 8.2 追加）。新鮮さ 24 時間、KV 保存は 7 日。ヒットは `X-Cache: HIT` で Render に触らず即返す。ミスは Render の `/api/videoinfo` へ問い合わせ、結果を KV に保存して `X-Cache: MISS` で返す。Render 障害時は期限切れキャッシュがあれば `X-Cache: STALE` で返す。IP 単位で 60 秒に 100 回までのレートリミットつき。返すのは公開の動画メタデータのみ |
 | `GET /api/session/generation` | KV の `session_generation`（数値。未設定なら 0）を返す。owner の一括強制ログアウトで使う土台 |
 | `POST /api/session/bump` | owner 専用。owner トークン（JSON `{token}` または Bearer）を確認してから `session_generation` を +1 する。アプリはログイン Cookie に世代番号を埋め込んでいるため、世代が上がると古い Cookie がすべて無効になる（ログイン中の全員が強制ログアウト。owner 自身も含む） |
-| `GET /api/site-settings` | サイト全体の設定と累計アクセス数を返す（v1.14 追加・公開）。`{ok, bandwidth_mode, wallpaper, total_access, login_configured}` |
-| `POST /api/owner/site-config` | owner 専用。JSON `{token, bandwidth_mode?, wallpaper?}` で帯域モード・固定壁紙を変更する（v1.14 追加） |
+| `GET /api/site-settings` | サイト全体の設定と累計アクセス数を返す（v1.14 追加・公開）。`{ok, bandwidth_mode, wallpaper, total_access, login_configured}`。v1.15 で `thumb_quality`（サムネイル画質）を追加 |
+| `POST /api/owner/site-config` | owner 専用。JSON `{token, bandwidth_mode?, wallpaper?}` で帯域モード・固定壁紙を変更する（v1.14 追加）。v1.15 で `thumb_quality`（`high` / `standard` / `economy`）を追加 |
+| `GET /api/thumb/:video_id` | サムネイルの Cloudflare Cache 配信（v1.15・仕様 8.4 追加）。owner の画質設定で取りに行くファイルを変える（高画質 hqdefault 480×360、標準 mqdefault 320×180、節約 default 120×90）。一度取得した画像は Cloudflare のエッジキャッシュに保存し、一覧表示の再取得を防ぐ（`Cache-Control: public, max-age=86400, immutable`）。ヒットは `X-Cache: HIT`、ミスは `X-Cache: MISS`。ファイルがない場合は下の画質へフォールバックする。IP 単位で 60 秒に 100 回までのレートリミットつき |
 | `POST /api/stats/access` | JSON `{delta}` で累計アクセス数を増やす（v1.14 追加）。ログイン時にアプリが呼ぶ。IP 単位で 60 秒に 100 回まで |
 | それ以外 | 404 を返す |
 

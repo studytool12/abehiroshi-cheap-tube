@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.14"
+APP_VERSION = "1.15"
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
@@ -137,7 +137,7 @@ _SITE_SETTINGS_CACHE_TTL = 60.0
 
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
-    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0}
+    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard"}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -153,9 +153,12 @@ async def get_site_settings() -> dict:
                 "bandwidth_mode": data.get("bandwidth_mode") or "normal",
                 "wallpaper": data.get("wallpaper"),
                 "total_access": data.get("total_access") or 0,
+                "thumb_quality": data.get("thumb_quality") or "standard",
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"
+            if value["thumb_quality"] not in ("high", "standard", "economy"):
+                value["thumb_quality"] = "standard"
             # login_configured は True になったら True のままにする。
             # KV の読みが遅れて false が返ってきたときに上書きしないため。
             global _login_configured

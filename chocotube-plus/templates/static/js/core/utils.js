@@ -117,10 +117,23 @@ function getThumbMode() {
   } catch { return 'proxy'; }
 }
 
+const WORKER_THUMB_BASE = 'https://abe.abehiroshi-cheap.workers.dev/api/thumb';
+
+function workerThumbUrl(url) {
+  // i.ytimg.com/vi/<動画ID>/... だけを Worker のサムネイル配信へ回す。
+  // それ以外（チャンネルアイコン等）は従来通り。
+  const m = String(url || '').match(/i\.ytimg\.com\/vi\/([A-Za-z0-9_-]{11})\//);
+  return m ? WORKER_THUMB_BASE + '/' + m[1] : null;
+}
+
 function wsrv(url, w) {
   if (!url) return '';
   const mode = getThumbMode();
   if (mode === 'proxy') {
+    // 仕様 8.4: 動画サムネイルは Cloudflare のエッジキャッシュから配信する。
+    // 画質は owner の設定で決まる（高画質・標準・節約）。
+    const workerUrl = workerThumbUrl(url);
+    if (workerUrl) return workerUrl;
     const encoded = encodeURIComponent(url);
     return w
       ? `https://wsrv.nl/?url=${encoded}&w=${w}&output=webp`

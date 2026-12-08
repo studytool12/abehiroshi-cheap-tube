@@ -153,14 +153,15 @@ function createShortsCard(video, { channelId = null, searchQuery = null, shortsL
   }
   a.href = href;
   const oarThumb = wsrv(`https://i.ytimg.com/vi/${video.videoId}/oar2.jpg`, 480);
-  const hqThumb  = wsrv(`https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`, 480);
+  // Worker 経由のサムネイルが取れないときの予備は、元画像（ytimg）へ直接行く。
+  const hqDirect = `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`;
   const duration = formatDuration(video.lengthSeconds);
   const views = formatViews(video.viewCount);
   a.innerHTML = `
     <div class="short-card-thumb">
       <img src="${oarThumb}" alt="${escapeHtml(video.title || '')}" loading="lazy"
         onload="this.classList.add('loaded')"
-        onerror="this.onerror=null;this.src='${hqThumb}'" />
+        onerror="this.onerror=null;this.src='${hqDirect}'" />
       ${duration ? `<span class="short-card-dur">${duration}</span>` : ''}
     </div>
     <div class="short-card-title">${escapeHtml(video.title || '')}</div>

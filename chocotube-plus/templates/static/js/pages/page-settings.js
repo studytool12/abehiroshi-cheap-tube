@@ -609,6 +609,7 @@ function initOwnerPanel() {
       if (res.ok) {
         const data = await res.json();
         markBandwidthMode(data.bandwidth_mode || 'normal');
+        markThumbQuality(data.thumb_quality || 'standard');
       }
     } catch (_e) { /* 表示だけなので失敗しても無視する */ }
   }
@@ -641,6 +642,48 @@ function initOwnerPanel() {
           }
         } catch (_e) {
           showBwMessage('認証サーバーに接続できませんでした');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  const thumbRow = document.getElementById('ownerThumbRow');
+  const thumbMessage = document.getElementById('ownerThumbMessage');
+  const showThumbMessage = (text) => { if (thumbMessage) thumbMessage.textContent = text; };
+
+  function markThumbQuality(quality) {
+    if (!thumbRow) return;
+    const labels = { high: '高画質', standard: '標準', economy: '節約' };
+    thumbRow.querySelectorAll('button[data-quality]').forEach((btn) => {
+      const q = btn.getAttribute('data-quality');
+      btn.textContent = (q === quality ? '✓ ' : '') + (labels[q] || q);
+    });
+  }
+
+  if (thumbRow) {
+    thumbRow.querySelectorAll('button[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const quality = btn.getAttribute('data-quality');
+        btn.disabled = true;
+        showThumbMessage('変更中…');
+        try {
+          const res = await fetch('/api/owner/site-config', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ thumb_quality: quality }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.ok) {
+            markThumbQuality(quality);
+            showThumbMessage('サムネイル画質を変えました（全員に適用されます）');
+          } else {
+            showThumbMessage(data.message || '変更に失敗しました');
+          }
+        } catch (_e) {
+          showThumbMessage('認証サーバーに接続できませんでした');
         } finally {
           btn.disabled = false;
         }

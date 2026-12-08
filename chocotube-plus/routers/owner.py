@@ -173,6 +173,10 @@ async def api_owner_site_config(request: Request):
             payload["wallpaper"] = {"type": wp["type"], "value": wp["value"]}
         else:
             return JSONResponse({"ok": False, "message": "壁紙の設定が正しくありません"}, status_code=400)
+    if "thumb_quality" in data:
+        if data["thumb_quality"] not in ("high", "standard", "economy"):
+            return JSONResponse({"ok": False, "message": "サムネイル画質が正しくありません"}, status_code=400)
+        payload["thumb_quality"] = data["thumb_quality"]
     if len(payload) == 1:
         return JSONResponse({"ok": False, "message": "変更する項目がありません"}, status_code=400)
     status, result = await _worker_post("/api/owner/site-config", payload)
@@ -189,6 +193,7 @@ async def api_owner_site_config(request: Request):
         "ok": True,
         "bandwidth_mode": result.get("bandwidth_mode"),
         "wallpaper": result.get("wallpaper"),
+        "thumb_quality": result.get("thumb_quality"),
     }
 
 
@@ -208,4 +213,5 @@ async def api_site_settings(request: Request):
         "bandwidth_mode": settings.get("bandwidth_mode") or "normal",
         "wallpaper": settings.get("wallpaper"),
         "total_access": settings.get("total_access") or 0,
+        "thumb_quality": settings.get("thumb_quality") or "standard",
     }

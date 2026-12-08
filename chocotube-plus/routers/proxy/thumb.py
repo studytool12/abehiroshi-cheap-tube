@@ -1,11 +1,13 @@
 import base64 as _b64
+import re as _re
 from urllib.parse import urlparse as _up
 
 import httpx
 from fastapi import APIRouter, Query
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 from core import get_client
+from routers.vip import WORKER_BASE_URL
 
 router = APIRouter()
 
@@ -24,6 +26,13 @@ async def thumb_proxy(
     parsed = _up(url)
     if parsed.hostname not in _THUMB_ALLOWED:
         return JSONResponse({"error": "disallowed host"}, status_code=403)
+    # 仕様 8.4: base64 形式（データ URI が要る場面）以外は Render を経由せず、
+    # Worker のサムネイル配信（Cloudflare Cache）へ転送する。Render の帯域は使わない。
+    if fmt != "b64":
+        m = _re.search(r"i\.ytimg\.com/vi/([A-Za-z0-9_-]{11})/", url)
+        if m:
+            return RedirectResponse(url=f"{WORKER_BASE_URL}/api/thumb/{m.group(1)}", status_code=307)
+        return RedirectResponse(url=url, status_code=307)
     try:
         client = await get_client()
         fetch_url = url

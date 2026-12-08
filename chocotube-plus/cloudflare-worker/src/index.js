@@ -29,6 +29,11 @@
  *   - POST /api/owner/site-config   : owner 専用。帯域モード・固定壁紙を変更する
  *   - POST /api/stats/access        : 累計アクセス数を増やす（ログイン時にアプリが呼ぶ）
  *   - GET  /api/cache/videoinfo/:id : 動画情報の KV キャッシュ（Step 6・8.2）
+ *   - GET  /api/thumb/:video_id      : サムネイルの Cloudflare Cache 配信（8.4）
+ *                                     owner の画質設定（高画質・標準・節約）で
+ *                                     取りに行くファイルを変える。取得した画像
+ *                                     は Cloudflare のエッジキャッシュに保存し、
+ *                                     一覧表示の再取得を防ぐ
  *   - それ以外                       : 404
  *
  * Step 6 の考え方：
@@ -118,6 +123,11 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/stats/access") {
       return handleStatsAccess(request, env);
+    }
+
+    const thumbMatch = url.pathname.match(/^\/api\/thumb\/([A-Za-z0-9_-]{11})$/);
+    if (request.method === "GET" && thumbMatch) {
+      return handleThumb(request, env, thumbMatch[1]);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -536,14 +546,15 @@ async function handleSetPassphrase(request, env) {
   return jsonResponse({ ok: true, role: body.role, revoked: deleted });
 }
 
-/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null}。 */
+/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard"}。 */
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard" };
   try {
     const raw = await env.ABE_CONFIG.get("site_config");
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     const mode = parsed.bandwidth_mode;
+    const quality = parsed.thumb_quality;
     return {
       bandwidth_mode:
         mode === "limited" || mode === "relaxed" ? mode : "normal",
@@ -551,6 +562,8 @@ async function readSiteConfig(env) {
         parsed.wallpaper && typeof parsed.wallpaper === "object"
           ? parsed.wallpaper
           : null,
+      thumb_quality:
+        quality === "high" || quality === "economy" ? quality : "standard",
     };
   } catch (_e) {
     return defaults;
@@ -575,6 +588,7 @@ async function handleSiteSettings(env) {
     ok: true,
     bandwidth_mode: cfg.bandwidth_mode,
     wallpaper: cfg.wallpaper,
+    thumb_quality: cfg.thumb_quality,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -623,8 +637,14 @@ async function handleOwnerSiteConfig(request, env) {
       return jsonResponse({ ok: false, error: "invalid_wallpaper" }, 400);
     }
   }
+  if (body.thumb_quality !== undefined) {
+    if (!["high", "standard", "economy"].includes(body.thumb_quality)) {
+      return jsonResponse({ ok: false, error: "invalid_thumb_quality" }, 400);
+    }
+    cfg.thumb_quality = body.thumb_quality;
+  }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality });
 }
 
 /**
@@ -654,6 +674,85 @@ async function handleStatsAccess(request, env) {
   const next = (Number.isFinite(current) ? current : 0) + delta;
   await env.ABE_CONFIG.put("total_access", String(next));
   return jsonResponse({ ok: true, total_access: next });
+}
+
+/**
+ * GET /api/thumb/:video_id（仕様 8.4 サムネイルキャッシュ最適化）
+ * サムネイル画像を Cloudflare のエッジキャッシュ（Cache API）から配信する。
+ * 画質は owner の設定（site_config.thumb_quality）で決まる：
+ *   high     → hqdefault.jpg（480×360）
+ *   standard → mqdefault.jpg（320×180）
+ *   economy  → default.jpg（120×90）
+ * 一度取得した画像はエッジキャッシュに保存し、同じ動画の一覧表示では
+ * 再取得しない（Cache-Control: public, max-age=86400, immutable）。
+ * 取りに行くファイルがない場合（404）は下の画質へフォールバックする。
+ * 画像の再エンコード（WebP 化など）は無料枠の Workers ではできないため、
+ * 「圧縮配信」は小さいファイルを選ぶことで実現する。WebP が要る場合は
+ * 従来の wsrv.nl 経由がブラウザ側のフォールバックとして残る。
+ * IP 単位で 60 秒に 100 回までのレートリミットつき。
+ */
+const THUMB_FILES = {
+  high: ["hqdefault.jpg", "mqdefault.jpg", "default.jpg"],
+  standard: ["mqdefault.jpg", "hqdefault.jpg", "default.jpg"],
+  economy: ["default.jpg", "mqdefault.jpg", "hqdefault.jpg"],
+};
+
+async function handleThumb(request, env, videoId) {
+  const clientIp = getClientIp(request);
+  const rateKey = `thumb_rate:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
+  const effectiveCount = inWindow ? rate.count : 0;
+  if (effectiveCount >= 100) {
+    return new Response("rate_limited", { status: 429 });
+  }
+  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+
+  const cfg = await readSiteConfig(env);
+  const quality = cfg.thumb_quality || "standard";
+  const files = THUMB_FILES[quality] || THUMB_FILES.standard;
+
+  // 画質を含むキャッシュキーにする（画質を変えたときに古い画質が残らない）。
+  const cache = caches.default;
+  const cacheUrl = new URL(request.url);
+  cacheUrl.searchParams.set("q", quality);
+  const cacheKey = new Request(cacheUrl.toString(), request);
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    const hit = new Response(cached.body, cached);
+    hit.headers.set("X-Cache", "HIT");
+    return hit;
+  }
+
+  for (const file of files) {
+    try {
+      const upstream = await fetch(`https://i.ytimg.com/vi/${videoId}/${file}`, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!upstream.ok) continue;
+      const contentType = upstream.headers.get("content-type") || "image/jpeg";
+      const body = await upstream.arrayBuffer();
+      const headers = new Headers({
+        "content-type": contentType.split(";")[0].trim(),
+        "cache-control": "public, max-age=86400, immutable",
+        "access-control-allow-origin": "*",
+        "X-Cache": "MISS",
+        "X-Thumb-Quality": quality,
+        "X-Thumb-File": file,
+      });
+      const response = new Response(body, { status: 200, headers });
+      // キャッシュへ保存する（失敗しても配信は止めない）。
+      try {
+        await cache.put(cacheKey, response.clone());
+      } catch (_e) {}
+      return response;
+    } catch (_e) {
+      continue;
+    }
+  }
+  return jsonResponse({ ok: false, error: "thumb_not_found" }, 404);
 }
 
 /**
