@@ -23,7 +23,7 @@ def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.11"
+CURRENT_VERSION = "1.12"
 
 router = APIRouter()
 
@@ -190,6 +190,10 @@ async def api_login(request: Request):
 async def logout(request: Request):
     response = RedirectResponse(url="/login")
     response.delete_cookie(AUTH_COOKIE_NAME, secure=request.url.scheme == "https")
+    # VIP クッキーも一緒に消す。消さないと再ログイン時に VIP が残ったままになる。
+    from routers.vip import VIP_COOKIE_NAME
+
+    response.delete_cookie(VIP_COOKIE_NAME, secure=request.url.scheme == "https")
     return response
 
 
