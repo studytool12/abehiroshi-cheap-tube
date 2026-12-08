@@ -4,6 +4,7 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
+import core
 from core import (
     CHANNEL_VIDEO_CATEGORIES, _CH_TAB_RE,
     _apply_enrichment, _innertube_cont_get, _innertube_cont_set,
@@ -11,6 +12,7 @@ from core import (
     fetch_innertube_videos, get_instances, get_video_back_instances,
     map_path, proxy_parallel,
 )
+from routers.vip import is_vip
 
 router = APIRouter()
 
@@ -76,6 +78,15 @@ async def proxy_main(path: str, request: Request):
 
 @router.get("/proxy/stream/{path:path}")
 async def proxy_stream(path: str, request: Request):
+    # 帯域制限モード（節約）のときは Render 経由の再生中継を VIP・owner だけに
+    # 絞る。Free の人は直接のインスタンス経由（altstream）を使う。
+    # 中継は動画データを Render 経由で運ぶため、帯域の一番の消費どころ。
+    if await core.get_bandwidth_mode() == "limited" and not await is_vip(request):
+        return JSONResponse(
+            {"error": "bandwidth_limited",
+             "message": "帯域制限モードのため、Render 経由の再生は VIP・owner のみです"},
+            status_code=403,
+        )
     try:
         params = dict(request.query_params)
         exclude_list = [s.strip() for s in params.pop("exclude", "").split(",") if s.strip()]

@@ -496,6 +496,9 @@ function initVip() {
       upgradeRow.hidden = vip;
       downgradeRow.hidden = !vip;
       if (ownerRow) ownerRow.hidden = !owner;
+      if (typeof window.__refreshOwnerPanel === 'function') {
+        window.__refreshOwnerPanel(owner);
+      }
     } catch (_e) {
       statusLabel.textContent = '—';
       statusDesc.textContent = '状態を確認できませんでした。';
@@ -568,7 +571,191 @@ function initVip() {
     });
   }
 
+  initOwnerPanel();
+
   refreshStatus();
+}
+
+/* owner 専用パネル（VIPタブ内の owner だけに見える部分）。
+ * 帯域モード・パスワード／合言葉の変更・固定壁紙・アクセス数の表示。 */
+function initOwnerPanel() {
+  const extraRows = document.getElementById('ownerExtraRows');
+  if (!extraRows) return;
+  const totalLabel = document.getElementById('ownerTotalAccessLabel');
+  const bwRow = document.getElementById('ownerBandwidthRow');
+  const bwMessage = document.getElementById('ownerBandwidthMessage');
+
+  const showBwMessage = (text) => { if (bwMessage) bwMessage.textContent = text; };
+
+  function markBandwidthMode(mode) {
+    if (!bwRow) return;
+    const labels = { normal: '通常', limited: '節約', relaxed: '緩和' };
+    bwRow.querySelectorAll('button[data-mode]').forEach((btn) => {
+      const m = btn.getAttribute('data-mode');
+      btn.textContent = (m === mode ? '✓ ' : '') + (labels[m] || m);
+    });
+  }
+
+  async function refreshOwnerInfo() {
+    try {
+      const res = await fetch('/api/owner/stats', { credentials: 'same-origin' });
+      if (res.ok) {
+        const data = await res.json();
+        if (totalLabel) totalLabel.textContent = String(data.total_access ?? '—') + ' 回';
+      }
+    } catch (_e) { /* 表示だけなので失敗しても無視する */ }
+    try {
+      const res = await fetch('/api/site-settings', { credentials: 'same-origin' });
+      if (res.ok) {
+        const data = await res.json();
+        markBandwidthMode(data.bandwidth_mode || 'normal');
+      }
+    } catch (_e) { /* 表示だけなので失敗しても無視する */ }
+  }
+
+  // refreshStatus から呼ばれる：owner のときだけ表示して情報を読み込む。
+  window.__refreshOwnerPanel = function (isOwner) {
+    extraRows.hidden = !isOwner;
+    if (isOwner) refreshOwnerInfo();
+  };
+
+  if (bwRow) {
+    bwRow.querySelectorAll('button[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const mode = btn.getAttribute('data-mode');
+        btn.disabled = true;
+        showBwMessage('変更中…');
+        try {
+          const res = await fetch('/api/owner/site-config', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bandwidth_mode: mode }),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.ok) {
+            markBandwidthMode(mode);
+            showBwMessage('帯域モードを変えました（全員に適用されます）');
+          } else {
+            showBwMessage(data.message || '変更に失敗しました');
+          }
+        } catch (_e) {
+          showBwMessage('認証サーバーに接続できませんでした');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
+
+  function wireSecretChange(inputId, btnId, messageId, endpoint, bodyOf, confirmText, doneText) {
+    const input = document.getElementById(inputId);
+    const btn = document.getElementById(btnId);
+    const messageEl = document.getElementById(messageId);
+    if (!input || !btn) return;
+    const showMessage = (text) => { if (messageEl) messageEl.textContent = text; };
+    btn.addEventListener('click', async () => {
+      const value = (input.value || '').trim();
+      if (value.length < 4 || value.length > 64) {
+        showMessage('4〜64文字で入力してください');
+        return;
+      }
+      if (confirmText && !window.confirm(confirmText)) return;
+      btn.disabled = true;
+      showMessage('変更中…');
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(bodyOf(value)),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          input.value = '';
+          showMessage(doneText(data));
+        } else {
+          showMessage(data.message || '変更に失敗しました');
+        }
+      } catch (_e) {
+        showMessage('認証サーバーに接続できませんでした');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') btn.click();
+    });
+  }
+
+  wireSecretChange(
+    'ownerLoginPasswordInput', 'ownerLoginPasswordBtn', 'ownerLoginPasswordMessage',
+    '/api/owner/set-login-password',
+    (v) => ({ newPassword: v }),
+    'ログインパスワードを変えます。古いパスワードは使えなくなり、全員ログアウトされます。よろしいですか？',
+    () => {
+      setTimeout(() => { window.location.href = '/login'; }, 1500);
+      return 'パスワードを変えました。全員ログアウトされるのでログイン画面へ移動します。';
+    },
+  );
+  wireSecretChange(
+    'ownerVipPassphraseInput', 'ownerVipPassphraseBtn', 'ownerVipPassphraseMessage',
+    '/api/owner/set-passphrase',
+    (v) => ({ role: 'vip', newPassphrase: v }),
+    null,
+    (data) => 'VIP合言葉を変えました（' + (data.revoked ?? 0) + '件のVIPを解除しました）。',
+  );
+  wireSecretChange(
+    'ownerOwnerPassphraseInput', 'ownerOwnerPassphraseBtn', 'ownerOwnerPassphraseMessage',
+    '/api/owner/set-passphrase',
+    (v) => ({ role: 'owner', newPassphrase: v }),
+    'owner合言葉を変えると、このブラウザの owner も解除されます。新しい合言葉で入り直してください。よろしいですか？',
+    (data) => 'owner合言葉を変えました（' + (data.revoked ?? 0) + '件のownerを解除しました）。新しい合言葉で入り直してください。',
+  );
+
+  const wpColorInput = document.getElementById('ownerWallpaperColorInput');
+  const wpColorBtn = document.getElementById('ownerWallpaperColorBtn');
+  const wpImageInput = document.getElementById('ownerWallpaperImageInput');
+  const wpImageBtn = document.getElementById('ownerWallpaperImageBtn');
+  const wpClearBtn = document.getElementById('ownerWallpaperClearBtn');
+  const wpMessage = document.getElementById('ownerWallpaperMessage');
+  const showWpMessage = (text) => { if (wpMessage) wpMessage.textContent = text; };
+
+  async function setWallpaper(wallpaper) {
+    showWpMessage('変更中…');
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ wallpaper }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        showWpMessage(wallpaper ? '固定壁紙を変えました（自分で壁紙を設定していない人全員に表示されます）' : '固定壁紙をやめました');
+      } else {
+        showWpMessage(data.message || '変更に失敗しました');
+      }
+    } catch (_e) {
+      showWpMessage('認証サーバーに接続できませんでした');
+    }
+  }
+
+  if (wpColorBtn) wpColorBtn.addEventListener('click', () => {
+    setWallpaper({ type: 'color', value: (wpColorInput && wpColorInput.value) || '#0e7490' });
+  });
+  if (wpImageBtn) wpImageBtn.addEventListener('click', () => {
+    const url = (wpImageInput && wpImageInput.value || '').trim();
+    if (!/^https?:\/\//.test(url)) {
+      showWpMessage('画像のURL（https://…）を入力してください');
+      return;
+    }
+    setWallpaper({ type: 'image', value: url });
+  });
+  if (wpClearBtn) wpClearBtn.addEventListener('click', () => {
+    if (wpImageInput) wpImageInput.value = '';
+    setWallpaper(null);
+  });
 }
 
 })();

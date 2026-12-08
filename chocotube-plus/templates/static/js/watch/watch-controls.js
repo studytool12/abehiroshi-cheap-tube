@@ -1154,11 +1154,35 @@ async function initWatch(videoId) {
   // v2 Step 6（8.2）：まず Cloudflare Worker の KV キャッシュへ聞き、ダメなら
   // 従来通り Render へ聞く。Worker が 24 時間キャッシュするため、同じ動画を
   // 繰り返し開くときの Render への問い合わせが減る。
+  // v1.14：帯域モードで取り方を変える。節約は Worker のキャッシュだけ
+  // （Render へ直接聞かない）。緩和は Render から直接（最新・最速）。
+  // 通常は Worker 優先、ダメなら Render（今まで通り）。
+  let _siteModePromise = null;
+  const _getSiteMode = () => {
+    if (!_siteModePromise) {
+      _siteModePromise = (async () => {
+        try {
+          const r = await fetch('/api/site-settings', { signal: AbortSignal.timeout(5000) });
+          if (r.ok) {
+            const d = await r.json();
+            return d.bandwidth_mode || 'normal';
+          }
+        } catch {}
+        return 'normal';
+      })();
+    }
+    return _siteModePromise;
+  };
   const _fetchVideoinfo = async (id) => {
+    const mode = await _getSiteMode();
+    if (mode === 'relaxed') {
+      return fetch(`/api/videoinfo/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
+    }
     try {
       const wr = await fetch(`https://abe.abehiroshi-cheap.workers.dev/api/cache/videoinfo/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(10000) });
       if (wr.ok) return wr;
     } catch {}
+    if (mode === 'limited') throw new Error('videoinfo unavailable in limited mode');
     return fetch(`/api/videoinfo/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
   };
   const _infoPromise = (async () => {

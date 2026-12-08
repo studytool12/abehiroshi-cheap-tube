@@ -431,6 +431,13 @@
           <input type="text" class="settings-select" id="titleDisguiseCustomInput" placeholder="例：数学の宿題" maxlength="60" />
         </div>
 
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">パニック：すぐ Googla に戻る</div>
+            <div class="settings-row-desc">キーボードなら Esc キー1回、タッチ・マウスなら画面を 600ms 以内に 3 回タップ（クリック）すると、Googla の入口画面に戻ります。入力欄の中と、文字を選んでいるときは反応しません。ログインは消えないので、ブラウザの「戻る」で元の画面に戻れます</div>
+          </div>
+        </div>
+
       </section>
     </div>
 
@@ -475,6 +482,82 @@
             <button class="settings-danger-btn" id="ownerForceLogoutBtn" type="button">全員をログアウトさせる</button>
           </div>
           <div class="settings-row-desc" id="ownerMessage"></div>
+        </div>
+
+        <div id="ownerExtraRows" hidden>
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-label">これまでのアクセス数</div>
+              <div class="settings-row-desc">ログインの回数を数えたものです。サーバーを再起動しても消えません</div>
+            </div>
+            <span class="settings-row-label" id="ownerTotalAccessLabel">—</span>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">帯域モード（全員に適用・owner専用）</div>
+              <div class="settings-row-desc">節約：Render 経由の再生中継を VIP・owner だけに絞り、動画情報は Worker のキャッシュだけを使います。緩和：制限なしで、動画情報を Render から直接取りに行きます。通常：今まで通りです</div>
+            </div>
+            <div class="wallpaper-custom-row" id="ownerBandwidthRow">
+              <button class="settings-danger-btn" type="button" data-mode="normal">通常</button>
+              <button class="settings-danger-btn" type="button" data-mode="limited">節約</button>
+              <button class="settings-danger-btn" type="button" data-mode="relaxed">緩和</button>
+            </div>
+            <div class="settings-row-desc" id="ownerBandwidthMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">ログインパスワードを変更（owner専用）</div>
+              <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="password" class="settings-text-input" id="ownerLoginPasswordInput" placeholder="新しいログインパスワード" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerLoginPasswordBtn" type="button">変更する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerLoginPasswordMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">VIP合言葉を変更（owner専用）</div>
+              <div class="settings-row-desc">変えると今 VIP になっているブラウザはすべて VIP ではなくなります。合言葉は4〜64文字</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="password" class="settings-text-input" id="ownerVipPassphraseInput" placeholder="新しいVIP合言葉" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerVipPassphraseBtn" type="button">変更する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerVipPassphraseMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">owner合言葉を変更（owner専用）</div>
+              <div class="settings-row-desc">変えると今 owner になっているブラウザはすべて owner ではなくなります。合言葉は4〜64文字</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="password" class="settings-text-input" id="ownerOwnerPassphraseInput" placeholder="新しいowner合言葉" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerOwnerPassphraseBtn" type="button">変更する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerOwnerPassphraseMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">固定壁紙（全員に適用・owner専用）</div>
+              <div class="settings-row-desc">自分で壁紙を設定していない人の画面に、この壁紙が表示されます。色か画像URLのどちらかを入れてください。空にして保存すると固定壁紙をやめます</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="color" id="ownerWallpaperColorInput" value="#0e7490" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerWallpaperColorBtn" type="button">この色にする</button>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="url" class="settings-text-input" id="ownerWallpaperImageInput" placeholder="画像のURL（https://…）" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerWallpaperImageBtn" type="button">この画像にする</button>
+              <button class="settings-danger-btn" id="ownerWallpaperClearBtn" type="button">やめる</button>
+            </div>
+            <div class="settings-row-desc" id="ownerWallpaperMessage"></div>
+          </div>
         </div>
 
       </section>

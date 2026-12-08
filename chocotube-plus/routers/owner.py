@@ -4,8 +4,20 @@
   する。Worker の KV にある session_generation を +1 し、古い世代番号の
   ログイン Cookie をすべて無効化する。owner 自身の Cookie も古くなるため、
   owner もログアウトされる（仕様書 §4.4「自分だけでなく」）。
-- GET /api/owner/status：このブラウザが owner かどうかを返す。
+- POST /api/owner/set-login-password：サイトからログインパスワードを変える。
+  新しいパスワードの SHA-256 ハッシュだけを Worker の KV に保存する。
+  変えた後は KV のパスワードが正になり、環境変数の古いパスワードは使えなく
+  なる。同時にセッション世代を上げて全員ログアウトさせる。
+- POST /api/owner/set-passphrase：VIP / owner 合言葉を変える。ハッシュだけを
+  KV に保存し、その側のトークンをすべて無効化する。
+- POST /api/owner/site-config：帯域モード・固定壁紙を変える（全使用者に適用）。
+- GET /api/owner/stats：累計アクセス数を返す（owner 専用）。
+- GET /api/site-settings：帯域モード・固定壁紙・累計アクセス数を返す（公開）。
+  固定壁紙と帯域モードは全員が読むものなので認証なし。
 """
+
+import hashlib
+import time
 
 import httpx
 from fastapi import APIRouter, Request
@@ -17,13 +29,22 @@ from routers.vip import WORKER_BASE_URL, OWNER_COOKIE_NAME, is_owner
 router = APIRouter()
 
 
-async def _worker_bump(owner_token: str) -> tuple[int, dict]:
-    """Worker の /api/session/bump を呼ぶ。戻り値：(HTTP status, JSON)。"""
+def _sha256_hex(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _valid_secret(value: str) -> bool:
+    """パスワード・合言葉の長さチェック（4〜64文字）。"""
+    return isinstance(value, str) and 4 <= len(value) <= 64
+
+
+async def _worker_post(path: str, payload: dict) -> tuple[int, dict]:
+    """Worker へ POST する。戻り値：(HTTP status, JSON)。"""
     client = await core.get_client()
     try:
         resp = await client.post(
-            f"{WORKER_BASE_URL}/api/session/bump",
-            json={"token": owner_token},
+            f"{WORKER_BASE_URL}{path}",
+            json=payload,
             timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
         )
         try:
@@ -32,6 +53,16 @@ async def _worker_bump(owner_token: str) -> tuple[int, dict]:
             return resp.status_code, {"ok": False, "error": "invalid_response"}
     except Exception:
         return 502, {"ok": False, "error": "worker_unreachable"}
+
+
+def _reset_site_settings_cache() -> None:
+    """サイト設定のプロセス内キャッシュを消す（変更をすぐ反映させる）。"""
+    core._site_settings_cache.update({"value": None, "at": 0.0})
+
+
+async def _worker_bump(owner_token: str) -> tuple[int, dict]:
+    """Worker の /api/session/bump を呼ぶ。戻り値：(HTTP status, JSON)。"""
+    return await _worker_post("/api/session/bump", {"token": owner_token})
 
 
 @router.get("/api/owner/status")
@@ -52,7 +83,129 @@ async def api_owner_force_logout(request: Request):
         return JSONResponse({"ok": False, "message": message}, status_code=status)
     # このプロセスの世代キャッシュも新しい値に更新する。更新しないと
     # キャッシュの有効期間（60秒）の間は古い Cookie が通り続けてしまう。
-    import time
-
     core._generation_cache.update({"value": result.get("generation"), "at": time.time()})
     return {"ok": True, "generation": result.get("generation")}
+
+
+@router.post("/api/owner/set-login-password")
+async def api_owner_set_login_password(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    new_password = (data.get("newPassword") or "").strip()
+    if not _valid_secret(new_password):
+        return JSONResponse({"ok": False, "message": "パスワードは4〜64文字で入力してください"}, status_code=400)
+    new_hash = _sha256_hex(new_password)
+    status, result = await _worker_post(
+        "/api/auth/set-login-hash",
+        {"token": token, "hash": new_hash},
+    )
+    if status != 200 or not result.get("ok"):
+        message = "認証サーバーに接続できませんでした" if status == 502 else "パスワードの変更に失敗しました"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    # 変更直後の照合はこのプロセスが覚えたハッシュで行う（KV の反映待ちをしない）。
+    core.remember_login_password_hash(new_hash)
+    _reset_site_settings_cache()
+    core._generation_cache.update({"value": result.get("generation"), "at": time.time()})
+    return {"ok": True, "generation": result.get("generation")}
+
+
+@router.post("/api/owner/set-passphrase")
+async def api_owner_set_passphrase(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    role = data.get("role")
+    new_passphrase = (data.get("newPassphrase") or "").strip()
+    if role not in ("vip", "owner"):
+        return JSONResponse({"ok": False, "message": "role が正しくありません"}, status_code=400)
+    if not _valid_secret(new_passphrase):
+        return JSONResponse({"ok": False, "message": "合言葉は4〜64文字で入力してください"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/vip/set-passphrase",
+        {"token": token, "role": role, "hash": _sha256_hex(new_passphrase)},
+    )
+    if status != 200 or not result.get("ok"):
+        message = "認証サーバーに接続できませんでした" if status == 502 else "合言葉の変更に失敗しました"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    return {"ok": True, "role": role, "revoked": result.get("revoked", 0)}
+
+
+@router.post("/api/owner/site-config")
+async def api_owner_site_config(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    payload: dict = {"token": token}
+    if "bandwidth_mode" in data:
+        if data["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
+            return JSONResponse({"ok": False, "message": "帯域モードが正しくありません"}, status_code=400)
+        payload["bandwidth_mode"] = data["bandwidth_mode"]
+    if "wallpaper" in data:
+        wp = data["wallpaper"]
+        if wp is None:
+            payload["wallpaper"] = None
+        elif (
+            isinstance(wp, dict)
+            and wp.get("type") in ("color", "image")
+            and isinstance(wp.get("value"), str)
+            and 0 < len(wp["value"]) <= 500
+            and (wp["type"] == "color" or wp["value"].startswith(("http://", "https://")))
+        ):
+            payload["wallpaper"] = {"type": wp["type"], "value": wp["value"]}
+        else:
+            return JSONResponse({"ok": False, "message": "壁紙の設定が正しくありません"}, status_code=400)
+    if len(payload) == 1:
+        return JSONResponse({"ok": False, "message": "変更する項目がありません"}, status_code=400)
+    status, result = await _worker_post("/api/owner/site-config", payload)
+    if status != 200 or not result.get("ok"):
+        if status == 400:
+            message = result.get("error", "設定が正しくありません")
+        elif status == 502:
+            message = "認証サーバーに接続できませんでした"
+        else:
+            message = "設定の変更に失敗しました"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    _reset_site_settings_cache()
+    return {
+        "ok": True,
+        "bandwidth_mode": result.get("bandwidth_mode"),
+        "wallpaper": result.get("wallpaper"),
+    }
+
+
+@router.get("/api/owner/stats")
+async def api_owner_stats(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    settings = await core.get_site_settings()
+    return {"ok": True, "total_access": settings.get("total_access") or 0}
+
+
+@router.get("/api/site-settings")
+async def api_site_settings(request: Request):
+    settings = await core.get_site_settings()
+    return {
+        "ok": True,
+        "bandwidth_mode": settings.get("bandwidth_mode") or "normal",
+        "wallpaper": settings.get("wallpaper"),
+        "total_access": settings.get("total_access") or 0,
+    }

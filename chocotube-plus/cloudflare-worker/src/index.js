@@ -13,9 +13,21 @@
  *   - POST /api/vip/upgrade         : VIP合言葉または owner 合言葉でトークンを発行
  *                                     （合言葉で role が vip / owner に決まる）
  *   - GET  /api/vip/verify          : トークンの有効確認と role の返却（Step 5＋owner）
+ *   - POST /api/vip/set-passphrase  : owner 専用。VIP / owner 合言葉のハッシュを
+ *                                     変更する（変更した側のトークンを全て無効化する）
+ *   - POST /api/auth/check-login    : ログインパスワードの照合。KV に
+ *                                     login_password_hash があればそちらが正
+ *                                     （サイトからのパスワード変更用）。なければ
+ *                                     configured:false を返し、アプリは環境変数を見る
+ *   - POST /api/auth/set-login-hash : owner 専用。ログインパスワードのハッシュを
+ *                                     変更する（同時にセッション世代を上げて全員ログアウト）
  *   - GET  /api/session/generation  : セッション世代番号を返す
  *   - POST /api/session/bump        : owner 専用。セッション世代番号を +1 し、
  *                                     ログイン中の全ユーザーを強制ログアウトする
+ *   - GET  /api/site-settings       : サイト全体の設定（帯域モード・固定壁紙）と
+ *                                     累計アクセス数を返す（公開）
+ *   - POST /api/owner/site-config   : owner 専用。帯域モード・固定壁紙を変更する
+ *   - POST /api/stats/access        : 累計アクセス数を増やす（ログイン時にアプリが呼ぶ）
  *   - GET  /api/cache/videoinfo/:id : 動画情報の KV キャッシュ（Step 6・8.2）
  *   - それ以外                       : 404
  *
@@ -76,12 +88,36 @@ export default {
       return handleCacheVideoinfo(request, env, url);
     }
 
+    if (request.method === "POST" && url.pathname === "/api/vip/set-passphrase") {
+      return handleSetPassphrase(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/auth/check-login") {
+      return handleCheckLogin(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/auth/set-login-hash") {
+      return handleSetLoginHash(request, env);
+    }
+
     if (request.method === "GET" && url.pathname === "/api/session/generation") {
       return handleSessionGeneration(env);
     }
 
     if (request.method === "POST" && url.pathname === "/api/session/bump") {
       return handleSessionBump(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/site-settings") {
+      return handleSiteSettings(env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/site-config") {
+      return handleOwnerSiteConfig(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/stats/access") {
+      return handleStatsAccess(request, env);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -349,6 +385,275 @@ async function handleSessionBump(request, env) {
   const next = (Number.isFinite(current) ? current : 0) + 1;
   await env.ABE_CONFIG.put("session_generation", String(next));
   return jsonResponse({ ok: true, generation: next });
+}
+
+/**
+ * トークンの role を返す。"vip" / "owner" / null（存在しない・壊れている）。
+ */
+async function getTokenRole(env, token) {
+  if (!token) return null;
+  const record = await env.ABE_CONFIG.get(`vip_tokens:${token}`);
+  if (!record) return null;
+  try {
+    const parsed = JSON.parse(record);
+    if (parsed && (parsed.role === "vip" || parsed.role === "owner")) {
+      return parsed.role;
+    }
+    return "vip";
+  } catch (_e) {
+    return "vip";
+  }
+}
+
+/**
+ * owner トークンを取り出す（Authorization: Bearer か、渡された JSON ボディの token）。
+ * 有効な owner トークンならそのトークン文字列、違えば null を返す。
+ * ボディは呼び出し側で一度だけ読む（Workers ではボディは二度読めないため、
+ * ここでは渡された body を使い、未指定のときだけ自分で読む）。
+ */
+async function requireOwnerToken(request, env, body) {
+  let token = "";
+  const auth = request.headers.get("Authorization") || "";
+  if (auth.startsWith("Bearer ")) token = auth.slice(7).trim();
+  if (!token) {
+    const parsed = body !== undefined ? body : await readJsonBody(request);
+    if (parsed && typeof parsed.token === "string") token = parsed.token;
+  }
+  if (!token) return null;
+  const role = await getTokenRole(env, token);
+  return role === "owner" ? token : null;
+}
+
+/** JSON ボディを安全に読む。読めなければ null。 */
+async function readJsonBody(request) {
+  try {
+    const body = await request.json();
+    return body && typeof body === "object" ? body : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+/**
+ * POST /api/auth/check-login
+ * リクエスト JSON: { "password": "パスワード" }
+ * KV の login_password_hash があればそちらと照合する。
+ *   あれば { ok: 照合結果, configured: true }
+ *   なければ { ok: false, configured: false }（アプリは環境変数で照合する）
+ * パスワードそのものは保存しない。失敗は IP 単位で数え、10分に 20 回で 429。
+ * （本当の回数制限はアプリ側のクライアント IP 単位で行う。ここは直接叩き
+ * への備え。Render 経由では全ユーザーが同じ送信元 IP になるため緩めにする。）
+ */
+async function handleCheckLogin(request, env) {
+  const clientIp = getClientIp(request);
+  const rateKey = `login_rate:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  if (rate.count >= 20) {
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  }
+  const body = await readJsonBody(request);
+  const password = body && typeof body.password === "string" ? body.password : "";
+  const storedHash = await env.ABE_CONFIG.get("login_password_hash");
+  if (!storedHash) {
+    return jsonResponse({ ok: false, configured: false });
+  }
+  if (!password) {
+    await recordRateFailure(env, rateKey, rate);
+    return jsonResponse({ ok: false, configured: true });
+  }
+  const inputHash = await sha256Hex(password);
+  if (!timingSafeEqual(inputHash, storedHash.trim().toLowerCase())) {
+    await recordRateFailure(env, rateKey, rate);
+    return jsonResponse({ ok: false, configured: true });
+  }
+  await env.ABE_CONFIG.delete(rateKey);
+  return jsonResponse({ ok: true, configured: true });
+}
+
+/**
+ * POST /api/auth/set-login-hash（owner 専用）
+ * リクエスト JSON: { "token": "<owner トークン>", "hash": "<SHA-256 16進 64文字>" }
+ * ログインパスワードのハッシュを置き換える。以後のログインはこのハッシュが正
+ * （環境変数の古いパスワードは使えなくなる）。同時に session_generation を
+ * +1 して全員ログアウトさせる（変えた直後のなりすまし防止）。
+ */
+async function handleSetLoginHash(request, env) {
+  const body = await readJsonBody(request);
+  if (!body || typeof body.hash !== "string" || !/^[0-9a-f]{64}$/.test(body.hash)) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  await env.ABE_CONFIG.put("login_password_hash", body.hash.toLowerCase());
+  const raw = await env.ABE_CONFIG.get("session_generation");
+  const current = raw === null ? 0 : Number(raw);
+  const next = (Number.isFinite(current) ? current : 0) + 1;
+  await env.ABE_CONFIG.put("session_generation", String(next));
+  return jsonResponse({ ok: true, generation: next });
+}
+
+/**
+ * POST /api/vip/set-passphrase（owner 専用）
+ * リクエスト JSON: { "token": "<owner トークン>", "role": "vip"|"owner",
+ *                   "hash": "<SHA-256 16進 64文字>" }
+ * その role の合言葉ハッシュを置き換える。同時にその role のトークンを
+ * すべて無効化する（古い合言葉で入ったままのブラウザも使えなくなる）。
+ */
+async function handleSetPassphrase(request, env) {
+  const body = await readJsonBody(request);
+  if (
+    !body ||
+    (body.role !== "vip" && body.role !== "owner") ||
+    typeof body.hash !== "string" ||
+    !/^[0-9a-f]{64}$/.test(body.hash)
+  ) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const key = body.role === "vip" ? "vip_passphrase_hash" : "owner_passphrase_hash";
+  await env.ABE_CONFIG.put(key, body.hash.toLowerCase());
+  // その role のトークンをすべて削除する。
+  let cursor;
+  let deleted = 0;
+  for (let page = 0; page < 10; page++) {
+    const listed = await env.ABE_CONFIG.list({ prefix: "vip_tokens:", cursor });
+    for (const entry of listed.keys || []) {
+      const role = await getTokenRole(env, entry.name.slice("vip_tokens:".length));
+      if (role === body.role) {
+        await env.ABE_CONFIG.delete(entry.name);
+        deleted++;
+      }
+    }
+    if (listed.list_complete) break;
+    cursor = listed.cursor;
+    if (!cursor) break;
+  }
+  return jsonResponse({ ok: true, role: body.role, revoked: deleted });
+}
+
+/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null}。 */
+async function readSiteConfig(env) {
+  const defaults = { bandwidth_mode: "normal", wallpaper: null };
+  try {
+    const raw = await env.ABE_CONFIG.get("site_config");
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    const mode = parsed.bandwidth_mode;
+    return {
+      bandwidth_mode:
+        mode === "limited" || mode === "relaxed" ? mode : "normal",
+      wallpaper:
+        parsed.wallpaper && typeof parsed.wallpaper === "object"
+          ? parsed.wallpaper
+          : null,
+    };
+  } catch (_e) {
+    return defaults;
+  }
+}
+
+async function writeSiteConfig(env, cfg) {
+  await env.ABE_CONFIG.put("site_config", JSON.stringify(cfg));
+}
+
+/**
+ * GET /api/site-settings（公開）
+ * { ok, bandwidth_mode, wallpaper, total_access } を返す。
+ * 帯域モード・固定壁紙・累計アクセス数は全員が読むものなので認証なし。
+ */
+async function handleSiteSettings(env) {
+  const cfg = await readSiteConfig(env);
+  const raw = await env.ABE_CONFIG.get("total_access");
+  const total = raw === null ? 0 : Number(raw);
+  const loginHash = await env.ABE_CONFIG.get("login_password_hash");
+  return jsonResponse({
+    ok: true,
+    bandwidth_mode: cfg.bandwidth_mode,
+    wallpaper: cfg.wallpaper,
+    total_access: Number.isFinite(total) ? total : 0,
+    // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
+    // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
+    login_configured: !!loginHash,
+  });
+}
+
+/**
+ * POST /api/owner/site-config（owner 専用）
+ * リクエスト JSON: { "token": "<owner トークン>",
+ *                   "bandwidth_mode": "normal"|"limited"|"relaxed"（省略可）,
+ *                   "wallpaper": null | {type:"color"|"image", value:"..."}（省略可） }
+ * 帯域モードと固定壁紙を変更する。変更した項目だけを更新する。
+ */
+async function handleOwnerSiteConfig(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const cfg = await readSiteConfig(env);
+  if (body.bandwidth_mode !== undefined) {
+    if (!["normal", "limited", "relaxed"].includes(body.bandwidth_mode)) {
+      return jsonResponse({ ok: false, error: "invalid_mode" }, 400);
+    }
+    cfg.bandwidth_mode = body.bandwidth_mode;
+  }
+  if (body.wallpaper !== undefined) {
+    const wp = body.wallpaper;
+    if (wp === null) {
+      cfg.wallpaper = null;
+    } else if (
+      wp &&
+      typeof wp === "object" &&
+      (wp.type === "color" || wp.type === "image") &&
+      typeof wp.value === "string" &&
+      wp.value.length > 0 &&
+      wp.value.length <= 500 &&
+      (wp.type === "color" || /^https?:\/\//.test(wp.value))
+    ) {
+      cfg.wallpaper = { type: wp.type, value: wp.value };
+    } else {
+      return jsonResponse({ ok: false, error: "invalid_wallpaper" }, 400);
+    }
+  }
+  await writeSiteConfig(env, cfg);
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper });
+}
+
+/**
+ * POST /api/stats/access
+ * リクエスト JSON: { "delta": 増やす数（1〜100） }。累計アクセス数を増やす。
+ * ログイン時にアプリが呼ぶ。IP 単位で 60 秒に 100 回までのレートリミットつき。
+ * （KV に原子加算はないため読み書きの競合で多少の誤差が出る。目安の数値。）
+ */
+async function handleStatsAccess(request, env) {
+  const clientIp = getClientIp(request);
+  const rateKey = `stats_rate:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
+  const effectiveCount = inWindow ? rate.count : 0;
+  if (effectiveCount >= 100) {
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  }
+  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+  const body = await readJsonBody(request);
+  const delta = body && Number.isInteger(body.delta) ? body.delta : 1;
+  if (delta < 1 || delta > 100) {
+    return jsonResponse({ ok: false, error: "invalid_delta" }, 400);
+  }
+  const raw = await env.ABE_CONFIG.get("total_access");
+  const current = raw === null ? 0 : Number(raw);
+  const next = (Number.isFinite(current) ? current : 0) + delta;
+  await env.ABE_CONFIG.put("total_access", String(next));
+  return jsonResponse({ ok: true, total_access: next });
 }
 
 /**

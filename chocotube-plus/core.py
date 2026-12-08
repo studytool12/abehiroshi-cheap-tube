@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.13"
+APP_VERSION = "1.14"
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
@@ -100,6 +100,92 @@ async def get_session_generation() -> int | None:
     except Exception:
         pass
     return _generation_cache["value"]
+
+
+# ── ログインパスワードの KV 化状態 ─────────────────────────────────────────
+# サイトからパスワードを変えると、ハッシュは Worker の KV に入る。
+# ただし KV の読みは最大 ~60 秒遅れることがあるため、変更直後の判定に
+# 使えるよう、アプリ側でも「KV パスワードあり」と「直近のハッシュ」を覚える。
+# _login_configured は True になったら True のまま（アプリからハッシュを
+# 消す機能はないため）。_login_password_hash は変更直後の 5 分だけ有効。
+_login_configured: bool | None = None
+_login_password_hash: str | None = None
+_login_password_hash_at: float = 0.0
+
+
+def remember_login_password_hash(hash_value: str) -> None:
+    """owner がサイトからパスワードを変えた直後に呼ぶ。KV の反映待ちの間、
+    このプロセスだけは新しいハッシュで照合できるようにする。"""
+    global _login_configured, _login_password_hash, _login_password_hash_at
+    _login_configured = True
+    _login_password_hash = hash_value
+    _login_password_hash_at = time.time()
+
+
+def get_login_password_hash() -> str | None:
+    """変更直後のハッシュ（5 分以内）。古ければ None。"""
+    if _login_password_hash and time.time() - _login_password_hash_at < 5 * 60:
+        return _login_password_hash
+    return None
+
+
+# ── サイト全体の設定（帯域モード・固定壁紙・累計アクセス数）─────────────────
+# Worker の /api/site-settings を読む。60 秒だけプロセス内でキャッシュする。
+_site_settings_cache: dict = {"value": None, "at": 0.0}
+_SITE_SETTINGS_CACHE_TTL = 60.0
+
+
+async def get_site_settings() -> dict:
+    """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
+    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0}
+    now = time.time()
+    if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
+        return _site_settings_cache["value"]
+    try:
+        client = await get_client()
+        resp = await client.get(
+            f"{_WORKER_BASE_URL}/api/site-settings",
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            value = {
+                "bandwidth_mode": data.get("bandwidth_mode") or "normal",
+                "wallpaper": data.get("wallpaper"),
+                "total_access": data.get("total_access") or 0,
+            }
+            if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
+                value["bandwidth_mode"] = "normal"
+            # login_configured は True になったら True のままにする。
+            # KV の読みが遅れて false が返ってきたときに上書きしないため。
+            global _login_configured
+            if data.get("login_configured"):
+                _login_configured = True
+            _site_settings_cache.update({"value": value, "at": now})
+            return value
+    except Exception:
+        pass
+    return _site_settings_cache["value"] or defaults
+
+
+async def get_bandwidth_mode() -> str:
+    """現在の帯域モード（"normal"|"limited"|"relaxed"）。取得失敗時は "normal"。"""
+    settings = await get_site_settings()
+    mode = settings.get("bandwidth_mode") or "normal"
+    return mode if mode in ("normal", "limited", "relaxed") else "normal"
+
+
+async def record_access() -> None:
+    """累計アクセス数を 1 増やす（ログイン成功時に呼ぶ）。失敗しても無視する。"""
+    try:
+        client = await get_client()
+        await client.post(
+            f"{_WORKER_BASE_URL}/api/stats/access",
+            json={"delta": 1},
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+    except Exception:
+        pass
 _CLIENT_LIMITS = httpx.Limits(max_keepalive_connections=20, keepalive_expiry=30.0)
 
 http_client: httpx.AsyncClient = None

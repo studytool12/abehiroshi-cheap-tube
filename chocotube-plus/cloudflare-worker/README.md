@@ -21,9 +21,15 @@ abehiroshi-cheap の Cloudflare 側の土台。Workers で動く小さな API �
 | `GET /health` | `{ok:true, service:"abehiroshi-cheap-api"}` を返す |
 | `POST /api/vip/upgrade` | JSON `{passphrase}` を受け取り、KV の `vip_passphrase_hash` または `owner_passphrase_hash`（SHA-256 の16進文字列）と照合する。VIP 合言葉なら role `vip`、owner 合言葉なら role `owner` のトークン（ランダム文字列・有効期限 30 日）を発行し、KV に `vip_tokens:<token>` として保存して返す。不一致は 403。同一 IP から 10 分間に 5 回失敗すると 429 を返す |
 | `GET /api/vip/verify` | クエリ `?token=...` または `Authorization: Bearer ...` でトークンの有効性と role を確認する（Step 5 追加、owner 対応で role 返却を追加）。有効なら `{ok:true, role}`、無効・未指定は 403 |
+| `POST /api/vip/set-passphrase` | owner 専用。JSON `{token, role, hash}` でその role の合言葉ハッシュを変更する（v1.14 追加）。同時にその role のトークンをすべて無効化する |
+| `POST /api/auth/check-login` | JSON `{password}` でログインパスワードを照合する（v1.14 追加）。KV の `login_password_hash` があればそちらが正で `{ok, configured:true}`、なければ `{ok:false, configured:false}`。失敗は IP 単位で 10 分に 20 回まで |
+| `POST /api/auth/set-login-hash` | owner 専用。JSON `{token, hash}` でログインパスワードのハッシュを変更する（v1.14 追加）。同時にセッション世代を +1 して全員ログアウトさせる |
 | `GET /api/cache/videoinfo/:video_id` | 動画情報の KV キャッシュ（Step 6・仕様 8.2 追加）。新鮮さ 24 時間、KV 保存は 7 日。ヒットは `X-Cache: HIT` で Render に触らず即返す。ミスは Render の `/api/videoinfo` へ問い合わせ、結果を KV に保存して `X-Cache: MISS` で返す。Render 障害時は期限切れキャッシュがあれば `X-Cache: STALE` で返す。IP 単位で 60 秒に 100 回までのレートリミットつき。返すのは公開の動画メタデータのみ |
 | `GET /api/session/generation` | KV の `session_generation`（数値。未設定なら 0）を返す。owner の一括強制ログアウトで使う土台 |
 | `POST /api/session/bump` | owner 専用。owner トークン（JSON `{token}` または Bearer）を確認してから `session_generation` を +1 する。アプリはログイン Cookie に世代番号を埋め込んでいるため、世代が上がると古い Cookie がすべて無効になる（ログイン中の全員が強制ログアウト。owner 自身も含む） |
+| `GET /api/site-settings` | サイト全体の設定と累計アクセス数を返す（v1.14 追加・公開）。`{ok, bandwidth_mode, wallpaper, total_access, login_configured}` |
+| `POST /api/owner/site-config` | owner 専用。JSON `{token, bandwidth_mode?, wallpaper?}` で帯域モード・固定壁紙を変更する（v1.14 追加） |
+| `POST /api/stats/access` | JSON `{delta}` で累計アクセス数を増やす（v1.14 追加）。ログイン時にアプリが呼ぶ。IP 単位で 60 秒に 100 回まで |
 | それ以外 | 404 を返す |
 
 ## KV スキーマ

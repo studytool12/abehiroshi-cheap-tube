@@ -2,9 +2,7 @@
   /* v1.4: 壁紙（localStorage 'choco_wallpaper' {type:'color'|'image'|'none', value}）。
      全テーマ・全ページで適用する。壁紙がある場合は星空キャンバスを描かない
      （壁紙を隠してしまうため）。設定ページから window.applyWallpaper() で即時反映する。 */
-  function applyWallpaper() {
-    let wp = null;
-    try { wp = JSON.parse(localStorage.getItem('choco_wallpaper') || 'null'); } catch (e) {}
+  function paintWallpaper(wp) {
     const body = document.body;
     body.style.backgroundImage = '';
     body.style.backgroundColor = '';
@@ -24,9 +22,47 @@
     }
     return true;
   }
+
+  function applyWallpaper() {
+    let wp = null;
+    try { wp = JSON.parse(localStorage.getItem('choco_wallpaper') || 'null'); } catch (e) {}
+    return paintWallpaper(wp);
+  }
   window.applyWallpaper = applyWallpaper;
   const wallpaperOn = applyWallpaper();
   if (wallpaperOn) return;
+
+  /* v1.14: 固定壁紙（owner がサイト全体に設定したもの）。
+     自分の壁紙がない人だけ、サイト設定の壁紙を使う。10 分だけ
+     sessionStorage に覚えて、ページを開くたびに聞きに行かない。 */
+  (function applySiteWallpaper() {
+    try {
+      const raw = sessionStorage.getItem('choco_site_settings');
+      if (raw) {
+        const cached = JSON.parse(raw);
+        if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
+          if (cached.settings && cached.settings.wallpaper) {
+            if (paintWallpaper(cached.settings.wallpaper)) {
+              const sf = document.getElementById('starfield');
+              if (sf) sf.remove();
+            }
+          }
+          return;
+        }
+      }
+    } catch (e) {}
+    fetch('/api/site-settings', { signal: AbortSignal.timeout(5000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        try { sessionStorage.setItem('choco_site_settings', JSON.stringify({ settings: data, ts: Date.now() })); } catch (e) {}
+        if (data.wallpaper && paintWallpaper(data.wallpaper)) {
+          const sf = document.getElementById('starfield');
+          if (sf) sf.remove();
+        }
+      })
+      .catch(() => {});
+  })();
 
   /* abehiroshi-cheap: 星空キャンバスはダーク系テーマ（pro / midnight）でのみ描く。
      標準（フラット・ライト）と light では描画自体を止めて軽量化する。 */

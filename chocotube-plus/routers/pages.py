@@ -1,6 +1,9 @@
+import asyncio
+import hashlib
 import hmac
 import json
 import os
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -15,15 +18,96 @@ AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 
 
-def _check_password(password: str) -> bool:
-    """環境変数 LOGIN_PASSWORD と比較する。未設定・空文字の場合は
-    ログインを絶対に成功させない（fail closed）。"""
+def _login_client_ip(request: Request) -> str:
+    """--proxy-headers 前提で X-Forwarded-For の先頭を使う。なければ接続元。"""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return (request.client.host if request.client else None) or "unknown"
+
+
+# ログイン失敗カウンタ：client_ip -> (count, first_at)。
+# 10 分のウィンドウで 5 回失敗したら 429 を返す（v2 仕様 §4.5 の一部）。
+_LOGIN_RATE_WINDOW_SECONDS = 10 * 60
+_LOGIN_RATE_MAX_FAILURES = 5
+_login_failures: dict[str, tuple[int, float]] = {}
+
+
+def _login_rate_limited(ip: str) -> bool:
+    entry = _login_failures.get(ip)
+    if not entry:
+        return False
+    count, first_at = entry
+    if time.time() - first_at > _LOGIN_RATE_WINDOW_SECONDS:
+        del _login_failures[ip]
+        return False
+    return count >= _LOGIN_RATE_MAX_FAILURES
+
+
+def _record_login_failure(ip: str) -> None:
+    now = time.time()
+    entry = _login_failures.get(ip)
+    if not entry or now - entry[1] > _LOGIN_RATE_WINDOW_SECONDS:
+        _login_failures[ip] = (1, now)
+    else:
+        _login_failures[ip] = (entry[0] + 1, entry[1])
+
+
+def _clear_login_failures(ip: str) -> None:
+    _login_failures.pop(ip, None)
+
+
+async def _worker_check_login(password: str) -> bool | None:
+    """Worker の /api/auth/check-login で KV パスワードと照合する。
+    200 なら照合結果（True/False）、429 なら False（Worker は生きているが
+    絞られているのでフォールバックしない）、それ以外の失敗・届かない場合は
+    None（呼び出し側は環境変数へフォールバックする）。"""
+    try:
+        client = await core.get_client()
+        resp = await client.post(
+            f"{core._WORKER_BASE_URL}/api/auth/check-login",
+            json={"password": password},
+            timeout=core._CLIENT_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            return bool(resp.json().get("ok"))
+        if resp.status_code == 429:
+            return False
+    except Exception:
+        pass
+    return None
+
+
+async def _check_password(password: str) -> bool:
+    """ログインパスワードの照合。
+    サイトからパスワードを変更済み（KV にハッシュあり）の場合は KV が正で、
+    環境変数の古いパスワードは使えない。未変更の場合は環境変数を見る。
+    ただし Worker に届かないときだけは救済として環境変数を見る
+    （Worker 障害で誰もログインできなくなるのを防ぐ）。
+    環境変数が未設定・空文字の場合はログインを絶対に成功させない。"""
+    # 変更直後のハッシュをこのプロセスが覚えている間は、KV の反映待ちを
+    # せずにここで照合する（KV の読みは最大 ~60 秒遅れることがあるため）。
+    remembered = core.get_login_password_hash()
+    if remembered is not None:
+        return hmac.compare_digest(
+            hashlib.sha256(password.encode("utf-8")).hexdigest(), remembered
+        )
+    # KV パスワードあり（このプロセスが覚えている、または Worker がそう言う）
+    # の場合は Worker で照合する。
+    configured = core._login_configured
+    if configured is None:
+        settings = await core.get_site_settings()
+        configured = bool(settings.get("login_configured"))
+    if configured:
+        verdict = await _worker_check_login(password)
+        if verdict is not None:
+            return verdict
     expected = os.environ.get("LOGIN_PASSWORD")
     if not expected:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.13"
+CURRENT_VERSION = "1.14"
 
 router = APIRouter()
 
@@ -166,9 +250,20 @@ async def api_login(request: Request):
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
 
     password = (data.get("password") or "").strip()
+    ip = _login_client_ip(request)
+    if _login_rate_limited(ip):
+        return JSONResponse(
+            {"ok": False, "message": "しばらく時間をおいてからもう一度お試しください"},
+            status_code=429,
+        )
 
-    if not _check_password(password):
+    if not await _check_password(password):
+        _record_login_failure(ip)
         return JSONResponse({"ok": False, "message": "パスワードが正しくありません"}, status_code=401)
+
+    _clear_login_failures(ip)
+    # ログイン成功を累計アクセス数に数える（失敗してもログインは止めない）。
+    asyncio.create_task(core.record_access())
 
     seen_welcome = request.cookies.get(WELCOME_COOKIE_NAME)
     redirect_url = "/" if seen_welcome else "/about"
