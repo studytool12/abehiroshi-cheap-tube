@@ -35,7 +35,9 @@
  *                                     は Cloudflare のエッジキャッシュに保存し、
  *                                     一覧表示の再取得を防ぐ
  *   - GET  /api/yt/search?q=...     : 自作 YouTube 検索 API（v1.16 予定）。
+ *                                     v1.24：1ページ目の結果を KV に1時間キャッシュ。
  *   - GET  /api/yt/player/:video_id : 自作プレイヤー API（v1.22・Innertube player を Cloudflare から叩く）。
+ *                                     v1.24：結果を KV に2時間キャッシュ。
  *                                     Cloudflare から YouTube の Innertube
  *                                     search API へ ANDROID で直結する。
  *                                     Render からは接続層で弾かれるため、
@@ -864,6 +866,17 @@ const YT_PLAYER_HOSTS = [
   "https://youtubei.googleapis.com/youtubei/v1/player",
 ];
 
+// v1.24 自作APIの高速化：プレイヤー取得と検索結果を KV（ABE_CACHE）にキャッシュする。
+// ストリームURLの有効期限は約6時間なので、プレイヤーは新鮮さ2時間・保存6時間。
+// 検索結果は新鮮さ1時間・保存2時間。同じ動画・同じ検索語の2回目以降は
+// YouTube へ行かず即返す。1回あたりのタイムアウトは 8秒→5秒に短縮し、
+// 遅いホストを早く見切る。
+const YT_PLAYER_FRESH_SECONDS = 2 * 60 * 60;
+const YT_PLAYER_STORE_SECONDS = 6 * 60 * 60;
+const YT_SEARCH_FRESH_SECONDS = 60 * 60;
+const YT_SEARCH_STORE_SECONDS = 2 * 60 * 60;
+const YT_UPSTREAM_TIMEOUT_MS = 5000;
+
 async function handleYtPlayer(request, env, videoId) {
   const clientIp = getClientIp(request);
   const rateKey = `ytplayer_rate:${clientIp}`;
@@ -875,6 +888,20 @@ async function handleYtPlayer(request, env, videoId) {
     return jsonResponse({ ok: false, error: "rate_limited" }, 429);
   }
   await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+
+  // v1.24：新鮮なキャッシュがあれば YouTube へ行かず即返す。
+  const cacheKey = `ytplayer:${videoId}`;
+  let envelope = null;
+  try {
+    const raw = await env.ABE_CACHE.get(cacheKey);
+    if (raw) envelope = JSON.parse(raw);
+  } catch (_e) {
+    envelope = null;
+  }
+  if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < YT_PLAYER_FRESH_SECONDS) {
+    envelope.data._cache = "HIT";
+    return jsonResponse(envelope.data, 200, { "X-Cache": "HIT" });
+  }
 
   const body = {
     context: {
@@ -900,7 +927,7 @@ async function handleYtPlayer(request, env, videoId) {
         "X-YouTube-Client-Version": "20.10.38",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(YT_UPSTREAM_TIMEOUT_MS),
     }).then(async (resp) => {
       if (!resp.ok) throw new Error(`http_${resp.status}`);
       const d = await resp.json();
@@ -920,7 +947,18 @@ async function handleYtPlayer(request, env, videoId) {
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502);
   }
   data._source = "self-worker";
-  return jsonResponse(data);
+  data._cache = "MISS";
+  // v1.24：取得した結果を KV に保存する（保存の失敗は返却を止めない）。
+  try {
+    await env.ABE_CACHE.put(
+      cacheKey,
+      JSON.stringify({ data, cachedAt: nowSeconds }),
+      { expirationTtl: YT_PLAYER_STORE_SECONDS },
+    );
+  } catch (_e) {
+    // KV 保存の失敗は返却を止めない。
+  }
+  return jsonResponse(data, 200, { "X-Cache": "MISS" });
 }
 
 async function handleYtSearch(request, env) {
@@ -941,6 +979,24 @@ async function handleYtSearch(request, env) {
   }
   await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
 
+  // v1.24：1ページ目（続きトークンなし）の検索結果は KV にキャッシュする。
+  // 同じ検索語の2回目以降は YouTube へ行かず即返す。続きページは毎回取りに行く。
+  const searchCacheKey = nextpage ? null : `ytsearch:${q.toLowerCase()}`;
+  if (searchCacheKey) {
+    try {
+      const raw = await env.ABE_CACHE.get(searchCacheKey);
+      if (raw) {
+        const envelope = JSON.parse(raw);
+        if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < YT_SEARCH_FRESH_SECONDS) {
+          envelope.data._cache = "HIT";
+          return jsonResponse(envelope.data, 200, { "X-Cache": "HIT" });
+        }
+      }
+    } catch (_e) {
+      // キャッシュ読み込みの失敗は検索を止めない。
+    }
+  }
+
   const body = {
     context: {
       client: {
@@ -957,6 +1013,7 @@ async function handleYtSearch(request, env) {
 
   // v1.22 安定化：2つのホストを同時に叩き、先に返ってきた方を使う。
   // 順番に待つと片方が遅いだけで全体が遅くなり、失敗も増えるため。
+  // v1.24：タイムアウトを 8秒→5秒に短縮し、遅いホストを早く見切る。
   let data = null;
   let lastError = "";
   const attempts = YT_SEARCH_HOSTS.map((host) =>
@@ -969,7 +1026,7 @@ async function handleYtSearch(request, env) {
         "X-YouTube-Client-Version": "20.10.38",
       },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(YT_UPSTREAM_TIMEOUT_MS),
     }).then(async (resp) => {
       if (!resp.ok) throw new Error(`http_${resp.status}`);
       const d = await resp.json();
@@ -1026,7 +1083,20 @@ async function handleYtSearch(request, env) {
   } catch (_e) {
     return jsonResponse({ ok: false, error: "parse_failed" }, 502);
   }
-  return jsonResponse({ results, nextpage: next, _source: "self" });
+  const payload = { results, nextpage: next, _source: "self", _cache: "MISS" };
+  // v1.24：1ページ目の結果を KV に保存する（保存の失敗は返却を止めない）。
+  if (searchCacheKey) {
+    try {
+      await env.ABE_CACHE.put(
+        searchCacheKey,
+        JSON.stringify({ data: payload, cachedAt: nowSeconds }),
+        { expirationTtl: YT_SEARCH_STORE_SECONDS },
+      );
+    } catch (_e) {
+      // KV 保存の失敗は返却を止めない。
+    }
+  }
+  return jsonResponse(payload, 200, { "X-Cache": "MISS" });
 }
 
 function normalizeYtSearchItem(item) {
@@ -1258,10 +1328,10 @@ function getClientIp(request) {
   );
 }
 
-/** JSON レスポンスを作る。 */
-function jsonResponse(obj, status = 200) {
+/** JSON レスポンスを作る。extraHeaders があれば追加する（X-Cache など）。 */
+function jsonResponse(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8" },
+    headers: { "Content-Type": "application/json; charset=utf-8", ...extraHeaders },
   });
 }
