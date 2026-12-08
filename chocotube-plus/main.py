@@ -9,7 +9,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import RedirectResponse
 
 import core
-from routers import pages, static, vip
+from routers import owner, pages, static, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
 from routers.tool import youtube as tool_youtube
@@ -35,8 +35,25 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if path in _PUBLIC_EXACT or path.startswith(_PUBLIC_PREFIX):
             return await call_next(request)
         token = request.cookies.get(AUTH_COOKIE_NAME)
-        if token != AUTH_COOKIE_VALUE:
+        if not token or not token.startswith(AUTH_COOKIE_VALUE):
             return RedirectResponse(url="/login")
+        # ログイン Cookie にはセッション世代番号が埋め込まれている
+        #（"choco_session_ok" だけ＝世代 0、"choco_session_ok:3"＝世代 3）。
+        # owner の一括強制ログアウトで世代が上がると、古い Cookie は無効になる。
+        generation = 0
+        rest = token[len(AUTH_COOKIE_VALUE):]
+        if rest:
+            if not rest.startswith(":"):
+                return RedirectResponse(url="/login")
+            try:
+                generation = int(rest[1:])
+            except ValueError:
+                return RedirectResponse(url="/login")
+        current = await core.get_session_generation()
+        if current is not None and generation != current:
+            response = RedirectResponse(url="/login")
+            response.delete_cookie(AUTH_COOKIE_NAME, secure=request.url.scheme == "https")
+            return response
         return await call_next(request)
 
 
@@ -66,6 +83,7 @@ app.include_router(download.router)
 app.include_router(static.router)
 app.include_router(pages.router)
 app.include_router(vip.router)
+app.include_router(owner.router)
 app.include_router(tool_youtube.router)
 app.include_router(tool_game.router)
 app.include_router(tool_programing.router)

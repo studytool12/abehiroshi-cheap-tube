@@ -448,22 +448,33 @@
 
         <div class="settings-row settings-row--col" id="vipUpgradeRow">
           <div class="settings-row-info">
-            <div class="settings-row-label">VIP合言葉でアップグレード</div>
-            <div class="settings-row-desc">VIPになると、帯域制限の緩和やVIP専用機能が順次使えるようになります。合言葉はこの端末・サーバーには保存されません</div>
+            <div class="settings-row-label">合言葉でアップグレード</div>
+            <div class="settings-row-desc">VIP合言葉でVIPに、owner合言葉でownerになります。合言葉はこの端末・サーバーには保存されません</div>
           </div>
           <div class="wallpaper-custom-row">
-            <input type="password" class="settings-text-input" id="vipPassphraseInput" placeholder="VIP合言葉を入力" autocomplete="off" />
-            <button class="settings-danger-btn wallpaper-apply-btn" id="vipUpgradeBtn" type="button">VIPになる</button>
+            <input type="password" class="settings-text-input" id="vipPassphraseInput" placeholder="合言葉を入力" autocomplete="off" />
+            <button class="settings-danger-btn wallpaper-apply-btn" id="vipUpgradeBtn" type="button">アップグレード</button>
           </div>
           <div class="settings-row-desc" id="vipMessage"></div>
         </div>
 
         <div class="settings-row" id="vipDowngradeRow" hidden>
           <div class="settings-row-info">
-            <div class="settings-row-label">VIPをやめる</div>
-            <div class="settings-row-desc">このブラウザのVIP状態だけを解除します（Freeに戻ります）</div>
+            <div class="settings-row-label">プランをやめる</div>
+            <div class="settings-row-desc">このブラウザのVIP / owner状態だけを解除します（Freeに戻ります）</div>
           </div>
-          <button class="settings-danger-btn" id="vipDowngradeBtn" type="button">VIPをやめる</button>
+          <button class="settings-danger-btn" id="vipDowngradeBtn" type="button">Freeに戻る</button>
+        </div>
+
+        <div class="settings-row settings-row--col" id="ownerForceLogoutRow" hidden>
+          <div class="settings-row-info">
+            <div class="settings-row-label">一括強制ログアウト（owner専用）</div>
+            <div class="settings-row-desc">ログイン中の全ユーザーを一斉にログアウトさせます。自分もログアウトされるので、もう一度ログインし直してください</div>
+          </div>
+          <div class="wallpaper-custom-row">
+            <button class="settings-danger-btn" id="ownerForceLogoutBtn" type="button">全員をログアウトさせる</button>
+          </div>
+          <div class="settings-row-desc" id="ownerMessage"></div>
         </div>
 
       </section>

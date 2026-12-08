@@ -10,9 +10,12 @@
  *
  * 実装ルート：
  *   - GET  /health                  : 死活確認
- *   - POST /api/vip/upgrade         : VIP合言葉で VIP トークンを発行
- *   - GET  /api/vip/verify          : VIP トークンの有効確認（Step 5）
+ *   - POST /api/vip/upgrade         : VIP合言葉または owner 合言葉でトークンを発行
+ *                                     （合言葉で role が vip / owner に決まる）
+ *   - GET  /api/vip/verify          : トークンの有効確認と role の返却（Step 5＋owner）
  *   - GET  /api/session/generation  : セッション世代番号を返す
+ *   - POST /api/session/bump        : owner 専用。セッション世代番号を +1 し、
+ *                                     ログイン中の全ユーザーを強制ログアウトする
  *   - GET  /api/cache/videoinfo/:id : 動画情報の KV キャッシュ（Step 6・8.2）
  *   - それ以外                       : 404
  *
@@ -77,6 +80,10 @@ export default {
       return handleSessionGeneration(env);
     }
 
+    if (request.method === "POST" && url.pathname === "/api/session/bump") {
+      return handleSessionBump(request, env);
+    }
+
     return jsonResponse({ ok: false, error: "not_found" }, 404);
   },
 };
@@ -84,7 +91,9 @@ export default {
 /**
  * POST /api/vip/upgrade
  * リクエスト JSON: { "passphrase": "合言葉" }
- * 成功: { ok: true, token: "<ランダム文字列>", expiresAt: <UNIX秒> }
+ * VIP 合言葉なら role "vip"、owner 合言葉なら role "owner" のトークンを発行する。
+ * 同じ入力欄から両方の昇格ができる（設定画面の VIP タブ）。
+ * 成功: { ok: true, token: "<ランダム文字列>", expiresAt: <UNIX秒>, role: "vip"|"owner" }
  * 合言葉が違う: 403 { ok: false, error: "invalid_passphrase" }
  * 短時間の連続失敗: 429 { ok: false, error: "rate_limited" }
  */
@@ -112,38 +121,47 @@ async function handleVipUpgrade(request, env) {
   }
 
   // KV に保存されたハッシュと照合する。合言葉そのものはここに書かない。
-  const storedHash = await env.ABE_CONFIG.get("vip_passphrase_hash");
-  if (!storedHash) {
-    // ハッシュ未登録＝VIP 昇格は受け付けられない状態。
+  // VIP と owner の両方のハッシュを見て、どちらに一致するかで role を決める。
+  const vipHash = await env.ABE_CONFIG.get("vip_passphrase_hash");
+  const ownerHash = await env.ABE_CONFIG.get("owner_passphrase_hash");
+  if (!vipHash && !ownerHash) {
+    // どちらも未登録＝昇格は受け付けられない状態。
     return jsonResponse({ ok: false, error: "vip_not_configured" }, 503);
   }
 
   const inputHash = await sha256Hex(passphrase);
-  if (!timingSafeEqual(inputHash, storedHash.trim().toLowerCase())) {
+  let role = null;
+  if (vipHash && timingSafeEqual(inputHash, vipHash.trim().toLowerCase())) {
+    role = "vip";
+  } else if (ownerHash && timingSafeEqual(inputHash, ownerHash.trim().toLowerCase())) {
+    role = "owner";
+  }
+  if (!role) {
     await recordRateFailure(env, rateKey, rate);
     return jsonResponse({ ok: false, error: "invalid_passphrase" }, 403);
   }
 
-  // 一致：VIP トークンを発行して KV に保存する。成功時は失敗カウンタを消す。
+  // 一致：トークンを発行して KV に保存する。成功時は失敗カウンタを消す。
   const token = randomToken(32);
   const nowSeconds = Math.floor(Date.now() / 1000);
   const expiresAt = nowSeconds + VIP_TOKEN_TTL_SECONDS;
-  const tokenRecord = JSON.stringify({ issuedAt: nowSeconds, expiresAt });
+  const tokenRecord = JSON.stringify({ issuedAt: nowSeconds, expiresAt, role });
   await env.ABE_CONFIG.put(`vip_tokens:${token}`, tokenRecord, {
     expirationTtl: VIP_TOKEN_TTL_SECONDS,
   });
   await env.ABE_CONFIG.delete(rateKey);
 
-  return jsonResponse({ ok: true, token, expiresAt });
+  return jsonResponse({ ok: true, token, expiresAt, role });
 }
 
 /**
  * GET /api/vip/verify
- * クエリ ?token=... または Authorization: Bearer ... で VIP トークンを受け取り、
+ * クエリ ?token=... または Authorization: Bearer ... でトークンを受け取り、
  * KV に有効なトークンとして残っているか確認する。
- * 有効: { ok: true } / 無効・未指定: 403 { ok: false, error: "invalid_token" }
- * アプリ側（Render）が VIP 専用ルートのたびに呼ぶ想定。トークン自体の
+ * 有効: { ok: true, role: "vip"|"owner" } / 無効・未指定: 403 { ok: false, error: "invalid_token" }
+ * アプリ側（Render）が VIP / owner 専用ルートのたびに呼ぶ想定。トークン自体の
  * 有効期限は KV の expirationTtl が管理するため、ここでは存在確認だけ行う。
+ * （role のない古いトークンは "vip" として扱う。）
  */
 async function handleVipVerify(request, env, url) {
   const auth = request.headers.get("Authorization") || "";
@@ -156,7 +174,16 @@ async function handleVipVerify(request, env, url) {
   if (!record) {
     return jsonResponse({ ok: false, error: "invalid_token" }, 403);
   }
-  return jsonResponse({ ok: true });
+  let role = "vip";
+  try {
+    const parsed = JSON.parse(record);
+    if (parsed && (parsed.role === "vip" || parsed.role === "owner")) {
+      role = parsed.role;
+    }
+  } catch (_e) {
+    role = "vip";
+  }
+  return jsonResponse({ ok: true, role });
 }
 
 /**
@@ -201,10 +228,20 @@ async function handleCacheVideoinfo(request, env, url) {
   }
 
   // ミス／期限切れ：Render の /api/videoinfo へ問い合わせる。
+  // ログイン Cookie にはセッション世代番号が埋め込まれているため、
+  // KV の現在の世代番号をつけて送る（世代が上がった後の古い値では弾かれる）。
   let freshData = null;
+  let authCookieValue = RENDER_AUTH_COOKIE_VALUE;
+  try {
+    const genRaw = await env.ABE_CONFIG.get("session_generation");
+    const gen = genRaw === null ? 0 : Number(genRaw);
+    if (Number.isFinite(gen)) authCookieValue = `${RENDER_AUTH_COOKIE_VALUE}:${gen}`;
+  } catch (_e) {
+    authCookieValue = RENDER_AUTH_COOKIE_VALUE;
+  }
   try {
     const resp = await fetch(`${RENDER_ORIGIN}/api/videoinfo/${encodeURIComponent(videoId)}`, {
-      headers: { Cookie: `choco_auth=${RENDER_AUTH_COOKIE_VALUE}` },
+      headers: { Cookie: `choco_auth=${authCookieValue}` },
       signal: AbortSignal.timeout(20000),
     });
     if (resp.ok) freshData = await resp.json();
@@ -266,6 +303,52 @@ async function handleSessionGeneration(env) {
     ok: true,
     generation: Number.isFinite(generation) ? generation : 0,
   });
+}
+
+/**
+ * POST /api/session/bump（owner 専用）
+ * リクエスト JSON: { "token": "<owner トークン>" }（Authorization: Bearer でも可）。
+ * owner トークンであることを確認してから session_generation を +1 する。
+ * アプリ側はログイン Cookie に世代番号を埋め込んでおり、世代が上がると
+ * 古い Cookie がすべて無効になる＝ログイン中の全員が強制ログアウトされる。
+ * owner 自身の Cookie も古くなるため、owner もログアウトされる。
+ * 成功: { ok: true, generation: <新しい世代番号> }
+ * トークンが違う・owner でない: 403。
+ */
+async function handleSessionBump(request, env) {
+  let token = "";
+  const auth = request.headers.get("Authorization") || "";
+  if (auth.startsWith("Bearer ")) token = auth.slice(7).trim();
+  if (!token) {
+    try {
+      const body = await request.json();
+      if (body && typeof body.token === "string") token = body.token;
+    } catch (_e) {
+      token = "";
+    }
+  }
+  if (!token) {
+    return jsonResponse({ ok: false, error: "invalid_token" }, 403);
+  }
+  const record = await env.ABE_CONFIG.get(`vip_tokens:${token}`);
+  if (!record) {
+    return jsonResponse({ ok: false, error: "invalid_token" }, 403);
+  }
+  let role = "vip";
+  try {
+    const parsed = JSON.parse(record);
+    if (parsed && parsed.role) role = parsed.role;
+  } catch (_e) {
+    role = "vip";
+  }
+  if (role !== "owner") {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const raw = await env.ABE_CONFIG.get("session_generation");
+  const current = raw === null ? 0 : Number(raw);
+  const next = (Number.isFinite(current) ? current : 0) + 1;
+  await env.ABE_CONFIG.put("session_generation", String(next));
+  return jsonResponse({ ok: true, generation: next });
 }
 
 /**

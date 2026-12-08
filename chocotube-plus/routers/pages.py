@@ -23,7 +23,7 @@ def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.12"
+CURRENT_VERSION = "1.13"
 
 router = APIRouter()
 
@@ -173,9 +173,14 @@ async def api_login(request: Request):
     seen_welcome = request.cookies.get(WELCOME_COOKIE_NAME)
     redirect_url = "/" if seen_welcome else "/about"
     response = JSONResponse({"ok": True, "redirect": redirect_url})
+    # ログイン Cookie には現在のセッション世代番号を埋め込む。
+    # owner の一括強制ログアウトで世代が上がると、この Cookie は無効になる。
+    # Worker に届かなければ世代 0 として発行する（世代検査は素通り扱い）。
+    generation = await core.get_session_generation()
+    cookie_value = f"{AUTH_COOKIE_VALUE}:{generation if generation is not None else 0}"
     response.set_cookie(
         AUTH_COOKIE_NAME,
-        AUTH_COOKIE_VALUE,
+        cookie_value,
         httponly=True,
         samesite="lax",
         max_age=86400 * 30,
@@ -191,9 +196,10 @@ async def logout(request: Request):
     response = RedirectResponse(url="/login")
     response.delete_cookie(AUTH_COOKIE_NAME, secure=request.url.scheme == "https")
     # VIP クッキーも一緒に消す。消さないと再ログイン時に VIP が残ったままになる。
-    from routers.vip import VIP_COOKIE_NAME
+    from routers.vip import OWNER_COOKIE_NAME, VIP_COOKIE_NAME
 
     response.delete_cookie(VIP_COOKIE_NAME, secure=request.url.scheme == "https")
+    response.delete_cookie(OWNER_COOKIE_NAME, secure=request.url.scheme == "https")
     return response
 
 

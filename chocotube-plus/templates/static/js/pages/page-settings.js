@@ -468,6 +468,9 @@ function initVip() {
   const statusDesc    = document.getElementById('vipStatusDesc');
   const upgradeRow    = document.getElementById('vipUpgradeRow');
   const downgradeRow  = document.getElementById('vipDowngradeRow');
+  const ownerRow      = document.getElementById('ownerForceLogoutRow');
+  const ownerBtn      = document.getElementById('ownerForceLogoutBtn');
+  const ownerMessage  = document.getElementById('ownerMessage');
   const input         = document.getElementById('vipPassphraseInput');
   const upgradeBtn    = document.getElementById('vipUpgradeBtn');
   const downgradeBtn  = document.getElementById('vipDowngradeBtn');
@@ -475,18 +478,24 @@ function initVip() {
   if (!statusLabel || !upgradeBtn) return;
 
   const showMessage = (text) => { if (message) message.textContent = text; };
+  const showOwnerMessage = (text) => { if (ownerMessage) ownerMessage.textContent = text; };
 
   async function refreshStatus() {
     try {
       const res = await fetch('/api/vip/status', { credentials: 'same-origin' });
       const data = await res.json();
+      const role = data.role || 'free';
       const vip = !!data.vip;
-      statusLabel.textContent = vip ? 'VIP' : 'Free';
-      statusDesc.textContent = vip
-        ? 'VIPです。VIP専用機能が使えます。'
-        : '通常プランです。VIP合言葉でアップグレードできます。';
+      const owner = !!data.owner;
+      statusLabel.textContent = owner ? 'owner' : (vip ? 'VIP' : 'Free');
+      statusDesc.textContent = owner
+        ? 'ownerです。VIPの機能に加えて、一括強制ログアウトが使えます。'
+        : (vip
+          ? 'VIPです。VIP専用機能が使えます。'
+          : '通常プランです。合言葉でアップグレードできます。');
       upgradeRow.hidden = vip;
       downgradeRow.hidden = !vip;
+      if (ownerRow) ownerRow.hidden = !owner;
     } catch (_e) {
       statusLabel.textContent = '—';
       statusDesc.textContent = '状態を確認できませんでした。';
@@ -508,7 +517,7 @@ function initVip() {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
         input.value = '';
-        showMessage('VIPになりました');
+        showMessage(data.role === 'owner' ? 'ownerになりました' : 'VIPになりました');
         await refreshStatus();
       } else {
         showMessage(data.message || '合言葉が正しくありません');
@@ -531,6 +540,31 @@ function initVip() {
       } catch (_e) { /* Cookie 削除はベストエフォート */ }
       showMessage('Freeに戻りました');
       await refreshStatus();
+    });
+  }
+
+  if (ownerBtn) {
+    ownerBtn.addEventListener('click', async () => {
+      if (!window.confirm('ログイン中の全ユーザーをログアウトさせます。自分もログアウトされます。よろしいですか？')) return;
+      ownerBtn.disabled = true;
+      showOwnerMessage('実行中…');
+      try {
+        const res = await fetch('/api/owner/force-logout', {
+          method: 'POST',
+          credentials: 'same-origin',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          showOwnerMessage('全員をログアウトさせました。ログイン画面へ移動します。');
+          setTimeout(() => { window.location.href = '/login'; }, 1200);
+        } else {
+          showOwnerMessage(data.message || '強制ログアウトに失敗しました');
+        }
+      } catch (_e) {
+        showOwnerMessage('認証サーバーに接続できませんでした');
+      } finally {
+        ownerBtn.disabled = false;
+      }
     });
   }
 

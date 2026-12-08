@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.12"
+APP_VERSION = "1.13"
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
@@ -67,6 +67,39 @@ KEEPALIVE_TARGETS = []
 # ── HTTP client ───────────────────────────────────────────────────────────────
 
 _CLIENT_TIMEOUT = httpx.Timeout(connect=5.0, read=18.0, write=5.0, pool=5.0)
+
+# ── セッション世代（owner の一括強制ログアウト用）────────────────────────────
+# Worker の KV にある session_generation を読む。ログイン Cookie には
+# 世代番号を埋め込み、世代が上がると古い Cookie が無効になる。
+# 60 秒だけプロセス内でキャッシュする（リクエストごとの問い合わせを避ける）。
+# Worker に届かないときは前回値を返し、前回値もなければ None を返す。
+# None のとき呼び出し側は世代検査を素通りさせる（Worker 障害で全員が
+# ログインできなくなるのを防ぐ）。
+_WORKER_BASE_URL = os.environ.get(
+    "VIP_WORKER_URL", "https://abe.abehiroshi-cheap.workers.dev"
+).rstrip("/")
+_generation_cache: dict = {"value": None, "at": 0.0}
+_GENERATION_CACHE_TTL = 60.0
+
+
+async def get_session_generation() -> int | None:
+    """Worker の現在のセッション世代番号を返す。取得できなければ前回値／None。"""
+    now = time.time()
+    if now - _generation_cache["at"] < _GENERATION_CACHE_TTL and _generation_cache["value"] is not None:
+        return _generation_cache["value"]
+    try:
+        client = await get_client()
+        resp = await client.get(
+            f"{_WORKER_BASE_URL}/api/session/generation",
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            gen = int(resp.json().get("generation", 0))
+            _generation_cache.update({"value": gen, "at": now})
+            return gen
+    except Exception:
+        pass
+    return _generation_cache["value"]
 _CLIENT_LIMITS = httpx.Limits(max_keepalive_connections=20, keepalive_expiry=30.0)
 
 http_client: httpx.AsyncClient = None

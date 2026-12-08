@@ -1,13 +1,15 @@
-"""VIP 昇格フロー（v2 Step 5）。
+"""VIP / owner 昇格フロー（v2 Step 5＋owner）。
 
-設定画面から VIP 合言葉を入力すると、Cloudflare Worker
+設定画面から合言葉を入力すると、Cloudflare Worker
 （https://abe.abehiroshi-cheap.workers.dev）の /api/vip/upgrade へ
 合言葉を転送して照合する。合言葉そのものはこのサーバーに保存しない。
-成功したら Worker が発行した VIP トークンを HttpOnly Cookie
-（choco_vip・30日）に保存し、以降の VIP 専用ルートで使う。
+Worker が合言葉で role を判定する：VIP 合言葉なら "vip"、owner 合言葉なら
+"owner"。成功したら Worker が発行したトークンを HttpOnly Cookie
+（VIP は choco_vip、owner は choco_owner・どちらも 30 日）に保存する。
+owner は VIP の特典も使える（is_vip は owner でも True）。
 
-VIP 状態の確認は Worker の /api/vip/verify に問い合わせる。
-確認結果はプロセス内で 5 分だけキャッシュし、VIP ルートのたびに
+状態の確認は Worker の /api/vip/verify に問い合わせ、role を受け取る。
+確認結果はプロセス内で 5 分だけキャッシュし、専用ルートのたびに
 Worker へ問い合わせないようにする（Render 帯域の節約）。
 
 レートリミット：Worker 側は IP 単位で失敗 5 回/10 分だが、Render 経由では
@@ -19,7 +21,6 @@ import os
 import time
 
 import httpx
-import os
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
@@ -35,12 +36,13 @@ WORKER_BASE_URL = os.environ.get(
 ).rstrip("/")
 
 VIP_COOKIE_NAME = "choco_vip"
+OWNER_COOKIE_NAME = "choco_owner"
 VIP_COOKIE_MAX_AGE = 86400 * 30  # Worker のトークン有効期間（30日）と一致させる。
 
-# VIP 確認結果のプロセス内キャッシュ：token -> (valid, cached_at)。
-# 5 分で失効し、失効後は Worker へ再確認する。
+# 確認結果のプロセス内キャッシュ：token -> (role, cached_at)。
+# role は "vip" / "owner" / None（無効）。5 分で失効する。
 _VERIFY_CACHE_TTL = 300
-_verify_cache: dict[str, tuple[bool, float]] = {}
+_verify_cache: dict[str, tuple[str | None, float]] = {}
 
 # 昇格失敗カウンタ：client_ip -> (count, first_at)。
 # 10 分のウィンドウで 5 回失敗したら 429 を返す。
@@ -98,13 +100,14 @@ async def _worker_upgrade(passphrase: str) -> tuple[int, dict]:
         return 502, {"ok": False, "error": "worker_unreachable"}
 
 
-async def _worker_verify(token: str) -> bool:
-    """Worker の /api/vip/verify でトークンの有効性を確認する（5分キャッシュつき）。"""
+async def _worker_verify(token: str) -> str | None:
+    """Worker の /api/vip/verify でトークンの role を確認する（5分キャッシュつき）。
+    有効なら "vip" / "owner"、無効なら None を返す。"""
     now = time.time()
     cached = _verify_cache.get(token)
     if cached and now - cached[1] < _VERIFY_CACHE_TTL:
         return cached[0]
-    valid = False
+    role = None
     try:
         client = await core.get_client()
         resp = await client.get(
@@ -112,23 +115,35 @@ async def _worker_verify(token: str) -> bool:
             params={"token": token},
             timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
         )
-        valid = resp.status_code == 200
+        if resp.status_code == 200:
+            role = resp.json().get("role")
+            if role not in ("vip", "owner"):
+                role = "vip"
     except Exception:
-        valid = False
-    _verify_cache[token] = (valid, now)
-    return valid
+        role = None
+    _verify_cache[token] = (role, now)
+    return role
+
+
+async def _role_of(request: Request) -> str | None:
+    """このブラウザの権限を返す。"owner" / "vip" / None（Free）。"""
+    owner_token = request.cookies.get(OWNER_COOKIE_NAME)
+    if owner_token and await _worker_verify(owner_token) == "owner":
+        return "owner"
+    vip_token = request.cookies.get(VIP_COOKIE_NAME)
+    if vip_token and await _worker_verify(vip_token) in ("vip", "owner"):
+        return "vip"
+    return None
 
 
 async def is_vip(request: Request) -> bool:
-    """VIP 専用ルートから呼ぶ。Cookie の VIP トークンが有効なら True。
+    """VIP 専用ルートから呼ぶ。VIP または owner なら True。"""
+    return await _role_of(request) is not None
 
-    セッション世代（強制ログアウト）の検査は owner パネル実装時に
-    ここへ追加する（Step 5 では VIP トークンの有効性のみ）。
-    """
-    token = request.cookies.get(VIP_COOKIE_NAME)
-    if not token:
-        return False
-    return await _worker_verify(token)
+
+async def is_owner(request: Request) -> bool:
+    """owner 専用ルートから呼ぶ。owner トークンが有効なら True。"""
+    return await _role_of(request) == "owner"
 
 
 @router.post("/api/vip/upgrade")
@@ -164,25 +179,40 @@ async def api_vip_upgrade(request: Request):
         return JSONResponse({"ok": False, "message": message}, status_code=status)
 
     _clear_rate_failures(ip)
-    response = JSONResponse({"ok": True, "expiresAt": result.get("expiresAt")})
-    response.set_cookie(
-        VIP_COOKIE_NAME,
-        result["token"],
-        httponly=True,
-        samesite="lax",
-        max_age=VIP_COOKIE_MAX_AGE,
-        secure=request.url.scheme == "https",
-    )
+    role = result.get("role") or "vip"
+    response = JSONResponse({"ok": True, "role": role, "expiresAt": result.get("expiresAt")})
+    if role == "owner":
+        # owner 昇格：owner Cookie を発行し、VIP Cookie は消して役割を1つにする。
+        response.set_cookie(
+            OWNER_COOKIE_NAME,
+            result["token"],
+            httponly=True,
+            samesite="lax",
+            max_age=VIP_COOKIE_MAX_AGE,
+            secure=request.url.scheme == "https",
+        )
+        response.delete_cookie(VIP_COOKIE_NAME, secure=request.url.scheme == "https")
+    else:
+        response.set_cookie(
+            VIP_COOKIE_NAME,
+            result["token"],
+            httponly=True,
+            samesite="lax",
+            max_age=VIP_COOKIE_MAX_AGE,
+            secure=request.url.scheme == "https",
+        )
     return response
 
 
 @router.get("/api/vip/status")
 async def api_vip_status(request: Request):
-    return {"ok": True, "vip": await is_vip(request)}
+    role = await _role_of(request)
+    return {"ok": True, "vip": role is not None, "owner": role == "owner", "role": role or "free"}
 
 
 @router.post("/api/vip/downgrade")
 async def api_vip_downgrade(request: Request):
     response = JSONResponse({"ok": True})
     response.delete_cookie(VIP_COOKIE_NAME, secure=request.url.scheme == "https")
+    response.delete_cookie(OWNER_COOKIE_NAME, secure=request.url.scheme == "https")
     return response
