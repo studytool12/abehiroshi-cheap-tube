@@ -488,11 +488,22 @@ function initVip() {
       const vip = !!data.vip;
       const owner = !!data.owner;
       statusLabel.textContent = owner ? 'owner' : (vip ? 'VIP' : 'Free');
-      statusDesc.textContent = owner
-        ? 'ownerです。VIPの機能に加えて、一括強制ログアウトが使えます。'
+      let desc = owner
+        ? 'ownerです。VIPの機能に加えて、一括強制ログアウトが使えます。ダウンロードは無制限です。'
         : (vip
           ? 'VIPです。VIP専用機能が使えます。'
-          : '通常プランです。合言葉でアップグレードできます。');
+          : '通常プランです。合言葉でアップグレードできます。ダウンロードはVIP専用で、画質は480pまでです。');
+      // v1.18：VIP の今日のダウンロード残り回数を表示する。
+      if (vip && !owner) {
+        try {
+          const sres = await fetch('/api/dl/status', { credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
+          if (sres.ok) {
+            const sdata = await sres.json();
+            desc += `今日のダウンロード：あと${sdata.remaining ?? '?'}回（1日${sdata.limit ?? 3}回まで）。`;
+          }
+        } catch (_e) {}
+      }
+      statusDesc.textContent = desc;
       upgradeRow.hidden = vip;
       downgradeRow.hidden = !vip;
       if (ownerRow) ownerRow.hidden = !owner;

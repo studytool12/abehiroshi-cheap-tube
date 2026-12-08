@@ -1127,6 +1127,33 @@ body.page-dl .dls-section {
   overflow: hidden;
 }
 
+/* v1.18 VIP 区別化：ダウンロードの案内・残り回数バナー */
+body.page-dl .dl-upgrade-box,
+body.page-dl .dl-limit-banner {
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.8rem;
+  background: var(--surface);
+}
+body.page-dl .dl-upgrade-title {
+  font-weight: 700;
+  margin-bottom: 0.35rem;
+}
+body.page-dl .dl-upgrade-text {
+  color: var(--muted);
+  font-size: 0.88rem;
+  margin-bottom: 0.6rem;
+}
+body.page-dl .dl-upgrade-link {
+  color: var(--accent-bright, #38bdf8);
+  font-size: 0.88rem;
+}
+body.page-dl .dl-limit-banner {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
 body.page-dl .dls-section-header {
   display: flex;
   align-items: center;

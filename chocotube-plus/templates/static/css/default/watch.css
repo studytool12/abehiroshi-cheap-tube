@@ -3255,6 +3255,32 @@ body.page-watch .dl-empty {
   padding: 2rem 0;
 }
 
+/* v1.18 VIP 区別化：ダウンロードの案内・残り回数バナー */
+body.page-watch .dl-upgrade-box,
+body.page-watch .dl-limit-banner {
+  border: 1px solid var(--border, rgba(139,92,246,0.22));
+  border-radius: 0.5rem;
+  padding: 0.9rem 1rem;
+  margin-bottom: 0.8rem;
+}
+body.page-watch .dl-upgrade-title {
+  font-weight: 700;
+  margin-bottom: 0.35rem;
+}
+body.page-watch .dl-upgrade-text {
+  color: var(--muted);
+  font-size: 0.88rem;
+  margin-bottom: 0.6rem;
+}
+body.page-watch .dl-upgrade-link {
+  color: var(--accent-bright, #38bdf8);
+  font-size: 0.88rem;
+}
+body.page-watch .dl-limit-banner {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
 
 /* ── 再生設定アコーディオン ── */
 body.page-watch .playback-info-box {

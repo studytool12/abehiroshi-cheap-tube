@@ -103,10 +103,33 @@ function makeStreamRow(label, sublabel, url) {
 }
 
 /* ===== Main renderer ===== */
-function renderSections(videoId, streamData, meta) {
+function renderSections(videoId, streamData, meta, dlStatus) {
   const container = document.getElementById('dlSections');
   container.innerHTML = '';
   const safeTitle = (meta.title || videoId).replace(/[/\\?%*:|"<>]/g, '_').substring(0, 80);
+
+  // v1.18 VIP 区別化：Free はダウンロード禁止。形式一覧は出さずに
+  // アップグレード案内を出す（サムネイルは画像のため対象外で残す）。
+  const canDownload = !dlStatus || dlStatus.role !== 'free';
+  if (dlStatus && dlStatus.role === 'free') {
+    const box = document.createElement('div');
+    box.className = 'dl-upgrade-box';
+    box.innerHTML = `
+      <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
+      <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は480pまでです。VIPになると1日3回までダウンロードできます。</div>
+      <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
+    container.appendChild(box);
+  } else if (dlStatus && dlStatus.role === 'vip') {
+    const banner = document.createElement('div');
+    banner.className = 'dl-limit-banner';
+    banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 3}回まで）`;
+    container.appendChild(banner);
+  } else if (dlStatus && dlStatus.role === 'owner') {
+    const banner = document.createElement('div');
+    banner.className = 'dl-limit-banner';
+    banner.textContent = 'ダウンロード無制限（owner）';
+    container.appendChild(banner);
+  }
 
   const formatStreams   = streamData.formatStreams   || [];
   const adaptiveFormats = streamData.adaptiveFormats || [];
@@ -117,7 +140,7 @@ function renderSections(videoId, streamData, meta) {
   const audioFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('audio/'));
 
   /* ── 通常ストリーム ── */
-  if (formatStreams.length > 0) {
+  if (canDownload && formatStreams.length > 0) {
     /* 帯域削減: 中継バイト数を抑えるため最小の muxed（360p）を先頭＝初期選択にする */
     const preferred = ['360p','240p','144p','480p','720p','720p60','1080p','1080p60'];
     const sorted = [...formatStreams].sort((a, b) => {
@@ -135,7 +158,7 @@ function renderSections(videoId, streamData, meta) {
   }
 
   /* ── 映像のみ ── */
-  if (videoFormats.length > 0) {
+  if (canDownload && videoFormats.length > 0) {
     function videoHeight(f) {
       const n = parseInt(f.qualityLabel); if (n) return n;
       const m = (f.size || '').match(/x(\d+)/); return m ? parseInt(m[1]) : 0;
@@ -157,7 +180,7 @@ function renderSections(videoId, streamData, meta) {
   }
 
   /* ── 音声のみ ── */
-  if (audioFormats.length > 0) {
+  if (canDownload && audioFormats.length > 0) {
     const sortedA = [...audioFormats].sort((a, b) => (parseInt(b.bitrate) || 0) - (parseInt(a.bitrate) || 0));
     const { sec, list } = makeSection(AUDIO_ICON, '音声のみ', sortedA.length);
     sortedA.forEach(fmt => {
@@ -320,7 +343,7 @@ function renderSections(videoId, streamData, meta) {
 
   // B9修正: サムネイル・ストーリーボード節は常に表示されるため
   // container.children.length では0件を判定できない。ストリーム件数で判定する。
-  if (formatStreams.length + videoFormats.length + audioFormats.length === 0) {
+  if (canDownload && formatStreams.length + videoFormats.length + audioFormats.length === 0) {
     const noStreams = document.createElement('p');
     noStreams.className = 'dl-no-streams';
     noStreams.textContent = 'ダウンロード可能なストリームが見つかりませんでした。';
@@ -452,6 +475,15 @@ async function fetchAndRender(videoId) {
 
     if (ctx.cancelled) return;
     currentStreamData = streamData;
+
+    // v1.18：ダウンロード権限と残り回数を取ってから一覧を描く。
+    let dlStatus = null;
+    try {
+      const sres = await fetch('/api/dl/status', { signal: AbortSignal.timeout(5000) });
+      if (sres.ok) dlStatus = await sres.json();
+    } catch (_e) {
+      dlStatus = null;
+    }
     document.title = `${meta.title || '動画'} のダウンロード - Choco-tube-plus`;
 
     infoSk.setAttribute('hidden', '');
@@ -469,7 +501,7 @@ async function fetchAndRender(videoId) {
     document.getElementById('dlThumbActions').removeAttribute('hidden');
 
     loading.setAttribute('hidden', '');
-    renderSections(videoId, streamData, meta);
+    renderSections(videoId, streamData, meta, dlStatus);
 
   } catch (e) {
     if (ctx.cancelled) return;

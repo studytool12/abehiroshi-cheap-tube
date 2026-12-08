@@ -6,7 +6,75 @@ import httpx
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
+import core
+from routers.vip import VIP_COOKIE_NAME, WORKER_BASE_URL, _role_of
+
 router = APIRouter()
+
+# v1.18 VIP 区別化：ダウンロードは VIP 以上だけ。Free は禁止、
+# VIP は 1 日 3 回まで（回数は Cloudflare Worker の KV で数える）、
+# owner は無制限。サムネイル（ytimg）は画像のため対象外。
+_DL_UPGRADE_MESSAGE = (
+    "ダウンロードはVIP専用です。設定のVIPタブから合言葉で"
+    "アップグレードしてください。"
+)
+_DL_LIMIT_MESSAGE = (
+    "今日のダウンロード回数を使い切りました（1日3回まで）。"
+    "明日またお試しください。"
+)
+
+
+async def _worker_dl_consume(token: str) -> tuple[bool, dict]:
+    """Worker の /api/dl/consume を呼ぶ。戻り値：(通信成功, JSON)。"""
+    try:
+        client = await core.get_client()
+        resp = await client.post(
+            f"{WORKER_BASE_URL}/api/dl/consume",
+            json={"token": token},
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        try:
+            return resp.status_code == 200, resp.json()
+        except Exception:
+            return False, {}
+    except Exception:
+        return False, {}
+
+
+async def _worker_dl_status(token: str) -> dict:
+    """Worker の /api/dl/status を呼ぶ。失敗時は Free 扱いで返す。"""
+    try:
+        client = await core.get_client()
+        resp = await client.get(
+            f"{WORKER_BASE_URL}/api/dl/status",
+            params={"token": token},
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception:
+        pass
+    return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0}
+
+
+@router.get("/api/dl/status")
+async def api_dl_status(request: Request):
+    """今日のダウンロード権限と残り回数を返す（画面表示用）。
+    Free は limit 0、owner は unlimited。"""
+    role = await _role_of(request)
+    if role == "owner":
+        return {"ok": True, "role": "owner", "unlimited": True, "used": 0, "remaining": None, "limit": None}
+    if role == "vip":
+        token = request.cookies.get(VIP_COOKIE_NAME) or ""
+        data = await _worker_dl_status(token)
+        return {
+            "ok": True,
+            "role": "vip",
+            "used": data.get("used", 0),
+            "remaining": data.get("remaining", 0),
+            "limit": data.get("limit", 3),
+        }
+    return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0}
 
 # Public base URL of the user's PC download proxy (ngrok fixed domain).
 # When it is reachable, via=pc downloads are 302-redirected straight to the
@@ -64,6 +132,30 @@ def _host_allowed(url: str) -> bool:
 async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default="")):
     if not _host_allowed(url):
         return JSONResponse({"error": "host not allowed"}, status_code=400)
+    # v1.18 VIP 区別化：メディアのダウンロードは VIP 以上だけ。
+    # サムネイル（ytimg）は画像のため対象外。
+    host = (urlparse(url).hostname or "").lower()
+    is_thumbnail = host.endswith(".ytimg.com") or host == "ytimg.com"
+    if not is_thumbnail:
+        role = await _role_of(request)
+        if role is None:
+            return JSONResponse(
+                {"error": "download_requires_vip", "message": _DL_UPGRADE_MESSAGE},
+                status_code=403,
+            )
+        if role == "vip":
+            token = request.cookies.get(VIP_COOKIE_NAME) or ""
+            ok, data = await _worker_dl_consume(token)
+            if not ok:
+                return JSONResponse(
+                    {"error": "download_unavailable", "message": "認証サーバーに接続できませんでした。しばらく経ってからもう一度お試しください。"},
+                    status_code=502,
+                )
+            if not data.get("allowed"):
+                return JSONResponse(
+                    {"error": "download_limit", "message": _DL_LIMIT_MESSAGE},
+                    status_code=403,
+                )
     if via != "pc":
         # 帯域削減: 動画バイト列をこのサーバー経由で中継しない。
         # ブラウザが供給元（googlevideo / ytimg）から直接取得する。

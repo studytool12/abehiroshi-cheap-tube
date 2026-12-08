@@ -39,6 +39,11 @@
  *                                     search API へ ANDROID で直結する。
  *                                     Render からは接続層で弾かれるため、
  *                                     Cloudflare 経由が自作検索の本命ルート
+ *   - POST /api/dl/consume          : ダウンロード回数の消費（v1.18）。
+ *                                     VIP は 1 日 3 回まで。owner は無制限で
+ *                                     数えない。Free はアプリ側で弾く。
+ *   - GET  /api/dl/status?token=... : 今日のダウンロード残り回数（v1.18）。
+ *                                     トークン無効なら Free として返す。
  *   - それ以外                       : 404
  *
  * Step 6 の考え方：
@@ -74,6 +79,11 @@ const RENDER_AUTH_COOKIE_VALUE = "choco_session_ok";
 // 動画情報キャッシュの新鮮さ（24時間）と KV への保存期間（7日）。
 const VIDEOINFO_FRESH_SECONDS = 24 * 60 * 60;
 const VIDEOINFO_STORE_SECONDS = 7 * 24 * 60 * 60;
+// VIP の 1 日あたりダウンロード回数の上限（v1.18）。owner は無制限。
+const DL_DAILY_LIMIT = 3;
+// ダウンロード回数カウンタ（KV `dl:<token>:<JST日付>`）の保存期間（2日）。
+const DL_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60;
+
 // キャッシュエンドポイントの IP 単位レートリミット：60秒に 100 回まで。
 const CACHE_RATE_WINDOW_SECONDS = 60;
 const CACHE_RATE_MAX_REQUESTS = 100;
@@ -137,6 +147,14 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/api/yt/search") {
       return handleYtSearch(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/dl/consume") {
+      return handleDlConsume(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/dl/status") {
+      return handleDlStatus(request, env, url);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -239,6 +257,82 @@ async function handleVipVerify(request, env, url) {
     role = "vip";
   }
   return jsonResponse({ ok: true, role });
+}
+
+/**
+ * JST の今日の日付（YYYY-MM-DD）。ダウンロード回数の区切りは日本時間。
+ */
+function jstToday() {
+  const now = new Date(Date.now() + 9 * 60 * 60 * 1000);
+  return now.toISOString().slice(0, 10);
+}
+
+/**
+ * トークンの role を KV から読む。"vip" / "owner" / null（無効）。
+ */
+async function dlTokenRole(env, token) {
+  if (!token) return null;
+  const record = await env.ABE_CONFIG.get(`vip_tokens:${token}`);
+  if (!record) return null;
+  try {
+    const parsed = JSON.parse(record);
+    if (parsed && (parsed.role === "vip" || parsed.role === "owner")) {
+      return parsed.role;
+    }
+  } catch (_e) {
+    return "vip";
+  }
+  return "vip";
+}
+
+/**
+ * POST /api/dl/consume（v1.18）
+ * リクエスト JSON: { "token": "VIP/owner トークン" }
+ * VIP は 1 日 DL_DAILY_LIMIT 回まで。1 回消費して残りを返す。
+ * 上限到達時は allowed:false。owner は数えずに常に許可。
+ * トークン無効は 403。
+ */
+async function handleDlConsume(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const token = String(body.token || "").trim();
+  const role = await dlTokenRole(env, token);
+  if (!role) {
+    return jsonResponse({ ok: false, error: "invalid_token" }, 403);
+  }
+  if (role === "owner") {
+    return jsonResponse({ ok: true, allowed: true, unlimited: true, role: "owner" });
+  }
+  const key = `dl:${token}:${jstToday()}`;
+  const raw = await env.ABE_CONFIG.get(key);
+  const used = raw === null ? 0 : Number(raw) || 0;
+  if (used >= DL_DAILY_LIMIT) {
+    return jsonResponse({ ok: true, allowed: false, used, remaining: 0, limit: DL_DAILY_LIMIT, role: "vip" });
+  }
+  await env.ABE_CONFIG.put(key, String(used + 1), { expirationTtl: DL_COUNT_TTL_SECONDS });
+  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: DL_DAILY_LIMIT - (used + 1), limit: DL_DAILY_LIMIT, role: "vip" });
+}
+
+/**
+ * GET /api/dl/status?token=...（v1.18）
+ * 今日のダウンロード残り回数を返す。トークン無効・未指定は Free として返す。
+ */
+async function handleDlStatus(request, env, url) {
+  const token = (url.searchParams.get("token") || "").trim();
+  const role = await dlTokenRole(env, token);
+  if (!role) {
+    return jsonResponse({ ok: true, role: "free", used: 0, remaining: 0, limit: 0 });
+  }
+  if (role === "owner") {
+    return jsonResponse({ ok: true, role: "owner", unlimited: true, used: 0, remaining: null, limit: null });
+  }
+  const raw = await env.ABE_CONFIG.get(`dl:${token}:${jstToday()}`);
+  const used = raw === null ? 0 : Number(raw) || 0;
+  return jsonResponse({ ok: true, role: "vip", used, remaining: Math.max(0, DL_DAILY_LIMIT - used), limit: DL_DAILY_LIMIT });
 }
 
 /**

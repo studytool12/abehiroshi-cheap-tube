@@ -428,12 +428,36 @@ function initDownloadBtn(videoId, meta) {
   if (btn.dataset.dlInit) return;
   btn.dataset.dlInit = '1';
 
-  function buildModalContent() {
+  function buildModalContent(dlStatus) {
     body.innerHTML = '';
     const latestMeta = currentVideoMeta || meta;
     const latestVideoId = (new URLSearchParams(location.search)).get('v') || videoId;
     const safeTitle = (latestMeta.title || latestVideoId).replace(/[/\\?%*:|"<>]/g, '_').substring(0, 80);
     const sd = currentStreamData || {};
+
+    // v1.18 VIP 区別化：Free はダウンロード禁止。ボタンは表示するが、
+    // 押したときはアップグレード案内を出す（形式一覧は出さない）。
+    if (dlStatus && dlStatus.role === 'free') {
+      const box = document.createElement('div');
+      box.className = 'dl-upgrade-box';
+      box.innerHTML = `
+        <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
+        <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は480pまでです。VIPになると1日3回までダウンロードできます。</div>
+        <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
+      body.appendChild(box);
+      return;
+    }
+    if (dlStatus && dlStatus.role === 'vip') {
+      const banner = document.createElement('div');
+      banner.className = 'dl-limit-banner';
+      banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 3}回まで）`;
+      body.appendChild(banner);
+    } else if (dlStatus && dlStatus.role === 'owner') {
+      const banner = document.createElement('div');
+      banner.className = 'dl-limit-banner';
+      banner.textContent = 'ダウンロード無制限（owner）';
+      body.appendChild(banner);
+    }
 
     const formatStreams = sd.formatStreams || [];
     const adaptiveFormats = sd.adaptiveFormats || [];
@@ -533,8 +557,15 @@ function initDownloadBtn(videoId, meta) {
     }
   }
 
-  btn.addEventListener('click', () => {
-    buildModalContent();
+  btn.addEventListener('click', async () => {
+    let dlStatus = null;
+    try {
+      const res = await fetch('/api/dl/status', { signal: AbortSignal.timeout(5000) });
+      if (res.ok) dlStatus = await res.json();
+    } catch (_e) {
+      dlStatus = null; // 取れなければ従来どおり形式一覧を出す
+    }
+    buildModalContent(dlStatus);
     const latestVid = (new URLSearchParams(location.search)).get('v') || videoId;
     const existingPageLink = document.getElementById('dlModalPageLink');
     if (existingPageLink) existingPageLink.href = `/dl?v=${latestVid}`;

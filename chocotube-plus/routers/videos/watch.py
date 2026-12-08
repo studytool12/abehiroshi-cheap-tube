@@ -1,8 +1,10 @@
 import asyncio
 import base64 as _b64
+import copy
 import datetime
 import hashlib as _hl
 import os
+import re
 import time
 from urllib.parse import quote
 
@@ -443,13 +445,16 @@ async def _comp_player_ext(video_id: str):
 
 
 @router.get("/api/companionstream/{video_id}")
-async def _comp0(video_id: str, local: bool = False):
+async def _comp0(video_id: str, local: bool = False, request: Request = None):
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
+    from routers.vip import _role_of
+
+    role = await _role_of(request) if request is not None else None
     now = time.time()
     hit = _COMP_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
-        return hit[1]
+        return _limit_formats_for_role(hit[1], role)
     # v1.9: ?local=1 でプロセス内 companion（POトークン生成）を強制する。
     # 通常は外部ホスト（ユーザーのPC）が設定済みだとそちら優先で、PCオフ時は
     # 即502になる。プロセス内 companion が Render 上で PO 生成できるかは
@@ -479,11 +484,11 @@ async def _comp0(video_id: str, local: bool = False):
         return JSONResponse({"error": "no streams"}, status_code=502)
     out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
     _COMP_CACHE[video_id] = (now, out)
-    return out
+    return _limit_formats_for_role(out, role)
 
 
 @router.get("/api/dlstream/{video_id}")
-async def _dlstream(video_id: str):
+async def _dlstream(video_id: str, request: Request):
     """Download-page data backed by the companion: stream formats plus the
     metadata the dl page renders (title/author/thumbnails). Used because the
     public Invidious pool cannot serve most videos anymore."""
@@ -527,7 +532,9 @@ async def _dlstream(video_id: str):
         # blocked by the user's web filter).
         out["dlProxyBase"] = _COMP_EXT_URL
         out["dlToken"] = _COMP_EXT_SECRET
-    return out
+    from routers.vip import _role_of
+
+    return _limit_formats_for_role(out, await _role_of(request))
 
 
 _EDU_PARAMS_URLS = [
@@ -1308,14 +1315,16 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
 
 
 @router.get("/api/selfstream/{video_id}")
-async def api_self_stream(video_id: str):
+async def api_self_stream(video_id: str, request: Request):
     """自前 Innertube だけでストリームを取得する（診断・単体テスト用）。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     out = await _fetch_self_innertube(video_id)
     if not out:
         return JSONResponse({"error": "self innertube fetch failed", "reason": _SELF_LAST_REASON or "unknown"}, status_code=502)
-    return JSONResponse(out, headers={"X-Instance-Used": "self-innertube"})
+    from routers.vip import _role_of
+
+    return JSONResponse(_limit_formats_for_role(out, await _role_of(request)), headers={"X-Instance-Used": "self-innertube"})
 
 
 def _piped_streams_to_invidious(data: dict) -> dict:
@@ -1414,16 +1423,19 @@ async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
 
 
 @router.get("/api/altstream/{video_id}")
-async def api_alt_stream(video_id: str):
+async def api_alt_stream(video_id: str, request: Request):
     """自前 Innertube → Piped → Invidious の順で試す代替ストリーム取得。
     既存の取得元が失敗したときのフォールバック専用（前端の auto レース
     から呼ぶ）。v1.7 で自前 Innertube を最優先に追加。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
+    from routers.vip import _role_of
+
+    role = await _role_of(request)
     now = time.time()
     hit = _ALT_CACHE.get(video_id)
     if hit and now - hit[0] < _ALT_TTL:
-        return JSONResponse(hit[1], headers={"X-Instance-Used": hit[2]})
+        return JSONResponse(_limit_formats_for_role(hit[1], role), headers={"X-Instance-Used": hit[2]})
     # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
     self_out = await _fetch_self_innertube(video_id)
     if self_out:
@@ -1431,7 +1443,7 @@ async def api_alt_stream(video_id: str):
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
             _ALT_CACHE.pop(_oldest, None)
         _ALT_CACHE[video_id] = (now, self_out, "self-innertube")
-        return JSONResponse(self_out, headers={"X-Instance-Used": "self-innertube"})
+        return JSONResponse(_limit_formats_for_role(self_out, role), headers={"X-Instance-Used": "self-innertube"})
     # 1) Piped インスタンスを順に試す
     for inst in _PIPED_INSTANCES:
         try:
@@ -1450,7 +1462,7 @@ async def api_alt_stream(video_id: str):
                     _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
                     _ALT_CACHE.pop(_oldest, None)
                 _ALT_CACHE[video_id] = (now, out, inst)
-                return JSONResponse(out, headers={"X-Instance-Used": inst})
+                return JSONResponse(_limit_formats_for_role(out, role), headers={"X-Instance-Used": inst})
         except Exception:
             continue
     # 2) Invidious（chocolatemoo53）を試す
@@ -1460,8 +1472,55 @@ async def api_alt_stream(video_id: str):
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
             _ALT_CACHE.pop(_oldest, None)
         _ALT_CACHE[video_id] = (now, out, used)
-        return JSONResponse(out, headers={"X-Instance-Used": used})
+        return JSONResponse(_limit_formats_for_role(out, role), headers={"X-Instance-Used": used})
     return JSONResponse({"error": "no alternative stream source available"}, status_code=502)
+
+
+# v1.18 VIP 区別化：Free は 480p まで・音声は最低ビットレートのみ。
+_FREE_MAX_HEIGHT = 480
+
+
+def _fmt_height(fmt: dict) -> int:
+    """format の高さを数値で返す。分からなければ 0。"""
+    ql = fmt.get("qualityLabel") or fmt.get("quality") or ""
+    m = re.search(r"(\d+)", str(ql))
+    if m:
+        return int(m.group(1))
+    size = fmt.get("size") or ""
+    m2 = re.search(r"x(\d+)", str(size))
+    return int(m2.group(1)) if m2 else 0
+
+
+def _limit_formats_for_role(data: dict, role: str | None) -> dict:
+    """ストリーム一覧を権限に合わせて絞る。Free だけ制限する。
+    共有キャッシュを汚さないよう deep copy して返す。"""
+    if role is not None or not isinstance(data, dict):
+        return data
+    out = copy.deepcopy(data)
+    kept_fs = []
+    for f in out.get("formatStreams") or []:
+        if (f.get("container") or "").lower() == "m3u8":
+            continue  # HLS マニフェストは中で画質が変わるため Free では使わない
+        h = _fmt_height(f)
+        if h and h > _FREE_MAX_HEIGHT:
+            continue
+        kept_fs.append(f)
+    out["formatStreams"] = kept_fs
+    videos, audios, others = [], [], []
+    for f in out.get("adaptiveFormats") or []:
+        t = f.get("type") or ""
+        if t.startswith("video/"):
+            videos.append(f)
+        elif t.startswith("audio/"):
+            audios.append(f)
+        else:
+            others.append(f)
+    videos = [f for f in videos if not _fmt_height(f) or _fmt_height(f) <= _FREE_MAX_HEIGHT]
+    if audios:
+        # 音声は最低ビットレートの 1 本だけ残す（「音質もよくないやつ」）
+        audios = [min(audios, key=lambda f: int(f.get("bitrate") or 0))]
+    out["adaptiveFormats"] = videos + audios + others
+    return out
 
 
 def _is_piped_proxy_url_allowed(url: str) -> bool:
