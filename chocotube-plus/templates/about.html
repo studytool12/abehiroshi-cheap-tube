@@ -298,7 +298,7 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
     <div class="version-row">
       <div class="version-block">
         <div class="version-label">VERSION</div>
-        <div class="version-num" id="verCurrent">...</div>
+        <div class="version-num" id="verCurrent">v{{ current_version }}</div>
       </div>
     </div>
   </div>
@@ -321,6 +321,10 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.23 — Aboutのバージョン表示をサーバー側で描画</h3>
+      <ul>
+        <li>About の VERSION 欄が「...」のまま止まることがあった。JS が /version を取りに行って表示する仕組みだったため、取りに行けないとずっと読み込み中のままになっていた。サーバー側で今のバージョンを直接書き込むようにしたので、開いた瞬間に今のバージョンが表示される</li>
+      </ul>
       <h3>v1.22 — 自作APIの安定化・owner最高速・プロキシ追加</h3>
       <ul>
         <li>自作APIを安定化：検索は2つのホストを同時に叩いて先に返ってきた方を使うようにした。動画のストリーム取得も、Render からは YouTube へ直結できないため、まず Cloudflare の Worker 経由で Innertube を叩くようにした（ダメなら今までの方法へ切り替わる）。外部 API（Piped／Invidiousなど）に頼らず自前で取るのが軸</li>
