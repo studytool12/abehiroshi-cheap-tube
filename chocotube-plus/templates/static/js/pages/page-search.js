@@ -8,6 +8,7 @@ let currentSource = 'invidious';
 let pipedNextpages = {};
 let ytapiNextpages = {};
 let workerNextpages = {};
+let selfNextpages = {};
 
 let allShortsFound = [];
 let shortsSeenIds = new Set();
@@ -59,6 +60,13 @@ function buildWorkerApiPath(filters) {
   return `/api/worker-search?${p.toString()}`;
 }
 
+function buildSelfApiPath(filters) {
+  const p = new URLSearchParams();
+  if (filters.q) p.set('q', filters.q);
+  if (filters.nextpage) p.set('nextpage', filters.nextpage);
+  return `/api/selfsearch?${p.toString()}`;
+}
+
 // v1.4 (#5): ytapi / Worker API が未設定なら最初から試さない。
 // /api/search-config をセッション中1回だけ確認し、結果を sessionStorage に
 // 1時間キャッシュする。取得に失敗した場合は従来通り試す（安全側に倒す）。
@@ -96,7 +104,7 @@ function switchSourceUI(source) {
 function setSourceBadge(source) {
   let badge = document.getElementById('searchSourceBadge');
   if (!badge) return;
-  badge.textContent = source === 'piped' ? 'Piped' : (source === 'ytapi' ? 'YouTube API' : (source === 'worker' ? 'Worker API' : 'Invidious'));
+  badge.textContent = source === 'piped' ? 'Piped' : (source === 'ytapi' ? 'YouTube API' : (source === 'worker' ? 'Worker API' : (source === 'self' ? '自作API' : 'Invidious')));
   badge.className = `search-source-badge source-${source}`;
   badge.hidden = false;
 }
@@ -538,6 +546,7 @@ async function doSearch(resetPage = false) {
     pipedNextpages = {};
     ytapiNextpages = {};
     workerNextpages = {};
+    selfNextpages = {};
     shortsSourcesUsed = [];
     const section = document.getElementById('shortsSection');
     if (section) { section.innerHTML = ''; section.hidden = true; }
@@ -583,6 +592,23 @@ async function doSearch(resetPage = false) {
     let raw = null;
     let usedSource = 'invidious';
 
+    // 自作検索 API（v1.16・Cloudflare 優先）: Worker から YouTube へ直結する
+    // 自前ルート。フィルター既定のときだけ試し、ダメなら下の ytapi / Worker
+    // / Piped / Invidious へ落ちる。search-config に self が無くても試す
+    // （古いキャッシュ対策で、明示的に false のときだけ止める）。
+    if (searchCfg.self !== false && !raw && filtersAreDefault && (currentPage === 1 || currentSource === 'self')) {
+      try {
+        const selfFilters = { q, nextpage: currentPage > 1 ? (selfNextpages[currentPage] || null) : null };
+        const resp = await fetch(buildSelfApiPath(selfFilters), { signal: AbortSignal.timeout(12000) });
+        if (!resp.ok) throw new Error(`Self HTTP ${resp.status}`);
+        const selfData = await resp.json();
+        if (selfData.error) throw new Error(selfData.error);
+        if (selfData.results && selfData.results.length) { raw = selfData; usedSource = 'self'; }
+      } catch (selfErr) {
+        console.warn('[Search] Self API failed, falling back:', selfErr);
+      }
+    }
+
     // YouTube Data API v3 is quota-based and immune to instance outages,
     // so try it first for plain keyword searches (it ignores the
     // Invidious-only filters, hence the defaults check). Any failure
@@ -593,7 +619,7 @@ async function doSearch(resetPage = false) {
       && (!filters.type || filters.type === 'all' || filters.type === 'video')
       && !filters.features;
     const searchCfg = await getSearchConfig();
-    if (searchCfg.ytapi && filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
+    if (!raw && searchCfg.ytapi && filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
       try {
         const ytFilters = { q, nextpage: currentPage > 1 ? (ytapiNextpages[currentPage] || null) : null };
         const resp = await fetch(buildYtApiPath(ytFilters), { signal: AbortSignal.timeout(12000) });
@@ -680,6 +706,10 @@ async function doSearch(resetPage = false) {
       workerNextpages[currentPage + 1] = raw.nextpage;
     }
 
+    if (usedSource === 'self' && raw.nextpage) {
+      selfNextpages[currentPage + 1] = raw.nextpage;
+    }
+
     const allResults = Array.isArray(raw) ? raw : (raw.results || []);
     const results = allResults.filter(item => {
       const id = item.videoId || item.playlistId || item.authorId;
@@ -738,6 +768,8 @@ function updatePagination(count) {
     nextBtn.disabled = !pipedNextpages[currentPage + 1];
   } else if (currentSource === 'worker') {
     nextBtn.disabled = !workerNextpages[currentPage + 1];
+  } else if (currentSource === 'self') {
+    nextBtn.disabled = !selfNextpages[currentPage + 1];
   } else {
     nextBtn.disabled = count < 10;
   }

@@ -34,6 +34,11 @@
  *                                     取りに行くファイルを変える。取得した画像
  *                                     は Cloudflare のエッジキャッシュに保存し、
  *                                     一覧表示の再取得を防ぐ
+ *   - GET  /api/yt/search?q=...     : 自作 YouTube 検索 API（v1.16 予定）。
+ *                                     Cloudflare から YouTube の Innertube
+ *                                     search API へ ANDROID で直結する。
+ *                                     Render からは接続層で弾かれるため、
+ *                                     Cloudflare 経由が自作検索の本命ルート
  *   - それ以外                       : 404
  *
  * Step 6 の考え方：
@@ -128,6 +133,10 @@ export default {
     const thumbMatch = url.pathname.match(/^\/api\/thumb\/([A-Za-z0-9_-]{11})$/);
     if (request.method === "GET" && thumbMatch) {
       return handleThumb(request, env, thumbMatch[1]);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/yt/search") {
+      return handleYtSearch(request, env);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -674,6 +683,204 @@ async function handleStatsAccess(request, env) {
   const next = (Number.isFinite(current) ? current : 0) + delta;
   await env.ABE_CONFIG.put("total_access", String(next));
   return jsonResponse({ ok: true, total_access: next });
+}
+
+/**
+ * GET /api/yt/search?q=...&nextpage=...（自作 YouTube 検索 API）
+ * Cloudflare から YouTube の Innertube search API へ ANDROID クライアントで
+ * 直結する。Render から youtubei へは接続層で弾かれるため、Cloudflare 経由が
+ * 自作検索の本命ルート。通らなければ GAS 中継がフォールバックになる。
+ * 公開の埋め込みキー（yt-dlp も使う公開キー。秘密情報ではない）を使う。
+ * 検索結果は abehiroshi-cheap の検索結果と同じ形に整えて返す。
+ * IP 単位で 60 秒に 30 回までのレートリミットつき。
+ */
+const YT_SEARCH_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+const YT_SEARCH_HOSTS = [
+  "https://www.youtube.com/youtubei/v1/search",
+  "https://youtubei.googleapis.com/youtubei/v1/search",
+];
+const YT_SEARCH_UA =
+  "com.google.android.youtube/20.10.38 (Linux; U; Android 11; Pixel 5) gzip";
+
+async function handleYtSearch(request, env) {
+  const url = new URL(request.url);
+  const q = (url.searchParams.get("q") || "").trim();
+  const nextpage = url.searchParams.get("nextpage") || "";
+  if (!q || q.length > 200) {
+    return jsonResponse({ ok: false, error: "invalid_query" }, 400);
+  }
+  const clientIp = getClientIp(request);
+  const rateKey = `ytsearch_rate:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
+  const effectiveCount = inWindow ? rate.count : 0;
+  if (effectiveCount >= 30) {
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  }
+  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+
+  const body = {
+    context: {
+      client: {
+        clientName: "ANDROID",
+        clientVersion: "20.10.38",
+        androidSdkVersion: 30,
+        hl: "ja",
+        gl: "JP",
+      },
+    },
+    query: q,
+  };
+  if (nextpage) body.continuation = nextpage;
+
+  let data = null;
+  let lastError = "";
+  for (const host of YT_SEARCH_HOSTS) {
+    try {
+      const resp = await fetch(`${host}?key=${YT_SEARCH_KEY}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": YT_SEARCH_UA,
+          "X-YouTube-Client-Name": "3",
+          "X-YouTube-Client-Version": "20.10.38",
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) {
+        lastError = `http_${resp.status}`;
+        continue;
+      }
+      data = await resp.json();
+      if (data) break;
+    } catch (e) {
+      lastError = String(e && e.name ? e.name : e);
+      continue;
+    }
+  }
+  if (!data) {
+    return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502);
+  }
+
+  const results = [];
+  let next = null;
+  try {
+    // ANDROID の応答は contents.sectionListRenderer 直下。
+    // WEB の形（twoColumnSearchResultsRenderer.primaryContents）も受ける。
+    // 続きページ（continuation）の応答は
+    // continuationContents.sectionListContinuation に入る。
+    const contents = data.contents || {};
+    const sections =
+      contents.sectionListRenderer ||
+      ((contents.twoColumnSearchResultsRenderer || {}).primaryContents || {})
+        .sectionListRenderer ||
+      (data.continuationContents || {}).sectionListContinuation ||
+      {};
+    const items = sections.contents || [];
+    const conts = sections.continuations || [];
+    for (const c of conts) {
+      const tok =
+        (((c || {}).nextContinuationData || {}).continuation) ||
+        (((((c || {}).reloadContinuationData || {}).continuation) || ""));
+      if (tok) next = tok;
+    }
+    for (const sec of items) {
+      if (sec.continuationItemRenderer) {
+        const tok =
+          (((sec.continuationItemRenderer || {}).continuationEndpoint || {})
+            .continuationCommand || {}).token || "";
+        if (tok) next = tok;
+        continue;
+      }
+      const contents2 = ((sec.itemSectionRenderer || {}).contents) || [];
+      for (const item of contents2) {
+        const norm = normalizeYtSearchItem(item);
+        if (norm) results.push(norm);
+      }
+    }
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "parse_failed" }, 502);
+  }
+  return jsonResponse({ results, nextpage: next, _source: "self" });
+}
+
+function normalizeYtSearchItem(item) {
+  // ANDROID の検索結果は compactVideoRenderer。WEB は videoRenderer。
+  const v = item.compactVideoRenderer || item.videoRenderer;
+  if (v) {
+    const thumbs = ((v.thumbnail || {}).thumbnails) || [];
+    const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : "";
+    const byline = (((v.longBylineText || {}).runs) || [])[0] || {};
+    const channelId =
+      (((byline.navigationEndpoint || {}).browseEndpoint || {}).browseId) || "";
+    return {
+      type: "video",
+      videoId: v.videoId || "",
+      title: runsText(v.title),
+      // 投稿者名は longBylineText の最初の run だけ（全部つなぐと別チャンネル名まで混ざる）。
+      author: byline.text || runsText(v.ownerText),
+      authorId: channelId,
+      authorUrl: channelId ? "/channel/" + channelId : "",
+      // compactVideoRenderer は lengthText 等が runs 形なので runsText で読む。
+      lengthSeconds: parseLength(runsText(v.lengthText)),
+      viewCount: parseCount(runsText(v.viewCountText)),
+      publishedText: runsText(v.publishedTimeText),
+      videoThumbnails: thumb ? [{ quality: "medium", url: thumb }] : [],
+      description: runsText(v.descriptionSnippet),
+      _source: "self",
+    };
+  }
+  if (item.channelRenderer) {
+    const c = item.channelRenderer;
+    const thumbs = ((c.thumbnail || {}).thumbnails) || [];
+    const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : "";
+    return {
+      type: "channel",
+      authorId: c.channelId || "",
+      author: runsText(c.title),
+      description: runsText(c.descriptionSnippet),
+      authorThumbnails: thumb ? [{ quality: "medium", url: thumb }] : [],
+      subCount: parseCount((c.subscriberCountText || {}).simpleText || ""),
+      _source: "self",
+    };
+  }
+  return null;
+}
+
+function runsText(obj) {
+  if (!obj) return "";
+  if (obj.simpleText) return obj.simpleText;
+  const runs = obj.runs || [];
+  let s = "";
+  for (const run of runs) s += run.text || "";
+  return s;
+}
+
+function parseLength(text) {
+  // "12:34" や "1:02:03" を秒数に変換する。ライブ表示などは 0。
+  if (!text || text.indexOf(":") < 0) return 0;
+  const parts = text.split(":");
+  let sec = 0;
+  for (const part of parts) {
+    const n = parseInt(part, 10);
+    if (isNaN(n)) return 0;
+    sec = sec * 60 + n;
+  }
+  return sec;
+}
+
+function parseCount(text) {
+  // "1,234 回視聴" / "1.2万 回視聴" / "1234 views" から数字だけを拾う。
+  if (!text) return 0;
+  let m = text.match(/([\d,.]+)\s*万/);
+  if (m) return Math.round(parseFloat(m[1].replace(/,/g, "")) * 10000);
+  m = text.match(/([\d,.]+)\s*億/);
+  if (m) return Math.round(parseFloat(m[1].replace(/,/g, "")) * 100000000);
+  m = text.match(/([\d,]+)/);
+  if (m) return parseInt(m[1].replace(/,/g, ""), 10) || 0;
+  return 0;
 }
 
 /**

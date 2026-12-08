@@ -21,6 +21,8 @@ async def api_search_config():
     return JSONResponse({
         "ytapi": bool(os.environ.get("YOUTUBE_API_KEY", "").strip()),
         "worker": bool(os.environ.get("WORKER_API_BASE_URL", "").strip()),
+        # 自作検索は Cloudflare の Worker ルートが常に生きている（v1.16）。
+        "self": True,
     })
 
 
@@ -416,6 +418,126 @@ async def api_worker_search(
         return JSONResponse(data)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
+
+
+# ── 自作検索 API（v1.16・Cloudflare 優先） ─────────────────────────────────────
+# 検索は Cloudflare の Worker（/api/yt/search）へまず聞く。Worker は
+# Cloudflare から YouTube の Innertube search API へ ANDROID で直結する。
+# Render から youtubei へは接続層で弾かれるため、Worker が自作検索の本命。
+# Worker が死んだときは GAS 中継（GAS_INNERTUBE_URL の検索ブランチ）が
+# フォールバック。どちらも無理なら 502。同一クエリは 3 時間キャッシュ。
+
+_SELFSEARCH_CACHE: dict = {}
+_SELFSEARCH_TTL = 3 * 60 * 60
+_SELFSEARCH_MAX = 300
+
+
+def _self_worker_base_url() -> str:
+    return os.environ.get("VIP_WORKER_URL", "").strip().rstrip("/") or "https://abe.abehiroshi-cheap.workers.dev"
+
+
+def _normalize_self_item(item: dict) -> dict | None:
+    t = item.get("type", "")
+    if t in ("video", "short"):
+        video_id = item.get("videoId", "")
+        if not video_id:
+            return None
+        channel_id = item.get("authorId", "") or ""
+        return {
+            "type": "video",
+            "videoId": video_id,
+            "title": item.get("title", ""),
+            "author": item.get("author", ""),
+            "authorId": channel_id,
+            "authorUrl": item.get("authorUrl", "") or (f"/channel/{channel_id}" if channel_id else ""),
+            "lengthSeconds": item.get("lengthSeconds", 0) or 0,
+            "viewCount": item.get("viewCount", 0) or 0,
+            "publishedText": item.get("publishedText", "") or "",
+            "videoThumbnails": item.get("videoThumbnails") or [],
+            "description": item.get("description", "") or "",
+            "isShort": bool(item.get("isShort")) or t == "short",
+            "_source": "self",
+        }
+    elif t == "channel":
+        channel_id = item.get("authorId", "") or ""
+        if not channel_id:
+            return None
+        return {
+            "type": "channel",
+            "authorId": channel_id,
+            "author": item.get("author", "") or item.get("title", ""),
+            "description": item.get("description", "") or "",
+            "authorThumbnails": item.get("authorThumbnails") or [],
+            "subCount": item.get("subCount", 0) or 0,
+            "_source": "self",
+        }
+    return None
+
+
+@router.get("/api/selfsearch")
+async def api_self_search(
+    q: str = Query(...),
+    nextpage: str | None = Query(default=None),
+):
+    if not q or len(q) > 200:
+        return JSONResponse({"error": "invalid query"}, status_code=400)
+
+    cache_key = f"self:{q}:{nextpage or ''}"
+    now = time.time()
+    cached = _SELFSEARCH_CACHE.get(cache_key)
+    if cached and now - cached["time"] < _SELFSEARCH_TTL:
+        return JSONResponse(cached["data"])
+
+    client = await get_client()
+    raw = None
+    # 1. 自前 Worker（Cloudflare）へ聞く。
+    try:
+        params: dict = {"q": q}
+        if nextpage:
+            params["nextpage"] = nextpage
+        resp = await client.get(
+            f"{_self_worker_base_url()}/api/yt/search",
+            params=params, timeout=httpx.Timeout(10.0),
+        )
+        if resp.is_success:
+            data = resp.json()
+            if not data.get("error"):
+                raw = data
+    except Exception:
+        raw = None
+    # 2. Worker が死んだときは GAS 中継（設定済みのときだけ）。
+    if raw is None:
+        gas_url = os.environ.get("GAS_INNERTUBE_URL", "").strip().rstrip("/")
+        if gas_url:
+            try:
+                params = {"search": q}
+                if nextpage:
+                    params["continuation"] = nextpage
+                resp = await client.get(
+                    gas_url, params=params, timeout=httpx.Timeout(10.0),
+                )
+                if resp.is_success:
+                    data = resp.json()
+                    if not data.get("error"):
+                        raw = data
+            except Exception:
+                raw = None
+    if raw is None:
+        return JSONResponse({"error": "self search unavailable"}, status_code=502)
+
+    items = raw.get("results", [])
+    results = [r for item in items if (r := _normalize_self_item(item)) is not None]
+    data = {
+        "results": results,
+        "nextpage": raw.get("nextpage"),
+        "_source": "self",
+    }
+    if results:
+        if len(_SELFSEARCH_CACHE) >= _SELFSEARCH_MAX:
+            oldest = min(_SELFSEARCH_CACHE, key=lambda k: _SELFSEARCH_CACHE[k]["time"])
+            _SELFSEARCH_CACHE.pop(oldest, None)
+        _SELFSEARCH_CACHE[cache_key] = {"data": data, "time": time.time()}
+    return JSONResponse(data)
 
 
 # ── YouTubei.js search ────────────────────────────────────────────────────────
