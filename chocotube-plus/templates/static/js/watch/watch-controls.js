@@ -1151,12 +1151,22 @@ async function initWatch(videoId) {
   const _genOk = () => _initLoadGen === _reloadGen;
 
   // 動画情報取得：成功 or 最大リトライまで独立して送り続ける（ストリームをブロックしない）
+  // v2 Step 6（8.2）：まず Cloudflare Worker の KV キャッシュへ聞き、ダメなら
+  // 従来通り Render へ聞く。Worker が 24 時間キャッシュするため、同じ動画を
+  // 繰り返し開くときの Render への問い合わせが減る。
+  const _fetchVideoinfo = async (id) => {
+    try {
+      const wr = await fetch(`https://abe.abehiroshi-cheap.workers.dev/api/cache/videoinfo/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(10000) });
+      if (wr.ok) return wr;
+    } catch {}
+    return fetch(`/api/videoinfo/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
+  };
   const _infoPromise = (async () => {
     const maxRetries = 10;
     for (let i = 0; i < maxRetries; i++) {
       if (!_genOk()) return null;
       try {
-        const r = await fetch(`/api/videoinfo/${encodeURIComponent(videoId)}`, { signal: AbortSignal.timeout(20000) });
+        const r = await _fetchVideoinfo(videoId);
         if (r.ok) return r.json();
       } catch {}
       if (i < maxRetries - 1)

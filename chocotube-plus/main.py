@@ -9,7 +9,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import RedirectResponse
 
 import core
-from routers import pages, static
+from routers import pages, static, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
 from routers.tool import youtube as tool_youtube
@@ -65,6 +65,7 @@ app.include_router(search.router)
 app.include_router(download.router)
 app.include_router(static.router)
 app.include_router(pages.router)
+app.include_router(vip.router)
 app.include_router(tool_youtube.router)
 app.include_router(tool_game.router)
 app.include_router(tool_programing.router)

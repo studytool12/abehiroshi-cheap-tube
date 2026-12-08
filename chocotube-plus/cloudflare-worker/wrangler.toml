@@ -1,0 +1,13 @@
+name = "abe"
+main = "src/index.js"
+compatibility_date = "2026-12-08"
+
+# KV 名前空間は2つ。2026-12-08 にユーザーがダッシュボードで作成済み。
+# 1つ目を ABE_CACHE、2つ目を ABE_CONFIG に割り当て（名前は任意）。
+[[kv_namespaces]]
+binding = "ABE_CACHE"
+id = "136f4a87881643479284dd70b18dbc0a"
+
+[[kv_namespaces]]
+binding = "ABE_CONFIG"
+id = "57fffa35e0dd49ff9de445aa18e0430e"

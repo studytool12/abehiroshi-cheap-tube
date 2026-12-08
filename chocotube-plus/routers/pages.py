@@ -1,4 +1,6 @@
+import hmac
 import json
+import os
 
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -9,11 +11,19 @@ from core import templates
 from routers.links_data import CATEGORIES, DISTRIBUTION_LINKS, LINKS_CHECKED_DATE
 from routers.videos.watch import _EDU_PARAMS_CACHE
 
-HARDCODED_PASSWORD = "kouyou"
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
+
+
+def _check_password(password: str) -> bool:
+    """環境変数 LOGIN_PASSWORD と比較する。未設定・空文字の場合は
+    ログインを絶対に成功させない（fail closed）。"""
+    expected = os.environ.get("LOGIN_PASSWORD")
+    if not expected:
+        return False
+    return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.10"
+CURRENT_VERSION = "1.11"
 
 router = APIRouter()
 
@@ -157,7 +167,7 @@ async def api_login(request: Request):
 
     password = (data.get("password") or "").strip()
 
-    if password != HARDCODED_PASSWORD:
+    if not _check_password(password):
         return JSONResponse({"ok": False, "message": "パスワードが正しくありません"}, status_code=401)
 
     seen_welcome = request.cookies.get(WELCOME_COOKIE_NAME)

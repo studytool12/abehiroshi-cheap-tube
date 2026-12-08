@@ -30,6 +30,10 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
       プライバシー
     </button>
+    <button class="settings-tab" data-tab="vip" role="tab" aria-selected="false">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M12 2l2.9 6.26L21.5 9.3l-4.75 4.4L18 20.5 12 17l-6 3.5 1.25-6.8L2.5 9.3l6.6-1.04z"/></svg>
+      VIP
+    </button>
   </div>
 
   <div class="settings-body">
@@ -425,6 +429,41 @@
             <div class="settings-row-desc">タブに表示したいタイトルを入力します（空のときは偽装しません）</div>
           </div>
           <input type="text" class="settings-select" id="titleDisguiseCustomInput" placeholder="例：数学の宿題" maxlength="60" />
+        </div>
+
+      </section>
+    </div>
+
+    <!-- ===== VIPタブ（v2 Step 5） ===== -->
+    <div class="settings-tab-panel" data-panel="vip">
+      <section class="settings-section">
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">今のプラン</div>
+            <div class="settings-row-desc" id="vipStatusDesc">確認中…</div>
+          </div>
+          <span class="settings-row-label" id="vipStatusLabel">—</span>
+        </div>
+
+        <div class="settings-row settings-row--col" id="vipUpgradeRow">
+          <div class="settings-row-info">
+            <div class="settings-row-label">VIP合言葉でアップグレード</div>
+            <div class="settings-row-desc">VIPになると、帯域制限の緩和やVIP専用機能が順次使えるようになります。合言葉はこの端末・サーバーには保存されません</div>
+          </div>
+          <div class="wallpaper-custom-row">
+            <input type="password" class="settings-text-input" id="vipPassphraseInput" placeholder="VIP合言葉を入力" autocomplete="off" />
+            <button class="settings-danger-btn wallpaper-apply-btn" id="vipUpgradeBtn" type="button">VIPになる</button>
+          </div>
+          <div class="settings-row-desc" id="vipMessage"></div>
+        </div>
+
+        <div class="settings-row" id="vipDowngradeRow" hidden>
+          <div class="settings-row-info">
+            <div class="settings-row-label">VIPをやめる</div>
+            <div class="settings-row-desc">このブラウザのVIP状態だけを解除します（Freeに戻ります）</div>
+          </div>
+          <button class="settings-danger-btn" id="vipDowngradeBtn" type="button">VIPをやめる</button>
         </div>
 
       </section>

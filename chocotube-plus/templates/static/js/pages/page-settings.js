@@ -5,6 +5,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initTabs();
   initSettings();
   initWallpaper();
+  initVip();
 });
 
 function initTabs() {
@@ -459,6 +460,81 @@ function initShortsSourceOrder(showToastFn) {
   }
 
   render();
+}
+
+// ===== VIP（v2 Step 5）=====
+function initVip() {
+  const statusLabel   = document.getElementById('vipStatusLabel');
+  const statusDesc    = document.getElementById('vipStatusDesc');
+  const upgradeRow    = document.getElementById('vipUpgradeRow');
+  const downgradeRow  = document.getElementById('vipDowngradeRow');
+  const input         = document.getElementById('vipPassphraseInput');
+  const upgradeBtn    = document.getElementById('vipUpgradeBtn');
+  const downgradeBtn  = document.getElementById('vipDowngradeBtn');
+  const message       = document.getElementById('vipMessage');
+  if (!statusLabel || !upgradeBtn) return;
+
+  const showMessage = (text) => { if (message) message.textContent = text; };
+
+  async function refreshStatus() {
+    try {
+      const res = await fetch('/api/vip/status', { credentials: 'same-origin' });
+      const data = await res.json();
+      const vip = !!data.vip;
+      statusLabel.textContent = vip ? 'VIP' : 'Free';
+      statusDesc.textContent = vip
+        ? 'VIPです。VIP専用機能が使えます。'
+        : '通常プランです。VIP合言葉でアップグレードできます。';
+      upgradeRow.hidden = vip;
+      downgradeRow.hidden = !vip;
+    } catch (_e) {
+      statusLabel.textContent = '—';
+      statusDesc.textContent = '状態を確認できませんでした。';
+    }
+  }
+
+  upgradeBtn.addEventListener('click', async () => {
+    const passphrase = (input.value || '').trim();
+    if (!passphrase) { showMessage('合言葉を入力してください'); return; }
+    upgradeBtn.disabled = true;
+    showMessage('確認中…');
+    try {
+      const res = await fetch('/api/vip/upgrade', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ passphrase }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        input.value = '';
+        showMessage('VIPになりました');
+        await refreshStatus();
+      } else {
+        showMessage(data.message || '合言葉が正しくありません');
+      }
+    } catch (_e) {
+      showMessage('認証サーバーに接続できませんでした');
+    } finally {
+      upgradeBtn.disabled = false;
+    }
+  });
+
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') upgradeBtn.click();
+  });
+
+  if (downgradeBtn) {
+    downgradeBtn.addEventListener('click', async () => {
+      try {
+        await fetch('/api/vip/downgrade', { method: 'POST', credentials: 'same-origin' });
+      } catch (_e) { /* Cookie 削除はベストエフォート */ }
+      showMessage('Freeに戻りました');
+      await refreshStatus();
+    });
+  }
+
+  refreshStatus();
 }
 
 })();

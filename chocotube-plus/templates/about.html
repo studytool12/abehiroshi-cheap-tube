@@ -301,7 +301,6 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
         <div class="version-num" id="verCurrent">...</div>
       </div>
     </div>
-    <div class="version-status up-to-date" id="verStatus">abehiroshi-cheap として独立運営中です</div>
   </div>
 
   <!-- 接続状態 -->
@@ -322,6 +321,14 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.11 — v2：Googla 入口・パスワードの環境変数化・VIP 昇格・動画情報キャッシュ</h3>
+      <ul>
+        <li>ログイン画面を検索サイト風の入口（Googla）に変えた。ログインは右上の青いボタンから開くモーダルで行う。ログイン後の画面・機能はそのまま</li>
+        <li>ログインパスワードをコードから外し、Render の環境変数 LOGIN_PASSWORD で管理するようにした。パスワードの変更はコードを触らずにできる</li>
+        <li>設定画面に VIP タブを追加。合言葉を入れると VIP になれる（VIP 特典はこれから順次追加）。VIP の判定は Cloudflare Worker 側で行う</li>
+        <li>動画情報の取得を Cloudflare Worker のキャッシュ（24時間）経由にした。同じ動画を何度も開いても Render への問い合わせが減る</li>
+        <li>About のバージョン欄の文言を削除した（独立運営の記載そのものは残っている）</li>
+      </ul>
       <h3>v1.10 — GAS 中継に対応（自前 Innertube の取得経路を追加）</h3>
       <ul>
         <li>プロセス内 companion は Render 上で PO トークン生成が終わらず（190秒以上）、サーバー完結の切り札にはならなかった。代わりに Google Apps Script の中継（Google の IP から youtubei を叩く）に対応した</li>
