@@ -12,14 +12,14 @@ from routers.vip import VIP_COOKIE_NAME, WORKER_BASE_URL, _role_of
 router = APIRouter()
 
 # v1.18 VIP 区別化：ダウンロードは VIP 以上だけ。Free は禁止、
-# VIP は 1 日 3 回まで（回数は Cloudflare Worker の KV で数える）、
-# owner は無制限。サムネイル（ytimg）は画像のため対象外。
+# VIP は 1 日 5 回まで（v1.21 で 3 回から変更。回数は Cloudflare Worker
+# の KV で数える）、owner は無制限。サムネイル（ytimg）は画像のため対象外。
 _DL_UPGRADE_MESSAGE = (
     "ダウンロードはVIP専用です。設定のVIPタブから合言葉で"
     "アップグレードしてください。"
 )
 _DL_LIMIT_MESSAGE = (
-    "今日のダウンロード回数を使い切りました（1日3回まで）。"
+    "今日のダウンロード回数を使い切りました（1日5回まで）。"
     "明日またお試しください。"
 )
 
@@ -75,6 +75,53 @@ async def api_dl_status(request: Request):
             "limit": data.get("limit", 3),
         }
     return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0}
+
+
+async def _worker_view_consume(ip: str) -> dict | None:
+    """Worker の /api/view/consume を呼ぶ。失敗時は None（通す）。"""
+    try:
+        client = await core.get_client()
+        resp = await client.post(
+            f"{WORKER_BASE_URL}/api/view/consume",
+            json={"ip": ip},
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception:
+        pass
+    return None
+
+
+async def _worker_view_status(ip: str) -> dict | None:
+    """Worker の /api/view/status を呼ぶ。失敗時は None。"""
+    try:
+        client = await core.get_client()
+        resp = await client.get(
+            f"{WORKER_BASE_URL}/api/view/status",
+            params={"ip": ip},
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            return resp.json()
+    except Exception:
+        pass
+    return None
+
+
+@router.get("/api/view/status")
+async def api_view_status(request: Request):
+    """今日の視聴権限と残り回数を返す（画面表示用）。
+    VIP/owner は unlimited、Free は IP 単位で 1 日 10 回まで。"""
+    role = await _role_of(request)
+    if role is not None:
+        return {"ok": True, "role": role, "unlimited": True, "used": 0, "remaining": None, "limit": None}
+    forwarded = request.headers.get("x-forwarded-for")
+    ip = forwarded.split(",")[0].strip() if forwarded else ((request.client.host if request.client else None) or "unknown")
+    data = await _worker_view_status(ip)
+    if data is None:
+        return {"ok": True, "role": "free", "used": 0, "remaining": 10, "limit": 10}
+    return {"ok": True, "role": "free", "used": data.get("used", 0), "remaining": data.get("remaining", 10), "limit": data.get("limit", 10)}
 
 # Public base URL of the user's PC download proxy (ngrok fixed domain).
 # When it is reachable, via=pc downloads are 302-redirected straight to the

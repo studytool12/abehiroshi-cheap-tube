@@ -107,7 +107,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.20"
+CURRENT_VERSION = "1.21"
 
 router = APIRouter()
 
@@ -136,13 +136,51 @@ async def dl_page(request: Request):
     return templates.TemplateResponse(request, "dl.html", {"active": "dl"})
 
 
+# v1.21: Free の視聴制限（1 日 10 回・IP 単位）。視聴ページを開くたびに
+# Worker で 1 回消費する。VIP/owner は無制限。Worker に届かないときは通す。
+_VIEW_LIMIT_HTML = """<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>視聴回数を使い切りました</title>
+<style>body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,Arial,sans-serif;background:#f8f9fa;color:#202124;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}
+.card{max-width:480px;background:#fff;border:1px solid #dadce0;border-radius:12px;padding:32px;text-align:center}
+h1{font-size:20px;margin-bottom:12px}p{font-size:15px;line-height:1.7;color:#5f6368;margin-bottom:24px}
+a{display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;border-radius:999px;padding:10px 24px;font-size:14px}</style>
+</head><body><div class="card"><h1>今日の視聴回数を使い切りました</h1>
+<p>Free プランは 1 日 10 回までです。明日また見られます。<br />
+VIP にアップグレードすると、視聴は無制限になります。</p>
+<a href="/settings">設定で VIP にアップグレード</a></div></body></html>"""
+
+
+async def _free_view_allowed(request: Request) -> bool:
+    """Free の視聴回数を 1 回消費する。許可なら True。"""
+    from routers.videos.download import _worker_view_consume
+    from routers.vip import _role_of
+
+    role = await _role_of(request)
+    if role is not None:
+        return True
+    ip = _login_client_ip(request)
+    res = await _worker_view_consume(ip)
+    if res is None:
+        return True
+    return bool(res.get("allowed"))
+
+
 @router.get("/watch")
 async def watch_page(request: Request):
+    if not await _free_view_allowed(request):
+        from fastapi.responses import HTMLResponse
+
+        return HTMLResponse(_VIEW_LIMIT_HTML, status_code=403)
     return templates.TemplateResponse(request, "watch.html")
 
 
 @router.get("/shorts/{video_id}")
 async def shorts_page(request: Request, video_id: str):
+    if not await _free_view_allowed(request):
+        from fastapi.responses import HTMLResponse
+
+        return HTMLResponse(_VIEW_LIMIT_HTML, status_code=403)
     cached = _EDU_PARAMS_CACHE.get("data")
     edu_params_json = json.dumps(cached["json"] if cached else [])
     return templates.TemplateResponse(request, "shorts.html", {"edu_params_json": edu_params_json})

@@ -451,6 +451,7 @@ async def _comp0(video_id: str, local: bool = False, request: Request = None):
     from routers.vip import _role_of
 
     role = await _role_of(request) if request is not None else None
+    await _free_stream_delay(role)
     now = time.time()
     hit = _COMP_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
@@ -534,7 +535,9 @@ async def _dlstream(video_id: str, request: Request):
         out["dlToken"] = _COMP_EXT_SECRET
     from routers.vip import _role_of
 
-    return _limit_formats_for_role(out, await _role_of(request))
+    role = await _role_of(request)
+    await _free_stream_delay(role)
+    return _limit_formats_for_role(out, role)
 
 
 _EDU_PARAMS_URLS = [
@@ -1432,6 +1435,7 @@ async def api_alt_stream(video_id: str, request: Request):
     from routers.vip import _role_of
 
     role = await _role_of(request)
+    await _free_stream_delay(role)
     now = time.time()
     hit = _ALT_CACHE.get(video_id)
     if hit and now - hit[0] < _ALT_TTL:
@@ -1476,8 +1480,8 @@ async def api_alt_stream(video_id: str, request: Request):
     return JSONResponse({"error": "no alternative stream source available"}, status_code=502)
 
 
-# v1.18 VIP 区別化：Free は 480p まで・音声は最低ビットレートのみ。
-_FREE_MAX_HEIGHT = 480
+# v1.18 VIP 区別化（v1.21 で強化）：Free は 360p まで・音声は最低ビットレートのみ。
+_FREE_MAX_HEIGHT = 360
 
 
 def _fmt_height(fmt: dict) -> int:
@@ -1489,6 +1493,17 @@ def _fmt_height(fmt: dict) -> int:
     size = fmt.get("size") or ""
     m2 = re.search(r"x(\d+)", str(size))
     return int(m2.group(1)) if m2 else 0
+
+
+# v1.21: Free はわざと通信を遅くする（ストリーム取得の前に 1.5 秒待つ）。
+# 直接の googlevideo 再生はアプリ側で速度制限できないため、ストリーム情報の
+# 取得を遅らせることで「遅い回線」の体感にする。VIP/owner は待たせない。
+_FREE_STREAM_DELAY_SECONDS = 1.5
+
+
+async def _free_stream_delay(role: str | None) -> None:
+    if role is None:
+        await asyncio.sleep(_FREE_STREAM_DELAY_SECONDS)
 
 
 def _limit_formats_for_role(data: dict, role: str | None) -> dict:

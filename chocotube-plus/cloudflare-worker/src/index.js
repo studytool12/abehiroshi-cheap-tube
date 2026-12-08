@@ -43,6 +43,8 @@
  *                                     VIP は 1 日 3 回まで。owner は無制限で
  *                                     数えない。Free はアプリ側で弾く。
  *   - GET  /api/dl/status?token=... : 今日のダウンロード残り回数（v1.18）。
+ *   - POST /api/view/consume          : 視聴回数の消費（v1.21・free は 1 日 10 回まで・IP 単位）。
+ *   - GET  /api/view/status?ip=...     : 今日の視聴残り回数（v1.21）。
  *                                     トークン無効なら Free として返す。
  *   - それ以外                       : 404
  *
@@ -80,7 +82,7 @@ const RENDER_AUTH_COOKIE_VALUE = "choco_session_ok";
 const VIDEOINFO_FRESH_SECONDS = 24 * 60 * 60;
 const VIDEOINFO_STORE_SECONDS = 7 * 24 * 60 * 60;
 // VIP の 1 日あたりダウンロード回数の上限（v1.18）。owner は無制限。
-const DL_DAILY_LIMIT = 3;
+const DL_DAILY_LIMIT = 5;
 // ダウンロード回数カウンタ（KV `dl:<token>:<JST日付>`）の保存期間（2日）。
 const DL_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60;
 
@@ -155,6 +157,14 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/api/dl/status") {
       return handleDlStatus(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/view/consume") {
+      return handleViewConsume(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/view/status") {
+      return handleViewStatus(request, env, url);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -333,6 +343,46 @@ async function handleDlStatus(request, env, url) {
   const raw = await env.ABE_CONFIG.get(`dl:${token}:${jstToday()}`);
   const used = raw === null ? 0 : Number(raw) || 0;
   return jsonResponse({ ok: true, role: "vip", used, remaining: Math.max(0, DL_DAILY_LIMIT - used), limit: DL_DAILY_LIMIT });
+}
+
+/**
+ * 視聴回数カウンタ（v1.21）
+ * free は 1 日 VIEW_DAILY_LIMIT 回まで。IP 単位で数える
+ * （free にはトークンがないため、アプリがクライアント IP を送る）。
+ * VIP/owner は数えない。アプリ側は Worker に届かないとき通す。
+ */
+const VIEW_DAILY_LIMIT = 10;
+const VIEW_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60;
+
+function _viewKey(ip) {
+  return `view:${ip}:${jstToday()}`;
+}
+
+async function handleViewConsume(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const ip = String(body.ip || "").trim();
+  if (!ip) return jsonResponse({ ok: false, error: "invalid_ip" }, 400);
+  const key = _viewKey(ip);
+  const raw = await env.ABE_CONFIG.get(key);
+  const used = raw === null ? 0 : Number(raw) || 0;
+  if (used >= VIEW_DAILY_LIMIT) {
+    return jsonResponse({ ok: true, allowed: false, used, remaining: 0, limit: VIEW_DAILY_LIMIT });
+  }
+  await env.ABE_CONFIG.put(key, String(used + 1), { expirationTtl: VIEW_COUNT_TTL_SECONDS });
+  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: VIEW_DAILY_LIMIT - (used + 1), limit: VIEW_DAILY_LIMIT });
+}
+
+async function handleViewStatus(request, env, url) {
+  const ip = (url.searchParams.get("ip") || "").trim();
+  if (!ip) return jsonResponse({ ok: true, used: 0, remaining: VIEW_DAILY_LIMIT, limit: VIEW_DAILY_LIMIT });
+  const raw = await env.ABE_CONFIG.get(_viewKey(ip));
+  const used = raw === null ? 0 : Number(raw) || 0;
+  return jsonResponse({ ok: true, used, remaining: Math.max(0, VIEW_DAILY_LIMIT - used), limit: VIEW_DAILY_LIMIT });
 }
 
 /**

@@ -116,7 +116,7 @@ function renderSections(videoId, streamData, meta, dlStatus) {
     box.className = 'dl-upgrade-box';
     box.innerHTML = `
       <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
-      <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は480pまでです。VIPになると1日3回までダウンロードできます。</div>
+      <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日5回までダウンロードできます。</div>
       <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
     container.appendChild(box);
   } else if (dlStatus && dlStatus.role === 'vip') {
