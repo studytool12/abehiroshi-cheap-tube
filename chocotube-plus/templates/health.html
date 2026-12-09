@@ -83,8 +83,12 @@
       .then(function(d) {
         renderRows(rowsEl, d.checks || []);
         checkedEl.textContent = '確認時刻：' + (d.checked_at || '');
-        // v1.36：全体の状態を大きく出す。
-        var allOk = d.ok && (d.checks || []).every(function(c) { return c.ok; });
+        // v1.36：全体の状態を大きく出す。PC中継とGAS中継は「未設定／PCオフ」が
+        // 平常のため、バナーの判定からは外す（いつも赤いのが普通なので）。
+        var coreChecks = (d.checks || []).filter(function(c) {
+          return c.name.indexOf('PC中継') !== 0 && c.name.indexOf('GAS中継') !== 0;
+        });
+        var allOk = coreChecks.length > 0 && coreChecks.every(function(c) { return c.ok; });
         bannerEl.textContent = allOk ? 'すべて正常です' : '一部が止まっています';
         bannerEl.className = 'banner ' + (allOk ? 'ok' : 'ng');
       })
