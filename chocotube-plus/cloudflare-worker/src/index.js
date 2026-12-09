@@ -10,6 +10,11 @@
  *
  * 実装ルート：
  *   - GET  /health                  : 死活確認
+ *   - GET  /status                  : 状態ページ（v1.36・公開HTML）。
+ *                                     Render の生死を Worker 側で確認して表示する。
+ *                                     Render が止まっても Worker は動いているので開ける。
+ *   - GET  /api/status              : Render の生死を JSON で返す（v1.36）。
+ *                                     /version を5秒で確認するだけの軽いもの。
  *   - POST /api/vip/upgrade         : VIP合言葉または owner 合言葉でトークンを発行
  *                                     （合言葉で role が vip / owner に決まる）
  *   - GET  /api/vip/verify          : トークンの有効確認と role の返却（Step 5＋owner）
@@ -122,6 +127,20 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/health") {
       return jsonResponse({ ok: true, service: SERVICE_NAME });
+    }
+
+    // v1.36（仕様 8.10 Render停止時軽量モード）：Render の生死を
+    // Cloudflare 側で確認する状態ページ。/health は Render 上にあるため
+    // Render が止まると開けないが、このページは Worker 上にあるので
+    // Render が止まっていても開ける。
+    if (request.method === "GET" && url.pathname === "/api/status") {
+      return handleRenderStatus();
+    }
+
+    if (request.method === "GET" && url.pathname === "/status") {
+      return new Response(STATUS_PAGE_HTML, {
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+      });
     }
 
     if (request.method === "POST" && url.pathname === "/api/vip/upgrade") {
@@ -1849,6 +1868,136 @@ function getClientIp(request) {
     "unknown"
   );
 }
+
+/**
+ * v1.36（仕様 8.10 Render停止時軽量モード）：
+ * GET /api/status — Render の生死を JSON で返す。
+ * /version は公開エンドポイント（ログイン不要）なので Cookie は不要。
+ * 5秒で確認するだけの軽いもので、Render が止まっていても Worker は
+ * 200 を返して render.ok=false と伝える（Worker 自体は生きている証拠）。
+ */
+async function handleRenderStatus() {
+  const t0 = Date.now();
+  let render = { ok: false, detail: "応答なし" };
+  // 1回だけやり直す：Worker→Render の1回目の取得が遅いことがあるため、
+  // 1回の遅延だけで「停止中」と誤って出さないようにする（最大で約10秒）。
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const resp = await fetch(`${RENDER_ORIGIN}/version`, {
+        signal: AbortSignal.timeout(5000),
+      });
+      const ms = Date.now() - t0;
+      if (resp.status === 200) {
+        let version = "";
+        try {
+          const data = await resp.json();
+          version = data.ver || data.version || "";
+        } catch (_e) {
+          // バージョンが読めなくても稼働中とみなす。
+        }
+        render = { ok: true, version, ms, detail: "稼働中" };
+        break;
+      }
+      render = { ok: false, ms, detail: `HTTP ${resp.status}` };
+    } catch (_e) {
+      render = { ok: false, ms: Date.now() - t0, detail: "応答なし（停止中かスリープ中）" };
+    }
+  }
+  return jsonResponse({
+    ok: render.ok,
+    checked_at: new Date().toISOString(),
+    worker: { ok: true, detail: "稼働中" },
+    render,
+  });
+}
+
+// v1.36：Render が止まっていても開ける状態ページ（Worker 上の静的HTML）。
+// /api/status を30秒ごとに読み直す。ログイン不要。
+const STATUS_PAGE_HTML = `<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>status — abehiroshi-cheap</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, Arial, sans-serif; background: #f8f9fa; color: #202124; min-height: 100vh; padding: 24px 16px; }
+    .card { max-width: 640px; margin: 0 auto; background: #fff; border: 1px solid #dadce0; border-radius: 12px; padding: 24px; }
+    h1 { font-size: 20px; margin-bottom: 4px; }
+    .sub { font-size: 13px; color: #5f6368; margin-bottom: 20px; }
+    .banner { font-size: 16px; font-weight: bold; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; background: #e8eaed; }
+    .banner.ok { background: #e6f4ea; color: #137333; }
+    .banner.ng { background: #fce8e6; color: #a50e0e; }
+    .row { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-top: 1px solid #e8eaed; }
+    .dot { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; background: #9aa0a6; }
+    .dot.ok { background: #34a853; }
+    .dot.ng { background: #ea4335; }
+    .name { flex: 1; font-size: 15px; }
+    .detail { font-size: 12px; color: #5f6368; text-align: right; }
+    .checked { font-size: 12px; color: #5f6368; margin-top: 16px; text-align: right; }
+    .note { font-size: 12px; color: #5f6368; margin-top: 12px; line-height: 1.6; }
+    a { color: #1a73e8; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>status</h1>
+    <p class="sub">アプリの状態（30秒ごとに自動更新・このページは Cloudflare 上にあるので、アプリが止まっていても開けます）</p>
+    <div class="banner" id="banner">確認中…</div>
+    <div id="rows"></div>
+    <div class="checked" id="checkedAt">確認中…</div>
+    <p class="note">アプリが「停止中」のときは、無料枠のスリープか障害の可能性があります。しばらく待ってからもう一度開いてください。アプリが開けるときは <a href="https://abehiroshi-cheap.onrender.com/health">health ページ</a>でも確認できます。</p>
+  </div>
+<script>
+(function() {
+  var bannerEl = document.getElementById('banner');
+  var rowsEl = document.getElementById('rows');
+  var checkedEl = document.getElementById('checkedAt');
+  function render(d) {
+    var checks = [
+      { name: '状態ページ（Cloudflare）', ok: true, detail: '稼働中' },
+      { name: 'アプリ本体（Render）', ok: d.render && d.render.ok, detail: (d.render && (d.render.detail || '')) + (d.render && d.render.version ? '（v' + d.render.version + '）' : '') }
+    ];
+    rowsEl.innerHTML = '';
+    checks.forEach(function(c) {
+      var row = document.createElement('div');
+      row.className = 'row';
+      var dot = document.createElement('span');
+      dot.className = 'dot ' + (c.ok ? 'ok' : 'ng');
+      var name = document.createElement('span');
+      name.className = 'name';
+      name.textContent = c.name;
+      var detail = document.createElement('span');
+      detail.className = 'detail';
+      detail.textContent = c.detail || '';
+      row.appendChild(dot); row.appendChild(name); row.appendChild(detail);
+      rowsEl.appendChild(row);
+    });
+    var allOk = checks.every(function(c) { return c.ok; });
+    bannerEl.textContent = allOk ? 'すべて正常です' : 'アプリが止まっています';
+    bannerEl.className = 'banner ' + (allOk ? 'ok' : 'ng');
+    checkedEl.textContent = '確認時刻：' + (d.checked_at || '');
+  }
+  function refresh() {
+    if (document.hidden) return;
+    fetch('/api/status', { cache: 'no-store' })
+      .then(function(r) { return r.json(); })
+      .then(render)
+      .catch(function() {
+        bannerEl.textContent = '確認に失敗しました';
+        bannerEl.className = 'banner ng';
+        checkedEl.textContent = '確認に失敗しました';
+      });
+  }
+  refresh();
+  setInterval(refresh, 30000);
+  document.addEventListener('visibilitychange', function() {
+    if (!document.hidden) refresh();
+  });
+})();
+</script>
+</body>
+</html>`;
 
 /** JSON レスポンスを作る。extraHeaders があれば追加する（X-Cache など）。 */
 function jsonResponse(obj, status = 200, extraHeaders = {}) {

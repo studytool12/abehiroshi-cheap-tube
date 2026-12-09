@@ -21,6 +21,9 @@
     .detail { font-size: 12px; color: #5f6368; text-align: right; }
     .ms { font-size: 12px; color: #9aa0a6; min-width: 52px; text-align: right; }
     .checked { font-size: 12px; color: #5f6368; margin-top: 16px; text-align: right; }
+    .banner { font-size: 16px; font-weight: bold; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; background: #e8eaed; }
+    .banner.ok { background: #e6f4ea; color: #137333; }
+    .banner.ng { background: #fce8e6; color: #a50e0e; }
     .btn {
       display: inline-block; margin-top: 16px; padding: 9px 18px; border-radius: 999px;
       border: 1px solid #dadce0; background: #fff; color: #1a73e8; font-size: 14px;
@@ -35,16 +38,19 @@
   <div class="card">
     <h1>health</h1>
     <p class="sub">各サービスの状態（30秒ごとに自動更新・タブが隠れている間は止まる）</p>
+    <div class="banner" id="overallBanner">確認中…</div>
     <div id="rows"></div>
     <div class="checked" id="checkedAt">確認中…</div>
     <button class="btn" id="deepBtn" type="button">APIの詳細を確認する</button>
     <div id="deepRows"></div>
     <p class="note">PC中継が赤いのは、パソコンがオフか中継が止まっているだけ。GAS中継は「未設定」のまま残してある。戻るときは <a href="/login">Googlə</a> へ。</p>
+    <p class="note">アプリそのものが開かないとき（Render が止まっているとき）は、<a href="https://abe.abehiroshi-cheap.workers.dev/status">こちらの状態ページ（Cloudflare）</a>で Render の状態を確認できます。</p>
   </div>
 <script>
 (function() {
   var rowsEl = document.getElementById('rows');
   var checkedEl = document.getElementById('checkedAt');
+  var bannerEl = document.getElementById('overallBanner');
   var deepRowsEl = document.getElementById('deepRows');
   var deepBtn = document.getElementById('deepBtn');
 
@@ -77,9 +83,15 @@
       .then(function(d) {
         renderRows(rowsEl, d.checks || []);
         checkedEl.textContent = '確認時刻：' + (d.checked_at || '');
+        // v1.36：全体の状態を大きく出す。
+        var allOk = d.ok && (d.checks || []).every(function(c) { return c.ok; });
+        bannerEl.textContent = allOk ? 'すべて正常です' : '一部が止まっています';
+        bannerEl.className = 'banner ' + (allOk ? 'ok' : 'ng');
       })
       .catch(function() {
         checkedEl.textContent = '確認に失敗しました（アプリ本体に届かない）';
+        bannerEl.textContent = '状態の確認に失敗しました';
+        bannerEl.className = 'banner ng';
       });
   }
 
