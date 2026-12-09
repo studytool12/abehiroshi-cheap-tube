@@ -48,6 +48,10 @@ function initSettings() {
   const clearFavBtn           = document.getElementById('clearFavBtn');
   const clearPlaylistsBtn     = document.getElementById('clearPlaylistsBtn');
   const clearSubsBtn          = document.getElementById('clearSubsBtn');
+  const backupExportBtn       = document.getElementById('backupExportBtn');
+  const backupImportBtn       = document.getElementById('backupImportBtn');
+  const backupImportInput     = document.getElementById('backupImportInput');
+  const backupImportMsg       = document.getElementById('backupImportMsg');
   const toast                 = document.getElementById('savedToast');
 
   const thumbnailModeSelect   = document.getElementById('thumbnailModeSelect');
@@ -266,6 +270,32 @@ function initSettings() {
     localStorage.removeItem('chocotube_subscriptions');
     showToast();
   });
+
+  /* ===== BACKUP: 履歴・お気に入りのJSON書き出し／復元 (v1.32) =====
+     書き出し・読み込みは core/library.js の exportLibrary / importLibrary を
+     そのまま使う。復元は上書きではなく統合（足りない分だけ追加）される。 */
+  if (backupExportBtn) backupExportBtn.addEventListener('click', () => {
+    exportLibrary();
+    showToast();
+  });
+
+  if (backupImportBtn && backupImportInput) {
+    backupImportBtn.addEventListener('click', () => backupImportInput.click());
+    backupImportInput.addEventListener('change', async () => {
+      const file = backupImportInput.files[0];
+      if (!file) return;
+      if (backupImportMsg) backupImportMsg.textContent = '読み込み中...';
+      try {
+        await importLibrary(file);
+        if (backupImportMsg) backupImportMsg.textContent = '復元しました';
+        showToast();
+      } catch {
+        if (backupImportMsg) backupImportMsg.textContent = '読み込みに失敗しました。JSONファイルか確認してください';
+      }
+      backupImportInput.value = '';
+      setTimeout(() => { if (backupImportMsg) backupImportMsg.textContent = ''; }, 4000);
+    });
+  }
 }
 /* ===== WALLPAPER (v1.4) =====
    壁紙は localStorage 'choco_wallpaper' ({type:'color'|'image'|'none', value}) に
