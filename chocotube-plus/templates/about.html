@@ -257,7 +257,7 @@ body.about-page {
       <div class="title-line"></div>
     </div>
     <div id="aboutDescWrap">
-      <div class="about-desc-text">abehiroshi-cheap は、YouTube を広告なし・プライバシー重視で楽しむためのフロントエンドです。視聴履歴や検索履歴はサーバーに送られず、あなたの端末の中にだけ保存されます。ChocoTube Plus をもとに作られましたが、現在は本家から独立して運用しています。
+      <div class="about-desc-text">abehiroshi-cheap は、YouTube を広告なし・プライバシー重視で楽しむためのフロントエンドです。視聴履歴や検索履歴はサーバーに送られず、あなたの端末の中にだけ保存されます。現在は本家から独立して運用しています。
 
 再生は「Bot認証（Companion）」が標準です。自宅PCで動く companion が、YouTube の BotGuard 認証（POトークン）を通したストリームを取得するので、公開インスタンスに頼る方式よりずっと安定して再生できます。PC が起動していないときは、他の取得元へ自動で切り替えて再生を続けます。
 
@@ -321,6 +321,10 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.37 — ChocoTube Plus の表記消し</h3>
+      <ul>
+        <li>画面に見える「ChocoTube Plus」の名前を消しました。About の説明文・タブのタイトル（検索・視聴・チャンネルなど）・フォルダ内の README を abehiroshi-cheap の名前にそろえました。なお、裏側の名前（Cookie やフォルダ名）は変えると全員ログアウトしたり再生が壊れたりするため、そのまま残しています。リポジトリの説明文も GitHub の設定画面から変える必要があります</li>
+      </ul>
       <h3>v1.36 — Render停止時軽量モード（仕様 8.10）</h3>
       <ul>
         <li>Render が止まったときに分かる仕組みを作りました。Cloudflare の状態ページ（/status）では、Render が止まっていてもアプリの状態が確認できます。health ページにも全体の状態を大きく出すようにし、アプリが開かないときの状態ページへのリンクを付けました</li>
@@ -528,13 +532,13 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       </ul>
       <h3>v1.1 — UI全面刷新</h3>
       <ul>
-        <li>UIを全面刷新し、Choco-Tube-Plus 系の装飾（角丸・影・グラデーション・発光）を排した軽量デザインに変更</li>
+        <li>UIを全面刷新し、旧来の装飾（角丸・影・グラデーション・発光）を排した軽量デザインに変更</li>
         <li>動画一覧をカード型からリスト型の表示に変更し、白背景・黒文字・古典的な青リンクの配色に統一</li>
         <li>ハンバーガーメニューを左側から右側に移し、ドロワーも右側から開くように変更</li>
       </ul>
       <h3>v1.0 — abehiroshi-cheap として再出発</h3>
       <ul>
-        <li>Choco-Tube-Plus から独立し、abehiroshi-cheap として再出発しました</li>
+        <li>本家から独立し、abehiroshi-cheap として再出発しました</li>
         <li>本家サーバーとの接続を解除（バージョン・更新履歴・アクセスカウンタ等を内蔵化）</li>
         <li>UIを軽量・シンプルなデザインに刷新し、ライトモードの文字色を修正</li>
         <li>配布リンク集と Worker API 連携を搭載</li>

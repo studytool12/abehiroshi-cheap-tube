@@ -484,7 +484,7 @@ async function fetchAndRender(videoId) {
     } catch (_e) {
       dlStatus = null;
     }
-    document.title = `${meta.title || '動画'} のダウンロード - Choco-tube-plus`;
+    document.title = `${meta.title || '動画'} のダウンロード - abehiroshi-cheap`;
 
     infoSk.setAttribute('hidden', '');
     infoIn.removeAttribute('hidden');

@@ -58,7 +58,7 @@ function renderMix(data) {
   const videos = data.videos || [];
   const title = data.title || 'ミックス';
 
-  document.title = `${title} — Choco-tube-plus`;
+  document.title = `${title} — abehiroshi-cheap`;
 
   const firstThumb = videos.length > 0 ? getThumbnailUrl(videos[0].videoId) : '';
 

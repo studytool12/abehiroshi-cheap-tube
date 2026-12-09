@@ -1,6 +1,6 @@
 function renderVideoInfo(meta, videoId) {
   currentVideoMeta = meta;
-  document.title = `${meta.title || '動画'} - Choco-tube-plus`;
+  document.title = `${meta.title || '動画'} - abehiroshi-cheap`;
 
   document.getElementById('infoSkeleton').hidden = true;
   const infoEl = document.getElementById('videoInfo');

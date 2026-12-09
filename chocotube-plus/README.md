@@ -1,4 +1,4 @@
-# Choco-tube-plus
+# abehiroshi-cheap
 
 YouTubeのプライバシーに配慮したフロントエンド。<br>
 Invidious,Piped,外部のAPIを複数インスタンスにリクエストして高速・安定した動画視聴体験を提供する。<br>

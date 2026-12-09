@@ -38,7 +38,7 @@ function renderPlaylist(data, page) {
   videosPerPage = data.videos ? data.videos.length : 100;
   const videos = data.videos || [];
 
-  document.title = `${data.title || '再生リスト'} — Choco-tube-plus`;
+  document.title = `${data.title || '再生リスト'} — abehiroshi-cheap`;
 
   renderHeader(data);
   renderGrid(videos, data);
