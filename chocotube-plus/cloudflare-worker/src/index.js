@@ -95,8 +95,8 @@ const RENDER_ORIGIN = "https://abehiroshi-cheap.onrender.com";
 // アプリの AuthMiddleware を通すための Cookie 値。main.py の
 // AUTH_COOKIE_VALUE と同じ公開の静的マーカー（秘密ではない）。
 const RENDER_AUTH_COOKIE_VALUE = "choco_session_ok";
-// 動画情報キャッシュの新鮮さ（24時間）と KV への保存期間（7日）。
-const VIDEOINFO_FRESH_SECONDS = 24 * 60 * 60;
+// 動画情報キャッシュの KV への保存期間（7日）。新鮮とみなす時間は
+// v1.30 から owner の設定（site_config.ttl.videoinfo_hours、既定24時間）。
 const VIDEOINFO_STORE_SECONDS = 7 * 24 * 60 * 60;
 // VIP の 1 日あたりダウンロード回数の上限（v1.18）。owner は無制限。
 const DL_DAILY_LIMIT = 5;
@@ -622,7 +622,7 @@ async function handleOwnerFeedbackRead(request, env) {
 /**
  * GET /api/cache/videoinfo/:video_id（Step 6・仕様 8.2）
  * 動画情報の KV キャッシュ。流れは仕様書の図の通り：
- *   KV確認 → ヒット（24時間以内）→ 即時返却（X-Cache: HIT）
+ *   KV確認 → ヒット（新鮮なうち＝owner設定の時間以内、既定24時間）→ 即時返却（X-Cache: HIT）
  *          → ミス/期限切れ → Render問い合わせ → KV保存 → 返却（X-Cache: MISS）
  *          → Render障害時 → 期限切れキャッシュがあれば返却（X-Cache: STALE）
  * 返すのは公開の動画メタデータのみ。ブラウザからの cross-origin fetch のため
@@ -655,8 +655,12 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
     envelope = null;
   }
 
+  // v1.30：新鮮とみなす時間は owner の設定（ttl.videoinfo_hours、既定24時間）。
+  const cfg = await readSiteConfig(env);
+  const videoinfoFreshSeconds = cfg.ttl.videoinfo_hours * 60 * 60;
+
   // 新鮮なキャッシュがあれば Render に触らず即返す。
-  if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < VIDEOINFO_FRESH_SECONDS) {
+  if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < videoinfoFreshSeconds) {
     if (ctx) ctx.waitUntil(recordCacheStat(env, "videoinfo", "hit"));
     return cacheResponse(envelope.data, 200, "HIT");
   }
@@ -1126,8 +1130,8 @@ async function writeSiteConfig(env, cfg) {
 
 /**
  * GET /api/site-settings（公開）
- * { ok, bandwidth_mode, wallpaper, thumb_quality, announcement, search_priority, emergency, total_access } を返す。
- * 帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・緊急帯域保護モード・累計アクセス数は全員が読むものなので認証なし。
+ * { ok, bandwidth_mode, wallpaper, thumb_quality, announcement, search_priority, emergency, ttl, total_access } を返す。
+ * 帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・緊急帯域保護モード・キャッシュの保持時間・累計アクセス数は全員が読むものなので認証なし。
  */
 async function handleSiteSettings(env) {
   const cfg = await readSiteConfig(env);
@@ -1142,6 +1146,7 @@ async function handleSiteSettings(env) {
     announcement: cfg.announcement,
     search_priority: cfg.search_priority,
     emergency: cfg.emergency,
+    ttl: cfg.ttl,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -1159,8 +1164,11 @@ async function handleSiteSettings(env) {
  *                   "search_priority": ["self","worker","piped"] の並べ替え（省略可。
  *                     3つとも1回ずつ、重複なし。検索で使う API の優先順位）,
  *                   "emergency": true|false（省略可。緊急帯域保護モード。
- *                     on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止） }
- * 帯域モード・固定壁紙・サムネイル画質・お知らせバナー・検索APIの優先順位・緊急帯域保護モードを変更する。変更した項目だけを更新する。
+ *                     on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止）,
+ *                   "ttl": { "videoinfo_hours": 1〜72, "search_hours": 1〜24,
+ *                     "thumb_max_age": 3600〜604800（秒） }（省略可。v1.30 APIごとの
+ *                     キャッシュ保持時間。入っていない項目は今の値のまま） }
+ * 帯域モード・固定壁紙・サムネイル画質・お知らせバナー・検索APIの優先順位・緊急帯域保護モード・キャッシュの保持時間を変更する。変更した項目だけを更新する。
  * お知らせバナーの文面は200文字まで。null を送ると文面を空にして非表示に戻す。
  */
 async function handleOwnerSiteConfig(request, env) {
@@ -1237,8 +1245,34 @@ async function handleOwnerSiteConfig(request, env) {
     }
     cfg.emergency = body.emergency;
   }
+  if (body.ttl !== undefined) {
+    const t = body.ttl;
+    if (!t || typeof t !== "object" || Array.isArray(t)) {
+      return jsonResponse({ ok: false, error: "invalid_ttl" }, 400);
+    }
+    const next = { ...cfg.ttl };
+    if (t.videoinfo_hours !== undefined) {
+      if (!Number.isInteger(t.videoinfo_hours) || t.videoinfo_hours < 1 || t.videoinfo_hours > 72) {
+        return jsonResponse({ ok: false, error: "invalid_ttl" }, 400);
+      }
+      next.videoinfo_hours = t.videoinfo_hours;
+    }
+    if (t.search_hours !== undefined) {
+      if (!Number.isInteger(t.search_hours) || t.search_hours < 1 || t.search_hours > 24) {
+        return jsonResponse({ ok: false, error: "invalid_ttl" }, 400);
+      }
+      next.search_hours = t.search_hours;
+    }
+    if (t.thumb_max_age !== undefined) {
+      if (!Number.isInteger(t.thumb_max_age) || t.thumb_max_age < 3600 || t.thumb_max_age > 604800) {
+        return jsonResponse({ ok: false, error: "invalid_ttl" }, 400);
+      }
+      next.thumb_max_age = t.thumb_max_age;
+    }
+    cfg.ttl = next;
+  }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl });
 }
 
 /**
@@ -1301,12 +1335,12 @@ const YT_PLAYER_HOSTS = [
 
 // v1.24 自作APIの高速化：プレイヤー取得と検索結果を KV（ABE_CACHE）にキャッシュする。
 // ストリームURLの有効期限は約6時間なので、プレイヤーは新鮮さ2時間・保存6時間。
-// 検索結果は新鮮さ1時間・保存2時間。同じ動画・同じ検索語の2回目以降は
-// YouTube へ行かず即返す。1回あたりのタイムアウトは 8秒→5秒に短縮し、
-// 遅いホストを早く見切る。
+// 検索結果の保存期間は2時間（新鮮とみなす時間は v1.30 から owner の設定
+// site_config.ttl.search_hours、既定1時間。保存期間は新鮮さの2倍以上になる）。
+// 同じ動画・同じ検索語の2回目以降は YouTube へ行かず即返す。1回あたりの
+// タイムアウトは 8秒→5秒に短縮し、遅いホストを早く見切る。
 const YT_PLAYER_FRESH_SECONDS = 2 * 60 * 60;
 const YT_PLAYER_STORE_SECONDS = 6 * 60 * 60;
-const YT_SEARCH_FRESH_SECONDS = 60 * 60;
 const YT_SEARCH_STORE_SECONDS = 2 * 60 * 60;
 const YT_UPSTREAM_TIMEOUT_MS = 5000;
 
@@ -1414,15 +1448,18 @@ async function handleYtSearch(request, env, ctx) {
   }
   await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
 
-  // v1.24：1ページ目（続きトークンなし）の検索結果は KV にキャッシュする。
+  // v1.30：1ページ目（続きトークンなし）の検索結果は KV にキャッシュする。
   // 同じ検索語の2回目以降は YouTube へ行かず即返す。続きページは毎回取りに行く。
+  // 新鮮とみなす時間は owner の設定（ttl.search_hours、既定1時間）。
+  const cfg = await readSiteConfig(env);
+  const searchFreshSeconds = cfg.ttl.search_hours * 60 * 60;
   const searchCacheKey = nextpage ? null : `ytsearch:${q.toLowerCase()}`;
   if (searchCacheKey) {
     try {
       const raw = await env.ABE_CACHE.get(searchCacheKey);
       if (raw) {
         const envelope = JSON.parse(raw);
-        if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < YT_SEARCH_FRESH_SECONDS) {
+        if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < searchFreshSeconds) {
           envelope.data._cache = "HIT";
           if (ctx) ctx.waitUntil(recordCacheStat(env, "search", "hit"));
           return jsonResponse(envelope.data, 200, { "X-Cache": "HIT" });
@@ -1523,12 +1560,13 @@ async function handleYtSearch(request, env, ctx) {
   // v1.28：1ページ目の取得は MISS として数える（続きページは数えない）。
   if (searchCacheKey && ctx) ctx.waitUntil(recordCacheStat(env, "search", "miss"));
   // v1.24：1ページ目の結果を KV に保存する（保存の失敗は返却を止めない）。
+  // v1.30：保存期間は新鮮さの2倍以上にする（owner が長くしたときに KV の期限で切れないように）。
   if (searchCacheKey) {
     try {
       await env.ABE_CACHE.put(
         searchCacheKey,
         JSON.stringify({ data: payload, cachedAt: nowSeconds }),
-        { expirationTtl: YT_SEARCH_STORE_SECONDS },
+        { expirationTtl: Math.max(YT_SEARCH_STORE_SECONDS, searchFreshSeconds * 2) },
       );
     } catch (_e) {
       // KV 保存の失敗は返却を止めない。
@@ -1622,7 +1660,7 @@ function parseCount(text) {
  *   standard → mqdefault.jpg（320×180）
  *   economy  → default.jpg（120×90）
  * 一度取得した画像はエッジキャッシュに保存し、同じ動画の一覧表示では
- * 再取得しない（Cache-Control: public, max-age=86400, immutable）。
+ * 再取得しない（Cache-Control: public, max-age=<owner設定・既定86400>, immutable）。
  * 取りに行くファイルがない場合（404）は下の画質へフォールバックする。
  * 画像の再エンコード（WebP 化など）は無料枠の Workers ではできないため、
  * 「圧縮配信」は小さいファイルを選ぶことで実現する。WebP が要る場合は
@@ -1679,7 +1717,8 @@ async function handleThumb(request, env, videoId) {
       const body = await upstream.arrayBuffer();
       const headers = new Headers({
         "content-type": contentType.split(";")[0].trim(),
-        "cache-control": "public, max-age=86400, immutable",
+        // v1.30：エッジキャッシュの保持時間は owner の設定（ttl.thumb_max_age、既定86400秒＝24時間）。
+        "cache-control": `public, max-age=${cfg.ttl.thumb_max_age}, immutable`,
         "access-control-allow-origin": "*",
         "X-Cache": "MISS",
         "X-Thumb-Quality": quality,

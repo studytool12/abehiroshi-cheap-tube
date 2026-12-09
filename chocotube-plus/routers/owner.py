@@ -11,9 +11,10 @@
 - POST /api/owner/set-passphrase：VIP / owner 合言葉を変える。ハッシュだけを
   KV に保存し、その側のトークンをすべて無効化する。
 - POST /api/owner/site-config：帯域モード・固定壁紙・サムネイル画質・お知らせ
-  バナーを変える（全使用者に適用）。
+  バナー・検索APIの優先順位・緊急帯域保護モード・キャッシュの保持時間（v1.30）
+  を変える（全使用者に適用）。
 - GET /api/owner/stats：累計アクセス数を返す（owner 専用）。
-- GET /api/site-settings：帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・累計アクセス数を返す（公開）。
+- GET /api/site-settings：帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・緊急帯域保護モード・キャッシュの保持時間・累計アクセス数を返す（公開）。
   固定壁紙と帯域モードとお知らせバナーは全員が読むものなので認証なし。
 """
 
@@ -382,6 +383,70 @@ async def api_owner_feedback_read(request: Request):
         message = "認証サーバーに接続できませんでした" if status == 502 else "既読に失敗しました"
         return JSONResponse({"ok": False, "message": message}, status_code=status)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# 要望の送信（中継・v1.30）
+# ブラウザはまず Worker（workers.dev）へ直接送る。学校のフィルタなどで
+# workers.dev へ届かない環境では通信エラーになるため、その場合だけ同じ
+# オリジン（Render）経由でここへ送り、ここから Worker へ転送する。
+# 1件数百バイトで、帯域への影響はほぼない。中継にも 1IP あたり 1時間 5件の
+# 制限をかける（Worker 側の制限と同じ数）。
+# ---------------------------------------------------------------------------
+
+_FEEDBACK_RELAY_RATE: dict[str, list[float]] = {}
+_FEEDBACK_RELAY_LIMIT = 5
+_FEEDBACK_RELAY_WINDOW = 3600.0
+
+
+def _client_ip(request: Request) -> str:
+    """X-Forwarded-For の先頭（Render 経由の実クライアント IP）を返す。"""
+    xff = request.headers.get("x-forwarded-for") or ""
+    first = xff.split(",")[0].strip()
+    return first or (request.client.host if request.client else "unknown")
+
+
+def _relay_rate_ok(ip: str) -> bool:
+    now = time.time()
+    hits = [t for t in _FEEDBACK_RELAY_RATE.get(ip, []) if now - t < _FEEDBACK_RELAY_WINDOW]
+    if len(hits) >= _FEEDBACK_RELAY_LIMIT:
+        return False
+    hits.append(now)
+    _FEEDBACK_RELAY_RATE[ip] = hits
+    return True
+
+
+@router.post("/api/feedback")
+async def api_feedback_relay(request: Request):
+    """要望を Worker へ中継する（公開・ログイン不要）。
+    ブラウザから Worker へ直接届かない環境のための予備ルート。"""
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    text = (data.get("text") or "").strip()
+    if not text or len(text) > 1000:
+        return JSONResponse({"ok": False, "message": "要望は1〜1000文字で入力してください"}, status_code=400)
+    ip = _client_ip(request)
+    if not _relay_rate_ok(ip):
+        return JSONResponse({"ok": False, "message": "しばらく時間をおいてからもう一度お試しください"}, status_code=429)
+    client = await core.get_client()
+    try:
+        resp = await client.post(
+            f"{WORKER_BASE_URL}/api/feedback",
+            json={"text": text},
+            headers={"X-Forwarded-For": ip},
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        try:
+            result = resp.json()
+        except Exception:
+            result = {"ok": False, "error": "invalid_response"}
+        if not isinstance(result, dict):
+            result = {"ok": False}
+        return JSONResponse(result, status_code=resp.status_code)
+    except Exception:
+        return JSONResponse({"ok": False, "message": "認証サーバーに接続できませんでした"}, status_code=502)
 
 
 @router.get("/api/site-settings")

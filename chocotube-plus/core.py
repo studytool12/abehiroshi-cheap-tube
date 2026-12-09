@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.29"
+APP_VERSION = "1.30"
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
@@ -161,9 +161,30 @@ def _clean_search_priority(raw) -> list:
     return list(_DEFAULT_SEARCH_PRIORITY)
 
 
+# v1.30 APIごとのTTL設定（仕様 8.2）：動画情報・検索・サムネイルのキャッシュ保持時間。
+_DEFAULT_TTL = {"videoinfo_hours": 24, "search_hours": 1, "thumb_max_age": 86400}
+
+
+def _clean_ttl(raw) -> dict:
+    """Worker から来たキャッシュの保持時間を整える。範囲外は既定に戻す。"""
+    out = dict(_DEFAULT_TTL)
+    if not isinstance(raw, dict):
+        return out
+    vh = raw.get("videoinfo_hours")
+    if isinstance(vh, int) and not isinstance(vh, bool) and 1 <= vh <= 72:
+        out["videoinfo_hours"] = vh
+    sh = raw.get("search_hours")
+    if isinstance(sh, int) and not isinstance(sh, bool) and 1 <= sh <= 24:
+        out["search_hours"] = sh
+    ta = raw.get("thumb_max_age")
+    if isinstance(ta, int) and not isinstance(ta, bool) and 3600 <= ta <= 604800:
+        out["thumb_max_age"] = ta
+    return out
+
+
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
-    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False}
+    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL)}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -184,6 +205,8 @@ async def get_site_settings() -> dict:
                 "search_priority": _clean_search_priority(data.get("search_priority")),
                 # v1.29 緊急帯域保護モード：on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止。
                 "emergency": data.get("emergency") is True,
+                # v1.30 APIごとのTTL設定：動画情報・検索・サムネイルのキャッシュ保持時間。
+                "ttl": _clean_ttl(data.get("ttl")),
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"

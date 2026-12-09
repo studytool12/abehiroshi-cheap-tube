@@ -196,27 +196,41 @@
     if (text.length > 1000) { showMsg('1000文字以内で入力してください'); return; }
     sendBtn.disabled = true;
     showMsg('送信中…');
-    try {
-      var res = await fetch(WORKER_FEEDBACK_URL, {
+    /* まず Worker へ直接送る。学校のフィルタ等で届かない場合は
+       同じオリジン（Render）経由の中継 /api/feedback へ送り直す。 */
+    async function tryPost(url, cors) {
+      var res = await fetch(url, {
         method: 'POST',
-        mode: 'cors',
+        mode: cors ? 'cors' : 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: text }),
       });
       var data = await res.json().catch(function () { return {}; });
-      if (res.ok && data.ok) {
-        textEl.value = '';
-        showMsg('送りました。ありがとうございます。');
-      } else if (res.status === 429) {
-        showMsg('しばらく時間をおいてからもう一度お試しください');
-      } else {
-        showMsg('送信に失敗しました。もう一度お試しください');
-      }
-    } catch (_e) {
-      showMsg('送信に失敗しました。通信を確認してもう一度お試しください');
-    } finally {
-      sendBtn.disabled = false;
+      return { ok: res.ok && data.ok, status: res.status };
     }
+    var done = false;
+    var limited = false;
+    try {
+      var direct = await tryPost(WORKER_FEEDBACK_URL, true);
+      if (direct.ok) done = true;
+      else if (direct.status === 429) limited = true;
+    } catch (_e) { /* 直接は通信エラー → 中継を試す */ }
+    if (!done) {
+      try {
+        var relay = await tryPost('/api/feedback', false);
+        if (relay.ok) done = true;
+        else if (relay.status === 429) limited = true;
+      } catch (_e2) { /* 中継も通信エラー */ }
+    }
+    if (done) {
+      textEl.value = '';
+      showMsg('送りました。ありがとうございます。');
+    } else if (limited) {
+      showMsg('しばらく時間をおいてからもう一度お試しください');
+    } else {
+      showMsg('送信に失敗しました。もう一度お試しください');
+    }
+    sendBtn.disabled = false;
   });
 })();
 </script>
