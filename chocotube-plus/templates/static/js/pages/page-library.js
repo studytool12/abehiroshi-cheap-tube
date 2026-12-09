@@ -2,8 +2,10 @@
   if (!document.body.classList.contains('page-library')) return;
 document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
+  initLibSearch();
   renderTabs();
   renderSubs();
+  renderSubsFresh();
   renderHistory();
   renderShortsHistory();
   renderPlaylistList();
@@ -11,6 +13,189 @@ document.addEventListener('DOMContentLoaded', () => {
   initImportExport();
   initNewPlaylistModal();
 });
+
+/* ===== SEARCH & FILTER (v1.44) ===== */
+let libSearchQuery = '';
+
+const LIB_SEARCH_PANELS = [
+  { grid: 'subsGrid', empty: 'subsEmpty' },
+  { grid: 'subsFreshGrid', empty: 'subsFreshEmpty' },
+  { grid: 'histGrid', empty: 'histEmpty' },
+  { grid: 'shortsHistGrid', empty: 'shortsHistEmpty' },
+  { grid: 'plGrid', empty: 'plEmpty' },
+  { grid: 'favGrid', empty: 'favEmpty' },
+  { grid: 'favPlGrid', empty: 'favPlEmpty' },
+  { grid: 'favMixGrid', empty: 'favMixEmpty' },
+];
+
+function initLibSearch() {
+  const input = document.getElementById('libSearchInput');
+  const kind = document.getElementById('libKindFilter');
+  if (!input || !kind) return;
+  input.addEventListener('input', () => {
+    libSearchQuery = input.value.trim().toLowerCase();
+    applyLibSearch();
+  });
+  kind.addEventListener('change', () => {
+    if (kind.value === 'all') return;
+    const btn = document.querySelector(`.lib-tab[data-tab="${kind.value}"]`);
+    if (btn) btn.click();
+  });
+}
+
+// 表示中の全パネルを検索語で絞り込む（localStorage のデータをその場で絞るだけ）。
+// 各 render のあとにも呼ぶこと（描き直しで非表示が消えるため）。
+function applyLibSearch() {
+  const q = libSearchQuery;
+  LIB_SEARCH_PANELS.forEach(({ grid, empty }) => {
+    const gridEl = document.getElementById(grid);
+    const emptyEl = document.getElementById(empty);
+    if (!gridEl || !emptyEl) return;
+    const cards = [...gridEl.children];
+    if (!cards.length) return; // 元々空の場合は render 側の空表示のまま
+    let visible = 0;
+    cards.forEach(card => {
+      const match = !q || (card.textContent || '').toLowerCase().includes(q);
+      card.style.display = match ? '' : 'none';
+      if (match) visible++;
+    });
+    if (visible === 0) {
+      if (q) setLibEmptyNoMatch(emptyEl);
+      else restoreLibEmptyText(emptyEl);
+      emptyEl.hidden = false;
+    } else {
+      restoreLibEmptyText(emptyEl);
+      emptyEl.hidden = true;
+    }
+  });
+}
+
+function setLibEmptyNoMatch(emptyEl) {
+  const firstP = emptyEl.querySelector('p');
+  if (!firstP) return;
+  if (firstP.dataset.origText === undefined) firstP.dataset.origText = firstP.textContent;
+  firstP.textContent = '検索に一致するものがありません';
+  const hint = emptyEl.querySelector('.lib-empty-hint');
+  if (hint) {
+    if (hint.dataset.origDisplay === undefined) hint.dataset.origDisplay = hint.style.display;
+    hint.style.display = 'none';
+  }
+}
+
+function restoreLibEmptyText(emptyEl) {
+  const firstP = emptyEl.querySelector('p');
+  if (firstP && firstP.dataset.origText !== undefined) {
+    firstP.textContent = firstP.dataset.origText;
+    delete firstP.dataset.origText;
+  }
+  const hint = emptyEl.querySelector('.lib-empty-hint');
+  if (hint && hint.dataset.origDisplay !== undefined) {
+    hint.style.display = hint.dataset.origDisplay;
+    delete hint.dataset.origDisplay;
+  }
+}
+
+/* ===== SUBSCRIPTIONS: NEW VIDEOS (v1.45) ===== */
+const SUBS_FRESH_CACHE_KEY = 'chocotube_subs_fresh';
+const SUBS_FRESH_TTL_MS = 3600 * 1000; // 1時間キャッシュ
+const SUBS_FRESH_MAX_CHANNELS = 15;
+const SUBS_FRESH_PER_CHANNEL = 3;
+const SUBS_FRESH_MAX_ITEMS = 20;
+
+function renderSubsFresh(force) {
+  const grid = document.getElementById('subsFreshGrid');
+  const empty = document.getElementById('subsFreshEmpty');
+  const status = document.getElementById('subsFreshStatus');
+  if (!grid || !empty || !status) return;
+  const subs = getSubscriptions();
+  if (!subs.length) {
+    grid.innerHTML = '';
+    const p = empty.querySelector('p');
+    if (p) p.textContent = '登録しているチャンネルはありません';
+    empty.hidden = false;
+    status.textContent = '';
+    return;
+  }
+  empty.hidden = true;
+  if (!force) {
+    try {
+      const cached = JSON.parse(localStorage.getItem(SUBS_FRESH_CACHE_KEY) || 'null');
+      if (cached && Array.isArray(cached.items) && Date.now() - cached.fetchedAt < SUBS_FRESH_TTL_MS) {
+        renderSubsFreshItems(cached.items);
+        status.textContent = `最終更新 ${formatLibDate(cached.fetchedAt)}（1時間キャッシュ）`;
+        return;
+      }
+    } catch (_e) { /* キャッシュが壊れていれば取り直す */ }
+  }
+  status.textContent = '新着動画を取得中...';
+  grid.innerHTML = '';
+  const targets = subs.slice(0, SUBS_FRESH_MAX_CHANNELS);
+  Promise.allSettled(targets.map(ch =>
+    fetchMain(`/api/channels/${encodeURIComponent(ch.authorId)}/latest`)
+      .then(raw => ({ ch, items: Array.isArray(raw) ? raw : (raw.videos || []) }))
+  )).then(results => {
+    const merged = [];
+    let failed = 0;
+    results.forEach(r => {
+      if (r.status !== 'fulfilled') { failed++; return; }
+      const { ch, items } = r.value;
+      (items || [])
+        .filter(v => v && v.videoId && !v.errorMessage)
+        .slice(0, SUBS_FRESH_PER_CHANNEL)
+        .forEach(v => {
+          merged.push({
+            videoId: v.videoId,
+            title: v.title || '',
+            author: v.author || ch.author || '',
+            authorId: v.authorId || ch.authorId,
+            authorThumbnails: v.authorThumbnails || ch.authorThumbnails || [],
+            lengthSeconds: v.lengthSeconds,
+            viewCount: v.viewCount,
+            published: v.published || 0,
+            publishedText: v.publishedText || '',
+          });
+        });
+    });
+    merged.sort((a, b) => (b.published || 0) - (a.published || 0));
+    const items = merged.slice(0, SUBS_FRESH_MAX_ITEMS);
+    try {
+      localStorage.setItem(SUBS_FRESH_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), items }));
+    } catch (_e) { /* 保存できなくても表示はする */ }
+    renderSubsFreshItems(items);
+    const now = new Date();
+    const timeText = `${now.getHours()}時${String(now.getMinutes()).padStart(2, '0')}分`;
+    status.textContent = failed > 0
+      ? `一部チャンネルの取得に失敗しました（${items.length}件表示・${timeText}更新）`
+      : `最終更新 ${formatLibDate(Date.now())}`;
+  });
+}
+
+function renderSubsFreshItems(items) {
+  const grid = document.getElementById('subsFreshGrid');
+  const empty = document.getElementById('subsFreshEmpty');
+  if (!grid || !empty) return;
+  grid.innerHTML = '';
+  if (!items.length) {
+    const p = empty.querySelector('p');
+    if (p) p.textContent = '新着動画はまだありません';
+    empty.hidden = false;
+    return;
+  }
+  empty.hidden = true;
+  const missingIcons = [];
+  items.forEach(v => {
+    const card = createVideoCard(v);
+    if (!card) return;
+    const dateEl = document.createElement('div');
+    dateEl.className = 'lib-hist-date';
+    dateEl.textContent = v.published ? formatLibDate(v.published * 1000) : (v.publishedText || '');
+    card.appendChild(dateEl);
+    grid.appendChild(card);
+    if (!v.authorThumbnails && v.authorId) missingIcons.push({ card, authorId: v.authorId });
+  });
+  if (missingIcons.length > 0) fillMissingIcons(missingIcons);
+  applyLibSearch();
+}
 
 /* ===== TABS ===== */
 function renderTabs() {
@@ -24,8 +209,12 @@ function renderTabs() {
       document.getElementById('shortsHistPanel').hidden = tab !== 'shorts-history';
       document.getElementById('plPanel').hidden = tab !== 'playlists';
       document.getElementById('favPanel').hidden = tab !== 'favorites';
+      const kind = document.getElementById('libKindFilter');
+      if (kind) kind.value = tab;
     });
   });
+  const refreshBtn = document.getElementById('subsFreshRefreshBtn');
+  if (refreshBtn) refreshBtn.addEventListener('click', () => renderSubsFresh(true));
 }
 
 /* ===== SUBSCRIPTIONS ===== */
@@ -77,10 +266,14 @@ function renderSubs() {
     card.querySelector('.lib-unsub-btn').addEventListener('click', () => {
       toggleSubscription({ authorId: ch.authorId });
       renderSubs();
+      // 登録解除したら新着のキャッシュも捨てて取り直す
+      try { localStorage.removeItem(SUBS_FRESH_CACHE_KEY); } catch (_e) {}
+      renderSubsFresh();
     });
 
     grid.appendChild(card);
   });
+  applyLibSearch();
 }
 
 /* ===== HISTORY ===== */
@@ -136,6 +329,7 @@ function renderHistory() {
       renderHistory();
     }
   };
+  applyLibSearch();
 }
 
 /* ===== SHORTS HISTORY ===== */
@@ -192,6 +386,7 @@ function renderShortsHistory() {
       renderShortsHistory();
     }
   };
+  applyLibSearch();
 }
 
 /* ===== PLAYLISTS ===== */
@@ -211,6 +406,7 @@ function renderPlaylistList() {
   if (!pls.length) {
     empty.hidden = false;
     grid.innerHTML = '';
+    applyLibSearch();
     return;
   }
   empty.hidden = true;
@@ -236,6 +432,7 @@ function renderPlaylistList() {
     card.addEventListener('click', () => openPlaylistDetail(pl.id));
     grid.appendChild(card);
   });
+  applyLibSearch();
 }
 
 function openPlaylistDetail(id) {
@@ -407,6 +604,7 @@ function renderFavorites() {
 
   const total = getFavorites().length + getFavoritePlaylists().length + getFavoriteMixes().length;
   document.getElementById('favCount').textContent = total > 0 ? total : '';
+  applyLibSearch();
 }
 
 function renderFavVideos() {

@@ -1420,3 +1420,150 @@ body.page-library .lib-shorts-hist-date {
     grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
   }
 }
+
+/* ===== LIBRARY SEARCH & FILTER (v1.44) ===== */
+body.page-library .lib-search-row {
+  display: flex;
+  gap: 0.6rem;
+  margin-bottom: 1.2rem;
+  flex-wrap: wrap;
+}
+
+body.page-library .lib-search-input {
+  flex: 1;
+  min-width: 200px;
+  padding: 0.6rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+  outline: none;
+}
+
+body.page-library .lib-search-input:focus {
+  border-color: var(--accent-bright);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.2);
+}
+
+body.page-library .lib-kind-filter {
+  padding: 0.6rem 0.8rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  cursor: pointer;
+  outline: none;
+}
+
+/* ===== SUBSCRIPTIONS: NEW VIDEOS (v1.45) ===== */
+body.page-library .lib-fresh {
+  margin-bottom: 2rem;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+body.page-library .lib-fresh-header {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 0.4rem;
+}
+
+body.page-library .lib-fresh-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+  flex: 1;
+  margin: 0;
+}
+
+body.page-library .lib-fresh-status {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-bottom: 0.8rem;
+}
+
+/* ===== DOWNLOAD HISTORY (v1.46) ===== */
+body.page-dl .dl-history {
+  max-width: 900px;
+  margin: 0 auto 2rem;
+}
+
+body.page-dl .dl-history-header {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: 0.8rem;
+}
+
+body.page-dl .dl-history-title {
+  font-size: 1.1rem;
+  font-weight: 700;
+  color: var(--text);
+  flex: 1;
+  margin: 0;
+}
+
+body.page-dl .dl-history-empty {
+  color: var(--muted);
+  font-size: 0.88rem;
+  padding: 1.2rem 0;
+  text-align: center;
+}
+
+body.page-dl .dl-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+body.page-dl .dl-history-item {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 0.7rem 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+
+body.page-dl .dl-history-link {
+  flex: 1;
+  min-width: 0;
+  text-decoration: none;
+  color: var(--text);
+}
+
+body.page-dl .dl-history-item-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.page-dl .dl-history-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+body.page-dl .dl-history-del {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0.3rem;
+  border-radius: 6px;
+  line-height: 0;
+}
+
+body.page-dl .dl-history-del:hover {
+  color: var(--text);
+  background: var(--surface2);
+}

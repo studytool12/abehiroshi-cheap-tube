@@ -398,6 +398,112 @@ function initThumbPlay(videoId) {
   thumbEl.style.cursor = 'pointer';
 }
 
+/* ===== DOWNLOAD HISTORY (v1.46) ===== */
+const DL_HIST_KEY = 'chocotube_dl_history';
+const DL_HIST_MAX = 50;
+let currentDlMeta = null; // { videoId, title, author }（解析中の動画）
+
+function getDlHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DL_HIST_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch (_e) { return []; }
+}
+
+function saveDlHistory(hist) {
+  try {
+    localStorage.setItem(DL_HIST_KEY, JSON.stringify(hist.slice(0, DL_HIST_MAX)));
+  } catch (_e) { /* 保存できなくても表示は続ける */ }
+}
+
+// ダウンロードのリンクを押したときに記録する（完了の検知はできないため押した時点で記録）。
+function recordDlHistory(entry) {
+  const hist = getDlHistory().filter(h => h.url !== entry.url);
+  hist.unshift(entry);
+  saveDlHistory(hist);
+  renderDlHistory();
+}
+
+function formatDlHistDate(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const diff = now - d;
+  if (diff < 60000) return 'たった今';
+  if (diff < 3600000) return `${Math.floor(diff / 60000)}分前`;
+  if (diff < 86400000) return `${Math.floor(diff / 3600000)}時間前`;
+  if (diff < 604800000) return `${Math.floor(diff / 86400000)}日前`;
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+function renderDlHistory() {
+  const list = document.getElementById('dlHistList');
+  const empty = document.getElementById('dlHistEmpty');
+  const clearBtn = document.getElementById('dlHistClearBtn');
+  if (!list || !empty) return;
+  const hist = getDlHistory();
+  list.innerHTML = '';
+  empty.hidden = hist.length > 0;
+  if (clearBtn) clearBtn.hidden = hist.length === 0;
+  hist.forEach(h => {
+    const item = document.createElement('div');
+    item.className = 'dl-history-item';
+    const meta = [h.author, h.label, formatDlHistDate(h.downloadedAt)].filter(Boolean).join(' · ');
+    item.innerHTML = `
+      <a class="dl-history-link" href="/watch?v=${encodeURIComponent(h.videoId)}">
+        <div class="dl-history-item-title">${escapeHtml(h.title || h.videoId)}</div>
+        ${meta ? `<div class="dl-history-meta">${escapeHtml(meta)}</div>` : ''}
+      </a>
+      <a class="dls-btn" href="${escapeHtml(h.url)}" target="_blank" rel="noopener noreferrer">
+        ${DL_SVG} 再ダウンロード
+      </a>
+      <button class="dl-history-del" title="履歴から削除">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    `;
+    item.querySelector('.dl-history-del').addEventListener('click', () => {
+      saveDlHistory(getDlHistory().filter(x => x.url !== h.url));
+      renderDlHistory();
+    });
+    list.appendChild(item);
+  });
+}
+
+function initDlHistory() {
+  renderDlHistory();
+  const clearBtn = document.getElementById('dlHistClearBtn');
+  if (clearBtn) {
+    clearBtn.addEventListener('click', () => {
+      if (confirm('ダウンロード履歴をすべて削除しますか？')) {
+        saveDlHistory([]);
+        renderDlHistory();
+      }
+    });
+  }
+  // 形式一覧のダウンロードリンクを押したら履歴に記録する
+  const sections = document.getElementById('dlSections');
+  if (sections) {
+    sections.addEventListener('click', (e) => {
+      const a = e.target.closest('a[href^="/download?"]');
+      if (!a || !currentDlMeta) return;
+      const row = a.closest('.dls-item, .dls-thumb-card');
+      let label = '';
+      if (row) {
+        const labelEl = row.querySelector('.dls-item-label, .dls-thumb-card-label');
+        if (labelEl) label = labelEl.textContent.trim();
+      }
+      recordDlHistory({
+        videoId: currentDlMeta.videoId,
+        title: currentDlMeta.title,
+        author: currentDlMeta.author,
+        label,
+        url: a.getAttribute('href'),
+        downloadedAt: Date.now(),
+      });
+    });
+  }
+}
+
 /* ===== Main fetch ===== */
 let currentFetch = null;
 
@@ -430,6 +536,7 @@ async function fetchAndRender(videoId) {
   document.getElementById('dlWatchBtn').href = `/watch?v=${videoId}`;
   document.getElementById('dlYtLink').href   = `https://www.youtube.com/watch?v=${videoId}`;
   currentStreamData = null;
+  currentDlMeta = null;
 
   const videoEl  = document.getElementById('dlInlineVideo');
   const iframeEl = document.getElementById('dlInlineIframe');
@@ -485,6 +592,7 @@ async function fetchAndRender(videoId) {
       dlStatus = null;
     }
     document.title = `${meta.title || '動画'} のダウンロード - abehiroshi-cheap`;
+    currentDlMeta = { videoId, title: meta.title || '', author: meta.author || '' };
 
     infoSk.setAttribute('hidden', '');
     infoIn.removeAttribute('hidden');
@@ -521,6 +629,7 @@ async function fetchAndRender(videoId) {
 /* ===== Boot ===== */
 document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
+  initDlHistory();
 
   const form  = document.getElementById('dlUrlForm');
   const input = document.getElementById('dlUrlInput');

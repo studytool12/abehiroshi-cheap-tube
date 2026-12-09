@@ -2537,5 +2537,13 @@ DISTRIBUTION_LINKS = [
         "added": "2026-12-09",
         "note": "GAS製・教育機関ドメイン（g.sendai-c.ed.jp）・多機能（プロキシ・YouTube・ブラウザ等）",
     },
+    # ---- 2026-12-09追加：Webプロキシ調査分（ランマーヘッド＝Rammerheadの公式デモ） ----
+    {
+        "name": "Rammerhead（公式デモ）",
+        "url": "https://demo-opensource.rammerhead.org",
+        "category": "proxy",
+        "added": "2026-12-09",
+        "note": "オープンソースWebプロキシの公式デモ。セッション作成を確認（2026-12-09）。合言葉は公開情報 sharkie4life。VMでは出口IPが変わるためプロキシ経由の表示まで未確認（Sessions must come from the same IP）",
+    },
 
 ]

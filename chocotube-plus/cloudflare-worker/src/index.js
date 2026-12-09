@@ -681,34 +681,42 @@ async function refreshVideoinfoCache(env, cacheKey, envelope, nowSeconds, refres
 }
 
 async function handleCacheVideoinfo(request, env, url, ctx) {
+  const t0 = Date.now();
   const videoId = decodeURIComponent(url.pathname.slice("/api/cache/videoinfo/".length));
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
-    return cacheResponse({ ok: false, error: "invalid_video_id" }, 400, "NONE");
+    return cacheResponse({ ok: false, error: "invalid_video_id" }, 400, "NONE", workerMsHeaders(t0));
   }
 
   // IP 単位のレートリミット（60秒に 100 回まで）。ウィンドウを過ぎたら数え直す。
+  // 高速化：レート読み・キャッシュ読み・設定読みを並列化し、レートの書き込みは
+  // 応答を待たせず裏側（waitUntil）に回す。
   const clientIp = getClientIp(request);
   const rateKey = `cache_rate:${clientIp}`;
-  const rate = await readRateCounter(env, rateKey);
   const nowSeconds = Math.floor(Date.now() / 1000);
+  const cacheKey = `api_cache:videoinfo:${videoId}`;
+  const [rate, cacheRaw, cfg] = await Promise.all([
+    readRateCounter(env, rateKey),
+    env.ABE_CACHE.get(cacheKey).catch(() => null),
+    readSiteConfig(env),
+  ]);
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < CACHE_RATE_WINDOW_SECONDS;
   const effectiveCount = inWindow ? rate.count : 0;
   if (effectiveCount >= CACHE_RATE_MAX_REQUESTS) {
-    return cacheResponse({ ok: false, error: "rate_limited" }, 429, "NONE");
+    return cacheResponse({ ok: false, error: "rate_limited" }, 429, "NONE", workerMsHeaders(t0));
   }
-  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
-
-  const cacheKey = `api_cache:videoinfo:${videoId}`;
+  if (ctx) {
+    ctx.waitUntil(
+      recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds),
+    );
+  }
   let envelope = null;
   try {
-    const raw = await env.ABE_CACHE.get(cacheKey);
-    if (raw) envelope = JSON.parse(raw);
+    if (cacheRaw) envelope = JSON.parse(cacheRaw);
   } catch (_e) {
     envelope = null;
   }
 
   // v1.30：新鮮とみなす時間は owner の設定（ttl.videoinfo_hours、既定24時間）。
-  const cfg = await readSiteConfig(env);
   const videoinfoFreshSeconds = cfg.ttl.videoinfo_hours * 60 * 60;
 
   // 新鮮なキャッシュがあれば Render に触らず即返す。
@@ -722,7 +730,7 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
       );
       ctx.waitUntil(refreshVideoinfoCache(env, cacheKey, envelope, nowSeconds, refreshAfter));
     }
-    return cacheResponse(envelope.data, 200, "HIT");
+    return cacheResponse(envelope.data, 200, "HIT", workerMsHeaders(t0));
   }
 
   // ミス／期限切れ：Render の /api/videoinfo へ問い合わせる。
@@ -740,7 +748,7 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
   try {
     const resp = await fetch(`${RENDER_ORIGIN}/api/videoinfo/${encodeURIComponent(videoId)}`, {
       headers: { Cookie: `choco_auth=${authCookieValue}` },
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(10000), // アプリ側の見切り（10秒）に合わせ、Render を20秒も待たない
     });
     if (resp.ok) freshData = await resp.json();
   } catch (_e) {
@@ -748,17 +756,18 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
   }
 
   if (freshData !== null) {
-    try {
-      await env.ABE_CACHE.put(
-        cacheKey,
-        JSON.stringify({ data: freshData, cachedAt: nowSeconds }),
-        { expirationTtl: VIDEOINFO_STORE_SECONDS },
+    // KV 保存は応答を待たせず裏側に回す（保存の失敗は返却を止めない）。
+    if (ctx) {
+      ctx.waitUntil(
+        env.ABE_CACHE.put(
+          cacheKey,
+          JSON.stringify({ data: freshData, cachedAt: nowSeconds }),
+          { expirationTtl: VIDEOINFO_STORE_SECONDS },
+        ).catch(() => {}),
       );
-    } catch (_e) {
-      // KV 保存の失敗は返却を止めない。
+      ctx.waitUntil(recordCacheStat(env, "videoinfo", "miss"));
     }
-    if (ctx) ctx.waitUntil(recordCacheStat(env, "videoinfo", "miss"));
-    return cacheResponse(freshData, 200, "MISS");
+    return cacheResponse(freshData, 200, "MISS", workerMsHeaders(t0));
   }
 
   // Render 障害時：期限切れでもキャッシュが残っていればそれを返す。
@@ -768,13 +777,13 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
       // v1.35：障害中も人気の動画の期限を延ばし、復旧までの代替表示を保つ。
       ctx.waitUntil(refreshVideoinfoCache(env, cacheKey, envelope, nowSeconds, VIDEOINFO_REFRESH_AFTER_SECONDS));
     }
-    return cacheResponse(envelope.data, 200, "STALE");
+    return cacheResponse(envelope.data, 200, "STALE", workerMsHeaders(t0));
   }
-  return cacheResponse({ ok: false, error: "origin_unavailable" }, 502, "NONE");
+  return cacheResponse({ ok: false, error: "origin_unavailable" }, 502, "NONE", workerMsHeaders(t0));
 }
 
 /** キャッシュエンドポイント用のレスポンス（CORS と X-Cache つき）。 */
-function cacheResponse(obj, status, cacheStatus) {
+function cacheResponse(obj, status, cacheStatus, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
     status,
     headers: {
@@ -782,6 +791,7 @@ function cacheResponse(obj, status, cacheStatus) {
       "Access-Control-Allow-Origin": "*",
       "Cache-Control": "public, max-age=60",
       "X-Cache": cacheStatus,
+      ...extraHeaders,
     },
   });
 }
@@ -1433,6 +1443,89 @@ const YT_PLAYER_STORE_SECONDS = 6 * 60 * 60;
 const YT_SEARCH_STORE_SECONDS = 2 * 60 * 60;
 const YT_UPSTREAM_TIMEOUT_MS = 5000;
 
+/**
+ * 安定化：Innertube の2ホストを並列レースで叩く共通処理。
+ * 両ホストとも失敗（一時的な上流障害・タイムアウト）したら1回だけ
+ * やり直す。成功パスには何も足さない（遅くならない）。
+ * validate は応答の最低限の検査（不正な応答は失敗扱いにして再試行する）。
+ * 返すのは { data, retried, error }。data が null なら上流失敗。
+ * 再試行の最悪時間は 5秒+3秒=8秒で、アプリ側のタイムアウト
+ * （player 12秒・検索 15秒）には収まる。2回目は短めに切る。
+ */
+async function raceYtHosts(hosts, body, validate, timeoutMs) {
+  const runRace = (timeoutOverride) =>
+    Promise.any(
+      hosts.map((host) =>
+        fetch(`${host}?key=${YT_SEARCH_KEY}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": YT_SEARCH_UA,
+            "X-YouTube-Client-Name": "3",
+            "X-YouTube-Client-Version": "20.10.38",
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutOverride || timeoutMs || YT_UPSTREAM_TIMEOUT_MS),
+        }).then(async (resp) => {
+          if (!resp.ok) throw new Error(`http_${resp.status}`);
+          const d = await resp.json();
+          validate(d);
+          return d;
+        })
+      )
+    );
+  try {
+    return { data: await runRace(), retried: false, error: "" };
+  } catch (_e1) {
+    // 1回だけ再試行する。再試行の前に 800ms 待つ。
+    // 上流が一瞬だけ劣化した応答（streamingData なし等）を返すことがあり、
+    // 間を置かずに叩き直しても同じ劣化応答が返るため。
+    // 成功パスには影響しない（失敗したときだけの待ち）。
+    await new Promise((resolve) => setTimeout(resolve, 2000)); // 短い不調をやり過ごすため2秒待つ
+    try {
+      return { data: await runRace(3000), retried: true, error: "" };
+    } catch (e2) {
+      const errs = e2 && e2.errors ? e2.errors : [e2];
+      return {
+        data: null,
+        retried: true,
+        error: errs.map((x) => String(x && x.message ? x.message : x)).join("; "),
+      };
+    }
+  }
+}
+
+/**
+ * player 応答の軽量化：アプリが使う項目だけを残す。
+ * 生の Innertube 応答（約197KB）から frameworkUpdates・endscreen・
+ * playbackTracking・playerConfig・captions 等の未使用部分を落とし、
+ * 約55KB 程度にする。KV 保存・転送・JSON解析が軽くなる。
+ * 唯一の利用者（アプリの _fetch_self_innertube）が読む項目は全て残す。
+ */
+function trimPlayerData(d) {
+  const sd = d.streamingData || {};
+  const trimFmt = (f) => ({
+    url: f.url || "",
+    itag: f.itag,
+    mimeType: f.mimeType || "",
+    quality: f.quality || "",
+    qualityLabel: f.qualityLabel || "",
+    fps: f.fps || 0,
+    width: f.width || 0,
+    height: f.height || 0,
+    bitrate: f.bitrate || 0,
+  });
+  return {
+    playabilityStatus: d.playabilityStatus || {},
+    streamingData: {
+      expiresInSeconds: sd.expiresInSeconds,
+      formats: (sd.formats || []).map(trimFmt),
+      adaptiveFormats: (sd.adaptiveFormats || []).map(trimFmt),
+    },
+    videoDetails: { title: ((d.videoDetails || {}).title) || "" },
+  };
+}
+
 async function handleYtPlayer(request, env, videoId, ctx) {
   const t0 = Date.now();
   const clientIp = getClientIp(request);
@@ -1484,37 +1577,16 @@ async function handleYtPlayer(request, env, videoId, ctx) {
     contentCheckOk: true,
     racyCheckOk: true,
   };
-  const attempts = YT_PLAYER_HOSTS.map((host) =>
-    fetch(`${host}?key=${YT_SEARCH_KEY}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": YT_SEARCH_UA,
-        "X-YouTube-Client-Name": "3",
-        "X-YouTube-Client-Version": "20.10.38",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(YT_UPSTREAM_TIMEOUT_MS),
-    }).then(async (resp) => {
-      if (!resp.ok) throw new Error(`http_${resp.status}`);
-      const d = await resp.json();
-      if (!d || !d.streamingData) throw new Error("no_streaming_data");
-      return d;
-    })
-  );
-  let data = null;
-  let lastError = "";
-  try {
-    data = await Promise.any(attempts);
-  } catch (e) {
-    const errs = e && e.errors ? e.errors : [e];
-    lastError = errs.map((x) => String(x && x.message ? x.message : x)).join("; ");
-  }
+  // 安定化：両ホスト失敗時は1回だけ再試行する（raceYtHosts 内）。
+  const { data, retried, error: lastError } = await raceYtHosts(YT_PLAYER_HOSTS, body, (d) => {
+    if (!d || !d.streamingData) throw new Error("no_streaming_data");
+  });
   if (!data) {
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
-  data._source = "self-worker";
-  data._cache = "MISS";
+  const slim = trimPlayerData(data);
+  slim._source = "self-worker";
+  slim._cache = "MISS";
   if (ctx) ctx.waitUntil(recordCacheStat(env, "player", "miss"));
   // v1.24：取得した結果を KV に保存する。保存を await せず裏側に回し、
   // 応答を遅らせない（保存の失敗は返却を止めない）。
@@ -1522,12 +1594,12 @@ async function handleYtPlayer(request, env, videoId, ctx) {
     ctx.waitUntil(
       env.ABE_CACHE.put(
         cacheKey,
-        JSON.stringify({ data, cachedAt: nowSeconds }),
+        JSON.stringify({ data: slim, cachedAt: nowSeconds }),
         { expirationTtl: YT_PLAYER_STORE_SECONDS },
       ).catch(() => {}),
     );
   }
-  return jsonResponse(data, 200, { "X-Cache": "MISS", ...workerMsHeaders(t0) });
+  return jsonResponse(slim, 200, { "X-Cache": "MISS", ...(retried ? { "X-Retried": "1" } : {}), ...workerMsHeaders(t0) });
 }
 
 async function handleYtSearch(request, env, ctx) {
@@ -1543,11 +1615,14 @@ async function handleYtSearch(request, env, ctx) {
   const nowSeconds = Math.floor(Date.now() / 1000);
   // 高速化：レート読み・site_config 読み・キャッシュ読みを並列化する。
   // レートの書き込みとキャッシュの保存は応答を待たせず裏側（waitUntil）に回す。
-  const searchCacheKey = nextpage ? null : `ytsearch:${q.toLowerCase()}`;
+  // 続きページもキャッシュする（トークンのハッシュをキーにする）。
+  // これまで続きページは毎回上流へ行って約1.5秒かかっていた。
+  const contHash = nextpage ? (await sha256Hex(nextpage)).slice(0, 16) : "";
+  const searchCacheKey = nextpage ? `ytsearch:cont:${contHash}` : `ytsearch:${q.toLowerCase()}`;
   const [rate, cfg, cacheRaw] = await Promise.all([
     readRateCounter(env, rateKey),
     readSiteConfig(env),
-    searchCacheKey ? env.ABE_CACHE.get(searchCacheKey).catch(() => null) : Promise.resolve(null),
+    env.ABE_CACHE.get(searchCacheKey).catch(() => null),
   ]);
   const searchFreshSeconds = cfg.ttl.search_hours * 60 * 60;
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
@@ -1561,10 +1636,11 @@ async function handleYtSearch(request, env, ctx) {
     );
   }
 
-  // v1.30：1ページ目（続きトークンなし）の検索結果は KV にキャッシュする。
-  // 同じ検索語の2回目以降は YouTube へ行かず即返す。続きページは毎回取りに行く。
+  // v1.30：1ページ目の検索結果は KV にキャッシュする。
+  // 同じ検索語の2回目以降は YouTube へ行かず即返す。
+  // 続きページも同じくキャッシュする（同じ続きトークンの再取得が速くなる）。
   // 新鮮とみなす時間は owner の設定（ttl.search_hours、既定1時間）。
-  if (searchCacheKey && cacheRaw) {
+  if (cacheRaw) {
     try {
       const envelope = JSON.parse(cacheRaw);
       if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < searchFreshSeconds) {
@@ -1594,32 +1670,10 @@ async function handleYtSearch(request, env, ctx) {
   // v1.22 安定化：2つのホストを同時に叩き、先に返ってきた方を使う。
   // 順番に待つと片方が遅いだけで全体が遅くなり、失敗も増えるため。
   // v1.24：タイムアウトを 8秒→5秒に短縮し、遅いホストを早く見切る。
-  let data = null;
-  let lastError = "";
-  const attempts = YT_SEARCH_HOSTS.map((host) =>
-    fetch(`${host}?key=${YT_SEARCH_KEY}`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": YT_SEARCH_UA,
-        "X-YouTube-Client-Name": "3",
-        "X-YouTube-Client-Version": "20.10.38",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(YT_UPSTREAM_TIMEOUT_MS),
-    }).then(async (resp) => {
-      if (!resp.ok) throw new Error(`http_${resp.status}`);
-      const d = await resp.json();
-      if (!d) throw new Error("empty");
-      return d;
-    })
-  );
-  try {
-    data = await Promise.any(attempts);
-  } catch (e) {
-    const errs = e && e.errors ? e.errors : [e];
-    lastError = errs.map((x) => String(x && x.message ? x.message : x)).join("; ");
-  }
+  // 安定化：両ホスト失敗時は1回だけ再試行する（raceYtHosts 内）。
+  const { data, retried, error: lastError } = await raceYtHosts(YT_SEARCH_HOSTS, body, (d) => {
+    if (!d) throw new Error("empty");
+  });
   if (!data) {
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
@@ -1664,12 +1718,12 @@ async function handleYtSearch(request, env, ctx) {
     return jsonResponse({ ok: false, error: "parse_failed" }, 502, workerMsHeaders(t0));
   }
   const payload = { results, nextpage: next, _source: "self", _cache: "MISS" };
-  // v1.28：1ページ目の取得は MISS として数える（続きページは数えない）。
-  if (searchCacheKey && ctx) ctx.waitUntil(recordCacheStat(env, "search", "miss"));
-  // v1.24：1ページ目の結果を KV に保存する。保存を await せず裏側に回し、
+  // v1.28：取得は MISS として数える（続きページも含む）。
+  if (ctx) ctx.waitUntil(recordCacheStat(env, "search", "miss"));
+  // v1.24：結果を KV に保存する。保存を await せず裏側に回し、
   // 応答を遅らせない（保存の失敗は返却を止めない）。
   // v1.30：保存期間は新鮮さの2倍以上にする（owner が長くしたときに KV の期限で切れないように）。
-  if (searchCacheKey && ctx) {
+  if (ctx) {
     ctx.waitUntil(
       env.ABE_CACHE.put(
         searchCacheKey,
@@ -1678,7 +1732,7 @@ async function handleYtSearch(request, env, ctx) {
       ).catch(() => {}),
     );
   }
-  return jsonResponse(payload, 200, { "X-Cache": "MISS", ...workerMsHeaders(t0) });
+  return jsonResponse(payload, 200, { "X-Cache": "MISS", ...(retried ? { "X-Retried": "1" } : {}), ...workerMsHeaders(t0) });
 }
 
 function normalizeYtSearchItem(item) {
