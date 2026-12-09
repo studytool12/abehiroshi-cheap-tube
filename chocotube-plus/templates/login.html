@@ -12,7 +12,7 @@
     html, body { height: 100%; }
     body {
       font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, Arial, sans-serif;
-      background: #fff;
+      background: radial-gradient(1200px 480px at 50% -8%, rgba(14, 116, 144, 0.07), transparent 62%), #fff;
       color: #202124;
       min-height: 100vh;
       display: flex;
@@ -92,8 +92,10 @@
       border-radius: 999px;
       padding: 6px 8px 6px 18px;
       box-shadow: 0 1px 6px rgba(32,33,36,.18);
+      background: #fff;
+      transition: box-shadow .18s ease, border-color .18s ease;
     }
-    .search-box:hover, .search-box:focus-within { box-shadow: 0 1px 8px rgba(32,33,36,.28); }
+    .search-box:hover, .search-box:focus-within { box-shadow: 0 2px 12px rgba(32,33,36,.22); border-color: #c8cdd4; }
     .search-box svg { flex-shrink: 0; color: #9aa0a6; }
     .search-input {
       flex: 1;
@@ -166,7 +168,7 @@
     .fav-icon {
       width: 48px;
       height: 48px;
-      border-radius: 50%;
+      border-radius: 16px;
       background: #f8f9fa;
       border: 1px solid #e8eaed;
       display: flex;
@@ -176,7 +178,9 @@
       font-weight: 700;
       color: #5f6368;
       overflow: hidden;
+      transition: box-shadow .15s ease, transform .15s ease;
     }
+    .fav-item:hover .fav-icon { transform: translateY(-2px); }
     .fav-icon img { width: 24px; height: 24px; }
     .fav-name {
       font-size: 12px;
@@ -279,11 +283,11 @@
     .modal-overlay.open { display: flex; }
     .modal-card {
       width: min(450px, 100%);
-      border: 1px solid #dadce0;
+      border: 1px solid #e3e6ea;
       background: #fff;
-      padding: 36px 40px;
-      border-radius: 8px;
-      box-shadow: 0 8px 28px rgba(0,0,0,.28);
+      padding: 36px 40px 30px;
+      border-radius: 20px;
+      box-shadow: 0 16px 48px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
       position: relative;
       text-align: center;
     }
@@ -328,13 +332,14 @@
       width: 100%;
       padding: 13px 15px;
       border: 1px solid #80868b;
-      border-radius: 4px;
+      border-radius: 10px;
       font-size: 16px;
       font-family: inherit;
       margin-bottom: 8px;
       text-align: left;
+      transition: border-color .15s ease, box-shadow .15s ease;
     }
-    .field-input:focus { outline: none; border: 2px solid #1a73e8; padding: 12px 14px; }
+    .field-input:focus { outline: none; border: 2px solid #1a73e8; padding: 12px 14px; box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.12); }
     .login-forgot {
       display: block;
       text-align: left;
@@ -369,13 +374,16 @@
       font-weight: 500;
       font-family: inherit;
       cursor: pointer;
+      transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
     }
-    .login-btn:hover { background: #1765cc; box-shadow: 0 1px 3px rgba(60,64,67,.3); }
+    .login-btn:hover { background: #1765cc; box-shadow: 0 2px 8px rgba(26, 115, 232, 0.35); }
     .login-btn:disabled { background: #8ab4e0; cursor: default; }
 
     @media (max-width: 600px) {
       .topbar-left { display: none; }
       .portal { padding-top: 8vh; }
+      .modal-card { padding: 28px 24px 24px; border-radius: 16px; }
+      .googla-logo { margin-bottom: 26px; }
     }
   </style>
 </head>

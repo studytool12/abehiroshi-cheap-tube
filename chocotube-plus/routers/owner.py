@@ -279,6 +279,33 @@ async def api_owner_stats(request: Request):
     return {"ok": True, "total_access": settings.get("total_access") or 0}
 
 
+# ---- 帯域の使用量（v1.40・owner 専用） ----
+# Render の API キーなしで Render 側の月合計は取れないため、このサーバーが
+# 起動から実際に送った量を数えて表示する。動画の本体は 302 で供給元へ
+# 直接飛ばすため数えず、静的ファイルの直接送信分も含まない。
+# サーバーを再起動すると 0 から数え直す（正確な月合計は Render の管理画面）。
+
+@router.get("/api/owner/bandwidth")
+async def api_owner_bandwidth(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    bw = core.BANDWIDTH
+    total = int(bw.get("bytes") or 0)
+    limit = int(core.BANDWIDTH_FREE_LIMIT_BYTES)
+    by_path = dict(bw.get("by_path") or {})
+    top = sorted(by_path.items(), key=lambda kv: kv[1].get("bytes", 0), reverse=True)[:8]
+    return {
+        "ok": True,
+        "bytes": total,
+        "requests": int(bw.get("requests") or 0),
+        "since": core.BANDWIDTH_STARTED_ISO,
+        "free_limit_bytes": limit,
+        "percent_of_free_limit": round(total / limit * 100, 2) if limit else None,
+        "by_path": [{"path": path, "bytes": int(v.get("bytes") or 0), "requests": int(v.get("requests") or 0)} for path, v in top],
+        "note": "このサーバーが起動から送った量（圧縮前）。動画の本体は供給元へ直接飛ばすため数えていません。正確な月合計は Render の管理画面で確認してください。",
+    }
+
+
 # ---- キャッシュのヒット率と削除（v1.28・owner 専用） ----
 # Worker が数えた HIT／MISS と保存中の件数を owner だけが読める。
 # 削除は Worker の KV（動画情報・プレイヤー・検索の3種類）を全部消す。

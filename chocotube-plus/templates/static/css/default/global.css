@@ -1,7 +1,7 @@
 /* ===== abehiroshi-cheap 標準テーマ =====
-   白背景・黒文字・古典的な青リンク。角丸・影・グラデーション・
-   発光・ぼかしは使わず、1px実線と余白だけで構成する。
-   サイドバー（ドロワー）は右側からスライドインする。 */
+   v1.38 で見直し：白背景・ティール基調はそのままに、角丸と
+   ほんのりした影で今っぽい見た目にする。サイドバー（ドロワー）は
+   右側からスライドインする。 */
 
 /* ===== SIDEBAR (right drawer) ===== */
 .sidebar-overlay {
@@ -24,10 +24,11 @@
   top: 0;
   right: 0;
   height: 100%;
-  width: 260px;
+  width: 280px;
   z-index: 300;
   background: var(--surface);
   border-left: 1px solid var(--border);
+  box-shadow: -8px 0 32px rgba(15, 23, 42, 0.10);
   display: flex;
   flex-direction: column;
   transform: translateX(100%);
@@ -84,22 +85,23 @@
   align-items: center;
   gap: 0.7rem;
   padding: 0.55rem 0.8rem;
-  border-radius: 10px;
+  border-radius: 12px;
   color: var(--text);
   text-decoration: none;
   font-size: 0.92rem;
+  transition: background .15s ease, color .15s ease;
 }
 
 .sidebar-nav-link:hover {
   color: var(--accent);
   background: var(--surface2);
-  text-decoration: underline;
 }
 
 .sidebar-nav-link.active {
   color: var(--accent-bright);
   background: rgba(14, 116, 144, 0.12);
   font-weight: 700;
+  text-decoration: none;
 }
 
 .sidebar-nav-link svg {
@@ -118,7 +120,7 @@
   gap: 0.7rem;
   width: 100%;
   padding: 0.55rem 0.8rem;
-  border-radius: 0;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -142,7 +144,7 @@
   border: none;
   cursor: pointer;
   padding: 0.45rem 0.5rem;
-  border-radius: 0;
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -263,15 +265,17 @@ header::after {
   width: 100%;
   max-width: 620px;
   display: flex;
-  border-radius: 0;
+  border-radius: 999px;
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--surface);
   position: relative;
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 
 .search-form:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.14);
 }
 
 .search-input {
@@ -345,14 +349,17 @@ header::after {
   align-items: center;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: 999px;
   overflow: hidden;
   padding: 0 0.3rem 0 0.8rem;
   gap: 0.5rem;
+  box-shadow: 0 1px 6px rgba(15, 23, 42, 0.08);
+  transition: border-color .15s ease, box-shadow .15s ease;
 }
 
 .home-search-form:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.14), 0 2px 10px rgba(15, 23, 42, 0.10);
 }
 
 .home-search-icon {
@@ -377,7 +384,7 @@ header::after {
   padding: 0.55rem 1.3rem;
   background: var(--accent);
   border: none;
-  border-radius: 0;
+  border-radius: 999px;
   color: #fff;
   font-size: 0.9rem;
   cursor: pointer;
@@ -494,7 +501,7 @@ header::after {
   align-items: center;
   gap: 0.4rem;
   padding: 0.55rem 1.4rem;
-  border-radius: 0;
+  border-radius: 999px;
   background: var(--accent);
   color: #fff;
   font-size: 0.9rem;
@@ -637,17 +644,21 @@ header::after {
   width: 170px;
   min-height: 180px;
   padding: 1.1rem 0.7rem;
-  border-radius: 0;
+  border-radius: 16px;
   text-decoration: none;
   position: relative;
   overflow: hidden;
   gap: 0.6rem;
   background: var(--surface);
   border: 1px solid var(--border);
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
 }
 
 .shortcut-card:hover {
   border-color: var(--accent);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.10);
+  transform: translateY(-2px);
 }
 
 .sc-deco {
@@ -657,7 +668,7 @@ header::after {
 .shortcut-icon-wrap {
   width: 56px;
   height: 56px;
-  border-radius: 0;
+  border-radius: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -769,7 +780,7 @@ main {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: 999px;
   padding: 0.35rem 0.9rem;
   font-size: 0.88rem;
   cursor: pointer;
@@ -779,7 +790,6 @@ main {
 .category-tab:hover {
   color: var(--accent);
   border-color: var(--accent);
-  text-decoration: underline;
 }
 
 .category-tab.active {
@@ -821,6 +831,7 @@ main {
   aspect-ratio: 16/9;
   background: var(--surface2);
   overflow: hidden;
+  border-radius: 10px;
 }
 
 .thumb-img {
@@ -838,11 +849,11 @@ main {
   position: absolute;
   bottom: 4px;
   right: 4px;
-  background: #000;
+  background: rgba(0, 0, 0, 0.82);
   color: #fff;
   font-size: 0.72rem;
   padding: 1px 5px;
-  border-radius: 0;
+  border-radius: 6px;
 }
 
 .thumb-badges {
@@ -1057,7 +1068,7 @@ main {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 0;
+  border-radius: 10px;
   color: var(--muted);
   text-decoration: none;
   position: relative;
@@ -1113,7 +1124,7 @@ main {
   align-items: center;
   gap: 0.35rem;
   padding: 0.38rem 0.9rem;
-  border-radius: 0;
+  border-radius: 999px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
@@ -1121,6 +1132,7 @@ main {
   text-decoration: none;
   white-space: nowrap;
   position: relative;
+  transition: background .15s ease, border-color .15s ease;
 }
 
 .header-nav-link:hover,
@@ -1128,7 +1140,6 @@ main {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--surface2);
-  text-decoration: underline;
 }
 
 /* ===== SUBSCRIBE BUTTON ===== */
@@ -1137,7 +1148,7 @@ main {
   align-items: center;
   gap: 0.4rem;
   padding: 0.45rem 1.1rem;
-  border-radius: 0;
+  border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);

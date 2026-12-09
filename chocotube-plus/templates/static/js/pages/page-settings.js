@@ -690,7 +690,53 @@ function initOwnerPanel() {
     } catch (_e) { /* 表示だけなので失敗しても無視する */ }
     // キャッシュのヒット率（v1.28）
     refreshCacheStats();
+    // 帯域の使用量（v1.40）
+    refreshBandwidthUsage();
   }
+
+  // 帯域の使用量（v1.40）：起動からの送信量と無料枠5GBに対する割合を表示する。
+  const bwLabel = document.getElementById('ownerBandwidthLabel');
+  const bwRefreshBtn = document.getElementById('ownerBandwidthRefreshBtn');
+  const bwUsageMessage = document.getElementById('ownerBandwidthUsageMessage');
+  const showBwUsageMessage = (text) => { if (bwUsageMessage) bwUsageMessage.textContent = text; };
+
+  function formatBytes(n) {
+    if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+    if (n >= 1024) return (n / 1024).toFixed(1) + ' KB';
+    return n + ' B';
+  }
+
+  async function refreshBandwidthUsage() {
+    if (!bwLabel) return;
+    try {
+      const res = await fetch('/api/owner/bandwidth', { credentials: 'same-origin' });
+      if (!res.ok) { bwLabel.textContent = '読み込めませんでした'; return; }
+      const data = await res.json();
+      const since = data.since ? new Date(data.since) : null;
+      const sinceText = since
+        ? since.getFullYear() + '/' + (since.getMonth() + 1) + '/' + since.getDate()
+          + ' ' + String(since.getHours()).padStart(2, '0') + ':' + String(since.getMinutes()).padStart(2, '0')
+        : '—';
+      let text = '合計 ' + formatBytes(data.bytes ?? 0) + '（無料枠5GBの ' + (data.percent_of_free_limit ?? 0) + '%）・'
+        + 'リクエスト ' + (data.requests ?? 0) + '回・' + sinceText + ' から数えた分';
+      const top = Array.isArray(data.by_path) ? data.by_path : [];
+      if (top.length) {
+        text += ' ／ 内訳：' + top.map((e) => '/' + e.path + ' ' + formatBytes(e.bytes ?? 0)).join('・');
+      }
+      bwLabel.textContent = text;
+    } catch (_e) {
+      bwLabel.textContent = '読み込めませんでした';
+    }
+  }
+
+  if (bwRefreshBtn) bwRefreshBtn.addEventListener('click', async () => {
+    bwRefreshBtn.disabled = true;
+    showBwUsageMessage('読み込み中…');
+    await refreshBandwidthUsage();
+    showBwUsageMessage('表示を更新しました');
+    bwRefreshBtn.disabled = false;
+  });
 
   // refreshStatus から呼ばれる：owner のときだけ表示して情報を読み込む。
   window.__refreshOwnerPanel = function (isOwner) {

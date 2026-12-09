@@ -13,6 +13,7 @@ import core
 from core import templates
 from routers.links_data import CATEGORIES, DISTRIBUTION_LINKS, LINKS_CHECKED_DATE
 from routers.videos.watch import _EDU_PARAMS_CACHE
+from routers.vip import extract_youtube_video_id
 
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
@@ -107,7 +108,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.37"
+CURRENT_VERSION = "1.38"
 
 router = APIRouter()
 
@@ -168,7 +169,13 @@ async def _free_view_allowed(request: Request) -> bool:
 
 
 @router.get("/watch")
-async def watch_page(request: Request):
+async def watch_page(request: Request, url: str = ""):
+    # v1.39：外部URL一発再生。YouTube の URL なら動画IDを抜いて
+    # /watch?v=<id> へ飛ばす（視聴回数の消費は飛び先で1回だけ）。
+    if url:
+        video_id = extract_youtube_video_id(url)
+        if video_id:
+            return RedirectResponse(url=f"/watch?v={video_id}", status_code=302)
     if not await _free_view_allowed(request):
         from fastapi.responses import HTMLResponse
 

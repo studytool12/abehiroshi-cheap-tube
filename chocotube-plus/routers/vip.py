@@ -18,15 +18,54 @@ Worker へ問い合わせないようにする（Render 帯域の節約）。
 """
 
 import os
+import re
 import time
+from urllib.parse import parse_qs, urlparse
 
 import httpx
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 
 import core
 
 router = APIRouter()
+
+# v1.39 VIP特典：外部URL一発クリーン再生。
+# YouTube の URL（watch / youtu.be / shorts / embed / live / music）から
+# 動画ID（11文字）を抜き出す。抜けないものは None を返す。
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YT_HOSTS = ("youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be", "www.youtu.be")
+
+
+def extract_youtube_video_id(raw_url: str) -> str | None:
+    """YouTube URL から動画IDを抜き出す。URL でなければ None。"""
+    if not raw_url:
+        return None
+    text = raw_url.strip()
+    # 生の11文字IDを貼った場合も受け付ける。
+    if _VIDEO_ID_RE.match(text):
+        return text
+    if not text.startswith(("http://", "https://")):
+        text = "https://" + text
+    try:
+        parsed = urlparse(text)
+    except Exception:
+        return None
+    host = (parsed.hostname or "").lower()
+    if host not in _YT_HOSTS:
+        return None
+    if host.endswith("youtu.be"):
+        candidate = parsed.path.strip("/").split("/")[0] if parsed.path.strip("/") else ""
+        return candidate if _VIDEO_ID_RE.match(candidate) else None
+    # /shorts/<id> / /embed/<id> / /live/<id> / /v/<id>
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) >= 2 and parts[0] in ("shorts", "embed", "live", "v"):
+        return parts[1] if _VIDEO_ID_RE.match(parts[1]) else None
+    qs = parse_qs(parsed.query)
+    for value in qs.get("v", []):
+        if _VIDEO_ID_RE.match(value):
+            return value
+    return None
 
 # VIP 用 Worker の URL は専用の環境変数 VIP_WORKER_URL から読む。
 # WORKER_API_BASE_URL は検索・動画情報用の ねむ Worker を指すため、
@@ -208,6 +247,28 @@ async def api_vip_upgrade(request: Request):
 async def api_vip_status(request: Request):
     role = await _role_of(request)
     return {"ok": True, "vip": role is not None, "owner": role == "owner", "role": role or "free"}
+
+
+@router.get("/api/vip/open-url")
+async def api_vip_open_url(request: Request, url: str = Query(default="")):
+    """v1.39 VIP特典：外部URL一発クリーン再生（VIP専用ルート）。
+    YouTube の URL を渡すと動画IDを返し、視聴ページへ飛べる。
+    Free は 403（合言葉でのアップグレード案内つき）。"""
+    role = await _role_of(request)
+    if role is None:
+        return JSONResponse(
+            {"ok": False, "error": "vip_required",
+             "message": "URLから開くのはVIP専用です。設定のVIPタブから合言葉でアップグレードしてください。"},
+            status_code=403,
+        )
+    video_id = extract_youtube_video_id(url)
+    if not video_id:
+        return JSONResponse(
+            {"ok": False, "error": "invalid_url",
+             "message": "YouTube の動画URLを貼ってください（watch / youtu.be / shorts など）。"},
+            status_code=400,
+        )
+    return {"ok": True, "videoId": video_id, "watchUrl": f"/watch?v={video_id}"}
 
 
 @router.post("/api/vip/downgrade")

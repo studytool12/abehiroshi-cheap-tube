@@ -509,6 +509,43 @@ function initDownloadBtn(videoId, meta) {
     const videoFormats = adaptiveFormats.filter(f => f.type && f.type.startsWith('video/'));
     const audioFormats = adaptiveFormats.filter(f => f.type && f.type.startsWith('audio/'));
 
+    // v1.39 VIP特典：ダイレクト抽出（ワンクリック）。一番いい映像のみ・
+    // 音声のみを先頭に1行ずつ出す（VIP/owner だけ。Free は上で案内を出して return 済み）。
+    if ((dlStatus && dlStatus.role !== 'free') || !dlStatus) {
+      function videoHeightOf(f) {
+        const n = parseInt(f.qualityLabel); if (n) return n;
+        const m = (f.size || '').match(/x(\d+)/); return m ? parseInt(m[1]) : 0;
+      }
+      const bestVideo = [...videoFormats].sort((a, b) => {
+        const hd = videoHeightOf(b) - videoHeightOf(a); if (hd !== 0) return hd;
+        const pref = { 'H.264': 0, 'VP9': 1, 'AV1': 2 };
+        return (pref[getStreamCodecLabel(a)] ?? 9) - (pref[getStreamCodecLabel(b)] ?? 9);
+      })[0];
+      const bestAudio = [...audioFormats].sort((a, b) => (parseInt(b.bitrate) || 0) - (parseInt(a.bitrate) || 0))[0];
+      if (bestVideo || bestAudio) {
+        const DIRECT_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="2" y="4" width="15" height="16" rx="2"/><path d="M17 8l5 4-5 4V8z"/></svg>`;
+        const sec = makeSection('ダイレクト抽出（ワンクリック）', DIRECT_ICON);
+        if (bestVideo) {
+          const ext = getStreamExt(bestVideo);
+          sec.appendChild(makeDlRow(
+            `映像のみ・最高画質 ${bestVideo.qualityLabel || ''}`.trim(),
+            `${getStreamCodecLabel(bestVideo)} · ${ext.toUpperCase()}（音声なし）`,
+            buildDownloadUrl(bestVideo.url, `${safeTitle}_video_${bestVideo.qualityLabel || 'best'}.${ext}`)
+          ));
+        }
+        if (bestAudio) {
+          const kbps = bestAudio.bitrate ? `${Math.round(parseInt(bestAudio.bitrate) / 1000)}kbps` : '';
+          const ext = getStreamExt(bestAudio);
+          sec.appendChild(makeDlRow(
+            `音声のみ・最高音質 ${kbps}`.trim(),
+            `${getStreamCodecLabel(bestAudio)} · ${ext.toUpperCase()}`,
+            buildDownloadUrl(bestAudio.url, `${safeTitle}_audio.${ext}`)
+          ));
+        }
+        body.appendChild(sec);
+      }
+    }
+
     function makeSection(title, svgIcon) {
       const sec = document.createElement('div');
       sec.className = 'dl-section';

@@ -124,7 +124,43 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class BandwidthMiddleware(BaseHTTPMiddleware):
+    """v1.40 帯域監視：このサーバーが実際に送った量を数える。
+    応答の本体を中継しながらバイト数を足す（送る内容は変えない）。
+    302 で供給元へ直接飛ばす動画本体はここを通らないため数えない。"""
+
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        # パスを種類ごとにまとめる（先頭2区切りまで）。
+        parts = [p for p in path.split("/") if p]
+        group = "/".join(parts[:2]) if parts else "/"
+        if group.startswith("api/"):
+            group = "api/" + (parts[1] if len(parts) > 1 else "")
+        core.BANDWIDTH["requests"] += 1
+        by_path = core.BANDWIDTH["by_path"]
+        entry = by_path.get(group)
+        if entry is None:
+            entry = by_path[group] = {"bytes": 0, "requests": 0}
+        entry["requests"] += 1
+        original_iterator = response.body_iterator
+
+        async def counting_iterator():
+            async for chunk in original_iterator:
+                # FileResponse の pathsend は dict で来る（本体は uvicorn が
+                # 直接送るためここでは数えない）。bytes だけ数える。
+                if isinstance(chunk, (bytes, bytearray)):
+                    n = len(chunk)
+                    core.BANDWIDTH["bytes"] += n
+                    entry["bytes"] += n
+                yield chunk
+
+        response.body_iterator = counting_iterator()
+        return response
+
+
 app.add_middleware(AuthMiddleware)
 app.add_middleware(StaticCacheMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(BandwidthMiddleware)
 app.add_middleware(GZipMiddleware, minimum_size=500)

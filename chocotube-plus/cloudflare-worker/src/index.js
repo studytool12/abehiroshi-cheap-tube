@@ -1155,16 +1155,36 @@ function cleanSearchPriority(raw) {
   return [...raw];
 }
 
+// é«éåï¼site_config ã¯æ»ãã«å¤ãããªãã®ã§ãã¡ã¢ãªåã«60ç§ã­ã£ãã·ã¥ããã
+// ï¼Worker ã® isolate ã¯ãªã¯ã¨ã¹ãéã§åå©ç¨ããããowner ãå¤ããç´å¾ã¯
+// writeSiteConfig ã§ãã®ã­ã£ãã·ã¥ãæ¶ãã®ã§ãæå¤§60ç§ã®å¤ãã§åã¾ããï¼
+let _siteConfigMemCache = null;
+let _siteConfigMemCacheAt = 0;
+const SITE_CONFIG_MEM_TTL_MS = 60 * 1000;
+
+/** Worker åã®å¦çæéï¼msï¼ãè¿ãããããéåº¦ã®è¨æ¸¬ç¨ã§ãç§å¯æå ±ã¯å«ã¾ãªãã */
+function workerMsHeaders(t0) {
+  return { "X-Worker-Ms": String(Date.now() - t0) };
+}
+
 async function readSiteConfig(env) {
   const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL } };
+  // 高速化：60秒以内の再読ならメモリ内の値を返す（KV 読みを省く）。
+  if (_siteConfigMemCache && Date.now() - _siteConfigMemCacheAt < SITE_CONFIG_MEM_TTL_MS) {
+    return _siteConfigMemCache;
+  }
   try {
     const raw = await env.ABE_CONFIG.get("site_config");
-    if (!raw) return defaults;
+    if (!raw) {
+      _siteConfigMemCache = defaults;
+      _siteConfigMemCacheAt = Date.now();
+      return defaults;
+    }
     const parsed = JSON.parse(raw);
     const mode = parsed.bandwidth_mode;
     const quality = parsed.thumb_quality;
     const ann = parsed.announcement;
-    return {
+    const cfg = {
       bandwidth_mode:
         mode === "limited" || mode === "relaxed" ? mode : "normal",
       wallpaper:
@@ -1183,12 +1203,17 @@ async function readSiteConfig(env) {
       // v1.30 APIごとのTTL設定：動画情報・検索・サムネイルのキャッシュ保持時間。
       ttl: cleanTtl(parsed.ttl),
     };
+    _siteConfigMemCache = cfg;
+    _siteConfigMemCacheAt = Date.now();
+    return cfg;
   } catch (_e) {
     return defaults;
   }
 }
 
 async function writeSiteConfig(env, cfg) {
+  // メモリ内のキャッシュを消し、次回の読みで KV の新しい値を読むようにする。
+  _siteConfigMemCache = null;
   await env.ABE_CONFIG.put("site_config", JSON.stringify(cfg));
 }
 
@@ -1409,30 +1434,40 @@ const YT_SEARCH_STORE_SECONDS = 2 * 60 * 60;
 const YT_UPSTREAM_TIMEOUT_MS = 5000;
 
 async function handleYtPlayer(request, env, videoId, ctx) {
+  const t0 = Date.now();
   const clientIp = getClientIp(request);
   const rateKey = `ytplayer_rate:${clientIp}`;
-  const rate = await readRateCounter(env, rateKey);
   const nowSeconds = Math.floor(Date.now() / 1000);
+  const cacheKey = `ytplayer:${videoId}`;
+  // 高速化：レート読みとキャッシュ読みを並列化する。レートの書き込みは
+  // 応答を待たせず裏側（waitUntil）に回す。KV 書き込みは読みより遅いため、
+  // 毎リクエスト await していると HIT でも遅くなる。
+  const [rate, cacheRaw] = await Promise.all([
+    readRateCounter(env, rateKey),
+    env.ABE_CACHE.get(cacheKey).catch(() => null),
+  ]);
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
   const effectiveCount = inWindow ? rate.count : 0;
   if (effectiveCount >= 60) {
-    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429, workerMsHeaders(t0));
   }
-  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+  if (ctx) {
+    ctx.waitUntil(
+      recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds),
+    );
+  }
 
   // v1.24：新鮮なキャッシュがあれば YouTube へ行かず即返す。
-  const cacheKey = `ytplayer:${videoId}`;
   let envelope = null;
   try {
-    const raw = await env.ABE_CACHE.get(cacheKey);
-    if (raw) envelope = JSON.parse(raw);
+    if (cacheRaw) envelope = JSON.parse(cacheRaw);
   } catch (_e) {
     envelope = null;
   }
   if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < YT_PLAYER_FRESH_SECONDS) {
     envelope.data._cache = "HIT";
     if (ctx) ctx.waitUntil(recordCacheStat(env, "player", "hit"));
-    return jsonResponse(envelope.data, 200, { "X-Cache": "HIT" });
+    return jsonResponse(envelope.data, 200, { "X-Cache": "HIT", ...workerMsHeaders(t0) });
   }
 
   const body = {
@@ -1476,58 +1511,66 @@ async function handleYtPlayer(request, env, videoId, ctx) {
     lastError = errs.map((x) => String(x && x.message ? x.message : x)).join("; ");
   }
   if (!data) {
-    return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502);
+    return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
   data._source = "self-worker";
   data._cache = "MISS";
   if (ctx) ctx.waitUntil(recordCacheStat(env, "player", "miss"));
-  // v1.24：取得した結果を KV に保存する（保存の失敗は返却を止めない）。
-  try {
-    await env.ABE_CACHE.put(
-      cacheKey,
-      JSON.stringify({ data, cachedAt: nowSeconds }),
-      { expirationTtl: YT_PLAYER_STORE_SECONDS },
+  // v1.24：取得した結果を KV に保存する。保存を await せず裏側に回し、
+  // 応答を遅らせない（保存の失敗は返却を止めない）。
+  if (ctx) {
+    ctx.waitUntil(
+      env.ABE_CACHE.put(
+        cacheKey,
+        JSON.stringify({ data, cachedAt: nowSeconds }),
+        { expirationTtl: YT_PLAYER_STORE_SECONDS },
+      ).catch(() => {}),
     );
-  } catch (_e) {
-    // KV 保存の失敗は返却を止めない。
   }
-  return jsonResponse(data, 200, { "X-Cache": "MISS" });
+  return jsonResponse(data, 200, { "X-Cache": "MISS", ...workerMsHeaders(t0) });
 }
 
 async function handleYtSearch(request, env, ctx) {
+  const t0 = Date.now();
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") || "").trim();
   const nextpage = url.searchParams.get("nextpage") || "";
   if (!q || q.length > 200) {
-    return jsonResponse({ ok: false, error: "invalid_query" }, 400);
+    return jsonResponse({ ok: false, error: "invalid_query" }, 400, workerMsHeaders(t0));
   }
   const clientIp = getClientIp(request);
   const rateKey = `ytsearch_rate:${clientIp}`;
-  const rate = await readRateCounter(env, rateKey);
   const nowSeconds = Math.floor(Date.now() / 1000);
+  // 高速化：レート読み・site_config 読み・キャッシュ読みを並列化する。
+  // レートの書き込みとキャッシュの保存は応答を待たせず裏側（waitUntil）に回す。
+  const searchCacheKey = nextpage ? null : `ytsearch:${q.toLowerCase()}`;
+  const [rate, cfg, cacheRaw] = await Promise.all([
+    readRateCounter(env, rateKey),
+    readSiteConfig(env),
+    searchCacheKey ? env.ABE_CACHE.get(searchCacheKey).catch(() => null) : Promise.resolve(null),
+  ]);
+  const searchFreshSeconds = cfg.ttl.search_hours * 60 * 60;
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
   const effectiveCount = inWindow ? rate.count : 0;
   if (effectiveCount >= 30) {
-    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429, workerMsHeaders(t0));
   }
-  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+  if (ctx) {
+    ctx.waitUntil(
+      recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds),
+    );
+  }
 
   // v1.30：1ページ目（続きトークンなし）の検索結果は KV にキャッシュする。
   // 同じ検索語の2回目以降は YouTube へ行かず即返す。続きページは毎回取りに行く。
   // 新鮮とみなす時間は owner の設定（ttl.search_hours、既定1時間）。
-  const cfg = await readSiteConfig(env);
-  const searchFreshSeconds = cfg.ttl.search_hours * 60 * 60;
-  const searchCacheKey = nextpage ? null : `ytsearch:${q.toLowerCase()}`;
-  if (searchCacheKey) {
+  if (searchCacheKey && cacheRaw) {
     try {
-      const raw = await env.ABE_CACHE.get(searchCacheKey);
-      if (raw) {
-        const envelope = JSON.parse(raw);
-        if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < searchFreshSeconds) {
-          envelope.data._cache = "HIT";
-          if (ctx) ctx.waitUntil(recordCacheStat(env, "search", "hit"));
-          return jsonResponse(envelope.data, 200, { "X-Cache": "HIT" });
-        }
+      const envelope = JSON.parse(cacheRaw);
+      if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < searchFreshSeconds) {
+        envelope.data._cache = "HIT";
+        if (ctx) ctx.waitUntil(recordCacheStat(env, "search", "hit"));
+        return jsonResponse(envelope.data, 200, { "X-Cache": "HIT", ...workerMsHeaders(t0) });
       }
     } catch (_e) {
       // キャッシュ読み込みの失敗は検索を止めない。
@@ -1578,7 +1621,7 @@ async function handleYtSearch(request, env, ctx) {
     lastError = errs.map((x) => String(x && x.message ? x.message : x)).join("; ");
   }
   if (!data) {
-    return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502);
+    return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
 
   const results = [];
@@ -1618,25 +1661,24 @@ async function handleYtSearch(request, env, ctx) {
       }
     }
   } catch (_e) {
-    return jsonResponse({ ok: false, error: "parse_failed" }, 502);
+    return jsonResponse({ ok: false, error: "parse_failed" }, 502, workerMsHeaders(t0));
   }
   const payload = { results, nextpage: next, _source: "self", _cache: "MISS" };
   // v1.28：1ページ目の取得は MISS として数える（続きページは数えない）。
   if (searchCacheKey && ctx) ctx.waitUntil(recordCacheStat(env, "search", "miss"));
-  // v1.24：1ページ目の結果を KV に保存する（保存の失敗は返却を止めない）。
+  // v1.24：1ページ目の結果を KV に保存する。保存を await せず裏側に回し、
+  // 応答を遅らせない（保存の失敗は返却を止めない）。
   // v1.30：保存期間は新鮮さの2倍以上にする（owner が長くしたときに KV の期限で切れないように）。
-  if (searchCacheKey) {
-    try {
-      await env.ABE_CACHE.put(
+  if (searchCacheKey && ctx) {
+    ctx.waitUntil(
+      env.ABE_CACHE.put(
         searchCacheKey,
         JSON.stringify({ data: payload, cachedAt: nowSeconds }),
         { expirationTtl: Math.max(YT_SEARCH_STORE_SECONDS, searchFreshSeconds * 2) },
-      );
-    } catch (_e) {
-      // KV 保存の失敗は返却を止めない。
-    }
+      ).catch(() => {}),
+    );
   }
-  return jsonResponse(payload, 200, { "X-Cache": "MISS" });
+  return jsonResponse(payload, 200, { "X-Cache": "MISS", ...workerMsHeaders(t0) });
 }
 
 function normalizeYtSearchItem(item) {

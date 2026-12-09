@@ -43,6 +43,42 @@
     line-height: 1.5;
     text-align: center;
   }
+  /* URLから開く（v1.39・VIP専用）。VIP/owner のときだけ JS で表示する */
+  .vip-url-box { max-width: 640px; margin: 0.7rem auto 0; }
+  .vip-url-form {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    background: var(--surface);
+    border: 1px dashed var(--accent);
+    border-radius: 999px;
+    padding: 0.25rem 0.3rem 0.25rem 0.9rem;
+  }
+  .vip-url-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-size: 0.9rem;
+    font-family: inherit;
+    padding: 0.5rem 0.2rem;
+  }
+  .vip-url-input::placeholder { color: var(--muted); }
+  .vip-url-btn {
+    flex-shrink: 0;
+    padding: 0.45rem 1.1rem;
+    background: var(--accent);
+    color: #fff;
+    border: none;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .vip-url-btn:hover { background: var(--accent-bright); }
+  .vip-url-error { margin-top: 0.4rem; font-size: 0.82rem; color: #b00020; text-align: center; }
 </style>
 {% endblock %}
 {% block content %}
@@ -63,6 +99,14 @@
         <button type="submit" class="home-search-btn">検索</button>
       </form>
       <ul id="heroSuggestions" class="suggestions-list" hidden></ul>
+    </div>
+    <!-- v1.39 VIP特典：YouTube の URL を貼ってそのまま開く（VIP/owner だけ表示） -->
+    <div class="vip-url-box" id="vipUrlBox" hidden>
+      <form class="vip-url-form" id="vipUrlForm">
+        <input type="text" id="vipUrlInput" class="vip-url-input" placeholder="YouTube の URL を貼って開く（VIP専用）" autocomplete="off" />
+        <button type="submit" class="vip-url-btn">開く</button>
+      </form>
+      <div class="vip-url-error" id="vipUrlError" hidden></div>
     </div>
   </section>
 

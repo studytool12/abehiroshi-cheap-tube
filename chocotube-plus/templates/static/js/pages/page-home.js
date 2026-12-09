@@ -151,6 +151,40 @@
     });
   }
 
+  // v1.39 VIP特典：URLから開く。VIP/owner のときだけ入力欄を出す。
+  async function initVipUrlBox() {
+    const box = document.getElementById('vipUrlBox');
+    const form = document.getElementById('vipUrlForm');
+    const input = document.getElementById('vipUrlInput');
+    const err = document.getElementById('vipUrlError');
+    if (!box || !form || !input) return;
+    let isVip = false;
+    try {
+      const res = await fetch('/api/vip/status', { credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
+      if (res.ok) { const data = await res.json(); isVip = !!data.vip; }
+    } catch (_e) { /* 取れなければ出さない */ }
+    if (!isVip) return;
+    box.hidden = false;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const url = input.value.trim();
+      if (!url) return;
+      if (err) err.hidden = true;
+      try {
+        const res = await fetch(`/api/vip/open-url?url=${encodeURIComponent(url)}`, { credentials: 'same-origin', signal: AbortSignal.timeout(8000) });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && data.watchUrl) {
+          window.location.href = data.watchUrl;
+        } else {
+          if (err) { err.textContent = data.message || 'YouTube の動画URLを貼ってください。'; err.hidden = false; }
+        }
+      } catch (_e) {
+        if (err) { err.textContent = '開けませんでした。もう一度お試しください。'; err.hidden = false; }
+      }
+    });
+  }
+
   initHeroSearch();
   initHeaderSearch();
+  initVipUrlBox();
 })();

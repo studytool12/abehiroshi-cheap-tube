@@ -36,7 +36,19 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.37"
+APP_VERSION = "1.38"
+
+# v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
+# Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
+# （正確な月合計は Render の管理画面で確認する）。
+# 動画の本体は 302 で供給元へ直接飛ばすため、ここに数えない
+# （数えるのはこのサーバーが実際に送った分だけ）。
+import datetime as _datetime
+
+BANDWIDTH_STARTED_AT = time.time()
+BANDWIDTH_STARTED_ISO = _datetime.datetime.now(_datetime.timezone.utc).isoformat()
+BANDWIDTH = {"bytes": 0, "requests": 0, "by_path": {}}
+BANDWIDTH_FREE_LIMIT_BYTES = 5 * 1024 * 1024 * 1024  # Render 無料枠（月 5GB）
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。

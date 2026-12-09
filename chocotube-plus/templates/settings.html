@@ -528,6 +528,18 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">帯域の使用量（owner専用）</div>
+              <div class="settings-row-desc">このサーバーが起動から送った量です。Render の無料枠は月5GB。動画の本体は供給元へ直接飛ばすため数えていません。サーバーを再起動すると 0 から数え直します（正確な月合計は Render の管理画面で確認してください）</div>
+            </div>
+            <div class="settings-row-desc" id="ownerBandwidthLabel">—</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerBandwidthRefreshBtn" type="button">表示を更新する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerBandwidthUsageMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">緊急帯域保護モード（全員に適用・owner専用）</div>
               <div class="settings-row-desc">転送量が足りなくなりそうなときに使います。オンにすると全員が最低画質になり、free のダウンロードは止まり、検索の先読みもしなくなります。落ち着いたらオフに戻してください</div>
             </div>
