@@ -508,6 +508,18 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">緊急帯域保護モード（全員に適用・owner専用）</div>
+              <div class="settings-row-desc">転送量が足りなくなりそうなときに使います。オンにすると全員が最低画質になり、free のダウンロードは止まり、検索の先読みもしなくなります。落ち着いたらオフに戻してください</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerEmergencyEnabled" /> 緊急帯域保護モードをオンにする</label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerEmergencySaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerEmergencyMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">サムネイル画質（全員に適用・owner専用）</div>
               <div class="settings-row-desc">一覧のサムネイルを Cloudflare のキャッシュから配信します。高画質は 480×360、標準は 320×180、節約は 120×90 の画像を使います。節約にするほど転送量が減ります</div>
             </div>

@@ -13,7 +13,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from youtube_transcript_api import YouTubeTranscriptApi as _YTA_Class
 
-from core import get_client, proxy_parallel, APP_NAME as _APP_NAME
+from core import get_client, is_emergency, proxy_parallel, APP_NAME as _APP_NAME
 
 router = APIRouter()
 
@@ -455,7 +455,7 @@ async def _comp0(video_id: str, local: bool = False, request: Request = None):
     now = time.time()
     hit = _COMP_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
-        return _limit_formats_for_role(hit[1], role)
+        return _limit_formats_for_role(hit[1], role, emergency=await is_emergency())
     # v1.9: ?local=1 でプロセス内 companion（POトークン生成）を強制する。
     # 通常は外部ホスト（ユーザーのPC）が設定済みだとそちら優先で、PCオフ時は
     # 即502になる。プロセス内 companion が Render 上で PO 生成できるかは
@@ -485,7 +485,7 @@ async def _comp0(video_id: str, local: bool = False, request: Request = None):
         return JSONResponse({"error": "no streams"}, status_code=502)
     out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
     _COMP_CACHE[video_id] = (now, out)
-    return _limit_formats_for_role(out, role)
+    return _limit_formats_for_role(out, role, emergency=await is_emergency())
 
 
 @router.get("/api/dlstream/{video_id}")
@@ -537,7 +537,7 @@ async def _dlstream(video_id: str, request: Request):
 
     role = await _role_of(request)
     await _free_stream_delay(role)
-    return _limit_formats_for_role(out, role)
+    return _limit_formats_for_role(out, role, emergency=await is_emergency())
 
 
 _EDU_PARAMS_URLS = [
@@ -1354,7 +1354,7 @@ async def api_self_stream(video_id: str, request: Request):
         return JSONResponse({"error": "self innertube fetch failed", "reason": _SELF_LAST_REASON or "unknown"}, status_code=502)
     from routers.vip import _role_of
 
-    return JSONResponse(_limit_formats_for_role(out, await _role_of(request)), headers={"X-Instance-Used": "self-innertube"})
+    return JSONResponse(_limit_formats_for_role(out, await _role_of(request), emergency=await is_emergency()), headers={"X-Instance-Used": "self-innertube"})
 
 
 def _piped_streams_to_invidious(data: dict) -> dict:
@@ -1466,7 +1466,7 @@ async def api_alt_stream(video_id: str, request: Request):
     now = time.time()
     hit = _ALT_CACHE.get(video_id)
     if hit and now - hit[0] < _ALT_TTL:
-        return JSONResponse(_limit_formats_for_role(hit[1], role), headers={"X-Instance-Used": hit[2]})
+        return JSONResponse(_limit_formats_for_role(hit[1], role, emergency=await is_emergency()), headers={"X-Instance-Used": hit[2]})
     # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
     self_out = await _fetch_self_innertube(video_id)
     if self_out:
@@ -1474,7 +1474,7 @@ async def api_alt_stream(video_id: str, request: Request):
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
             _ALT_CACHE.pop(_oldest, None)
         _ALT_CACHE[video_id] = (now, self_out, "self-innertube")
-        return JSONResponse(_limit_formats_for_role(self_out, role), headers={"X-Instance-Used": "self-innertube"})
+        return JSONResponse(_limit_formats_for_role(self_out, role, emergency=await is_emergency()), headers={"X-Instance-Used": "self-innertube"})
     # 1) Piped インスタンスを順に試す
     for inst in _PIPED_INSTANCES:
         try:
@@ -1493,7 +1493,7 @@ async def api_alt_stream(video_id: str, request: Request):
                     _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
                     _ALT_CACHE.pop(_oldest, None)
                 _ALT_CACHE[video_id] = (now, out, inst)
-                return JSONResponse(_limit_formats_for_role(out, role), headers={"X-Instance-Used": inst})
+                return JSONResponse(_limit_formats_for_role(out, role, emergency=await is_emergency()), headers={"X-Instance-Used": inst})
         except Exception:
             continue
     # 2) Invidious（chocolatemoo53）を試す
@@ -1503,7 +1503,7 @@ async def api_alt_stream(video_id: str, request: Request):
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
             _ALT_CACHE.pop(_oldest, None)
         _ALT_CACHE[video_id] = (now, out, used)
-        return JSONResponse(_limit_formats_for_role(out, role), headers={"X-Instance-Used": used})
+        return JSONResponse(_limit_formats_for_role(out, role, emergency=await is_emergency()), headers={"X-Instance-Used": used})
     return JSONResponse({"error": "no alternative stream source available"}, status_code=502)
 
 
@@ -1533,12 +1533,45 @@ async def _free_stream_delay(role: str | None) -> None:
         await asyncio.sleep(_FREE_STREAM_DELAY_SECONDS)
 
 
-def _limit_formats_for_role(data: dict, role: str | None) -> dict:
+def _limit_formats_for_role(data: dict, role: str | None, emergency: bool = False) -> dict:
     """ストリーム一覧を権限に合わせて絞る。Free だけ制限する。
-    共有キャッシュを汚さないよう deep copy して返す。"""
-    if role is not None or not isinstance(data, dict):
+    共有キャッシュを汚さないよう deep copy して返す。
+    v1.29: 緊急帯域保護モードのときは全員が最低画質にする（映像は一番低い
+    高さの 1 本だけ、音声は最低ビットレートの 1 本だけ。HLS は中で画質が
+    変わるため使わない）。"""
+    if not isinstance(data, dict):
+        return data
+    if role is not None and not emergency:
         return data
     out = copy.deepcopy(data)
+    if emergency:
+        kept_fs = [
+            f for f in out.get("formatStreams") or []
+            if (f.get("container") or "").lower() != "m3u8"
+        ]
+        heights = [_fmt_height(f) for f in kept_fs]
+        if any(h > 0 for h in heights):
+            min_h = min(h for h in heights if h > 0)
+            kept_fs = [f for f in kept_fs if _fmt_height(f) == min_h][:1]
+        out["formatStreams"] = kept_fs
+        videos, audios, others = [], [], []
+        for f in out.get("adaptiveFormats") or []:
+            t = f.get("type") or ""
+            if t.startswith("video/"):
+                videos.append(f)
+            elif t.startswith("audio/"):
+                audios.append(f)
+            else:
+                others.append(f)
+        v_heights = [_fmt_height(f) for f in videos]
+        if videos and any(h > 0 for h in v_heights):
+            min_h = min(h for h in v_heights if h > 0)
+            videos = [f for f in videos if _fmt_height(f) == min_h][:1]
+        if audios:
+            # 音声は最低ビットレートの 1 本だけ残す。
+            audios = [min(audios, key=lambda f: int(f.get("bitrate") or 0))]
+        out["adaptiveFormats"] = videos + audios + others
+        return out
     kept_fs = []
     for f in out.get("formatStreams") or []:
         if (f.get("container") or "").lower() == "m3u8":

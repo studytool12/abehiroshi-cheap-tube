@@ -553,6 +553,8 @@ async function maybePrefetchVideoInfo(results) {
     const cfgRes = await fetch('/api/site-settings', { cache: 'no-store' });
     const cfg = await cfgRes.json().catch(() => ({}));
     if (cfg && cfg.bandwidth_mode === 'limited') return;
+    // v1.29 緊急帯域保護モードのときはプリフェッチも止まる。
+    if (cfg && cfg.emergency === true) return;
     _prefetchDone = true;
     const ids = results.slice(0, role === 'owner' ? 5 : 1).map(r => r.videoId).filter(Boolean);
     ids.forEach(id => {

@@ -437,13 +437,20 @@ function initDownloadBtn(videoId, meta) {
 
     // v1.18 VIP 区別化：Free はダウンロード禁止。ボタンは表示するが、
     // 押したときはアップグレード案内を出す（形式一覧は出さない）。
+    // v1.29: 緊急帯域保護モードのときは free のダウンロードは止まる旨を伝える。
     if (dlStatus && dlStatus.role === 'free') {
       const box = document.createElement('div');
       box.className = 'dl-upgrade-box';
-      box.innerHTML = `
-        <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
-        <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日5回までダウンロードできます。</div>
-        <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
+      if (dlStatus.emergency === true) {
+        box.innerHTML = `
+          <div class="dl-upgrade-title">今はダウンロードできません</div>
+          <div class="dl-upgrade-text">緊急帯域保護モード中のため、今はダウンロードできません。しばらく経ってからもう一度お試しください。</div>`;
+      } else {
+        box.innerHTML = `
+          <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
+          <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日5回までダウンロードできます。</div>
+          <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
+      }
       body.appendChild(box);
       return;
     }

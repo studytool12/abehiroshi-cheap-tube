@@ -598,6 +598,12 @@ function initOwnerPanel() {
 
   const showBwMessage = (text) => { if (bwMessage) bwMessage.textContent = text; };
 
+  // 緊急帯域保護モード（v1.29）：オン／オフを owner が設定する。
+  const emEnabled = document.getElementById('ownerEmergencyEnabled');
+  const emSaveBtn = document.getElementById('ownerEmergencySaveBtn');
+  const emMessage = document.getElementById('ownerEmergencyMessage');
+  const showEmMessage = (text) => { if (emMessage) emMessage.textContent = text; };
+
   // お知らせバナー（v1.26）：文面と表示／非表示を owner が設定する。
   const annInput = document.getElementById('ownerAnnouncementInput');
   const annEnabled = document.getElementById('ownerAnnouncementEnabled');
@@ -628,6 +634,8 @@ function initOwnerPanel() {
         const data = await res.json();
         markBandwidthMode(data.bandwidth_mode || 'normal');
         markThumbQuality(data.thumb_quality || 'standard');
+        // 緊急帯域保護モード（v1.29）
+        if (emEnabled) emEnabled.checked = data.emergency === true;
         const ann = data.announcement || {};
         if (annInput) annInput.value = ann.text || '';
         if (annEnabled) annEnabled.checked = ann.enabled === true;
@@ -926,6 +934,31 @@ function initOwnerPanel() {
       showPrioMessage('認証サーバーに接続できませんでした');
     } finally {
       prioSaveBtn.disabled = false;
+    }
+  });
+
+  // 緊急帯域保護モード（v1.29）：オン／オフを owner が切り替える。
+  if (emSaveBtn) emSaveBtn.addEventListener('click', async () => {
+    const enabled = !!(emEnabled && emEnabled.checked);
+    emSaveBtn.disabled = true;
+    showEmMessage('保存中…');
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emergency: enabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        showEmMessage(enabled ? '緊急帯域保護モードをオンにしました（全員が最低画質になり、free のダウンロードと先読みが止まります）' : '緊急帯域保護モードをオフにしました');
+      } else {
+        showEmMessage(data.message || '保存に失敗しました');
+      }
+    } catch (_e) {
+      showEmMessage('認証サーバーに接続できませんでした');
+    } finally {
+      emSaveBtn.disabled = false;
     }
   });
 

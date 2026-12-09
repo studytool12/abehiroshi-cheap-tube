@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.28"
+APP_VERSION = "1.29"
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
@@ -163,7 +163,7 @@ def _clean_search_priority(raw) -> list:
 
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
-    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY)}
+    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -182,6 +182,8 @@ async def get_site_settings() -> dict:
                 "thumb_quality": data.get("thumb_quality") or "standard",
                 "announcement": _clean_announcement(data.get("announcement")),
                 "search_priority": _clean_search_priority(data.get("search_priority")),
+                # v1.29 緊急帯域保護モード：on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止。
+                "emergency": data.get("emergency") is True,
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"
@@ -197,6 +199,12 @@ async def get_site_settings() -> dict:
     except Exception:
         pass
     return _site_settings_cache["value"] or defaults
+
+
+async def is_emergency() -> bool:
+    """緊急帯域保護モードが on かどうか。取得失敗時は off（通常通り）。"""
+    settings = await get_site_settings()
+    return settings.get("emergency") is True
 
 
 async def get_bandwidth_mode() -> str:

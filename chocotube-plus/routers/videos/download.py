@@ -22,6 +22,11 @@ _DL_LIMIT_MESSAGE = (
     "今日のダウンロード回数を使い切りました（1日5回まで）。"
     "明日またお試しください。"
 )
+# v1.29 緊急帯域保護モード：free のダウンロードは止まる。
+_DL_EMERGENCY_MESSAGE = (
+    "緊急帯域保護モード中のため、今はダウンロードできません。"
+    "しばらく経ってからもう一度お試しください。"
+)
 
 
 async def _worker_dl_consume(token: str) -> tuple[bool, dict]:
@@ -62,8 +67,9 @@ async def api_dl_status(request: Request):
     """今日のダウンロード権限と残り回数を返す（画面表示用）。
     Free は limit 0、owner は unlimited。"""
     role = await _role_of(request)
+    emergency = await core.is_emergency()
     if role == "owner":
-        return {"ok": True, "role": "owner", "unlimited": True, "used": 0, "remaining": None, "limit": None}
+        return {"ok": True, "role": "owner", "unlimited": True, "used": 0, "remaining": None, "limit": None, "emergency": emergency}
     if role == "vip":
         token = request.cookies.get(VIP_COOKIE_NAME) or ""
         data = await _worker_dl_status(token)
@@ -73,8 +79,9 @@ async def api_dl_status(request: Request):
             "used": data.get("used", 0),
             "remaining": data.get("remaining", 0),
             "limit": data.get("limit", 3),
+            "emergency": emergency,
         }
-    return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0}
+    return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0, "emergency": emergency}
 
 
 async def _worker_view_consume(ip: str) -> dict | None:
@@ -186,6 +193,13 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
     if not is_thumbnail:
         role = await _role_of(request)
         if role is None:
+            # v1.29: 緊急帯域保護モードのときは free のダウンロードは止まる
+            # （普段から free は VIP 専用のため止まっているが、理由を分けて伝える）。
+            if await core.is_emergency():
+                return JSONResponse(
+                    {"error": "download_emergency", "message": _DL_EMERGENCY_MESSAGE},
+                    status_code=403,
+                )
             return JSONResponse(
                 {"error": "download_requires_vip", "message": _DL_UPGRADE_MESSAGE},
                 status_code=403,

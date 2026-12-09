@@ -1056,7 +1056,7 @@ async function handleSetPassphrase(request, env) {
   return jsonResponse({ ok: true, role: body.role, revoked: deleted });
 }
 
-/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}, search_priority:["self","worker","piped"]}。 */
+/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}, search_priority:["self","worker","piped"], emergency:false}。 */
 const SEARCH_BACKENDS = ["self", "worker", "piped"];
 const DEFAULT_SEARCH_PRIORITY = ["self", "worker", "piped"];
 
@@ -1071,7 +1071,7 @@ function cleanSearchPriority(raw) {
 }
 
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY] };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false };
   try {
     const raw = await env.ABE_CONFIG.get("site_config");
     if (!raw) return defaults;
@@ -1093,6 +1093,8 @@ async function readSiteConfig(env) {
           ? { text: ann.text, enabled: ann.enabled === true }
           : { text: "", enabled: false },
       search_priority: cleanSearchPriority(parsed.search_priority),
+      // v1.29 緊急帯域保護モード：on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止。
+      emergency: parsed.emergency === true,
     };
   } catch (_e) {
     return defaults;
@@ -1105,8 +1107,8 @@ async function writeSiteConfig(env, cfg) {
 
 /**
  * GET /api/site-settings（公開）
- * { ok, bandwidth_mode, wallpaper, thumb_quality, announcement, search_priority, total_access } を返す。
- * 帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・累計アクセス数は全員が読むものなので認証なし。
+ * { ok, bandwidth_mode, wallpaper, thumb_quality, announcement, search_priority, emergency, total_access } を返す。
+ * 帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・緊急帯域保護モード・累計アクセス数は全員が読むものなので認証なし。
  */
 async function handleSiteSettings(env) {
   const cfg = await readSiteConfig(env);
@@ -1120,6 +1122,7 @@ async function handleSiteSettings(env) {
     thumb_quality: cfg.thumb_quality,
     announcement: cfg.announcement,
     search_priority: cfg.search_priority,
+    emergency: cfg.emergency,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -1135,8 +1138,10 @@ async function handleSiteSettings(env) {
  *                   "thumb_quality": "high"|"standard"|"economy"（省略可）,
  *                   "announcement": null | {text:"...", enabled:true|false}（省略可）,
  *                   "search_priority": ["self","worker","piped"] の並べ替え（省略可。
- *                     3つとも1回ずつ、重複なし。検索で使う API の優先順位） }
- * 帯域モード・固定壁紙・サムネイル画質・お知らせバナー・検索APIの優先順位を変更する。変更した項目だけを更新する。
+ *                     3つとも1回ずつ、重複なし。検索で使う API の優先順位）,
+ *                   "emergency": true|false（省略可。緊急帯域保護モード。
+ *                     on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止） }
+ * 帯域モード・固定壁紙・サムネイル画質・お知らせバナー・検索APIの優先順位・緊急帯域保護モードを変更する。変更した項目だけを更新する。
  * お知らせバナーの文面は200文字まで。null を送ると文面を空にして非表示に戻す。
  */
 async function handleOwnerSiteConfig(request, env) {
@@ -1207,8 +1212,14 @@ async function handleOwnerSiteConfig(request, env) {
     }
     cfg.search_priority = [...prio];
   }
+  if (body.emergency !== undefined) {
+    if (body.emergency !== true && body.emergency !== false) {
+      return jsonResponse({ ok: false, error: "invalid_emergency" }, 400);
+    }
+    cfg.emergency = body.emergency;
+  }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency });
 }
 
 /**
