@@ -94,6 +94,8 @@ function applyHQStream(restoreTime, autoplay) {
 
   status.textContent = '';
   status.className = 'hq-status';
+  // v1.41: HQの映像・音声の選択をサマリー行に反映する。
+  if (typeof updateStreamSummary === 'function') updateStreamSummary();
 }
 
 function initHQMode(streamData) {

@@ -254,6 +254,9 @@ function setupQualities(formatStreams) {
     if (prevMode === 'video') player.muted = true;
     if (wasPlaying) player.play().catch(() => {});
     const label = fmt.qualityLabel || fmt.quality || '?';
+    const container = (fmt.container || '').toLowerCase();
+    // v1.41: サマリー行用に現在のストリーム（画質＋形式）を覚えておく。
+    window._currentStreamLabel = container ? `${label} [${container}]` : label;
     if (vcQualOpts) vcQualOpts.querySelectorAll('.vctrls-dd-opt').forEach(btn => {
       btn.classList.toggle('active', btn.dataset.url === fmt.url);
     });
@@ -269,17 +272,22 @@ function setupQualities(formatStreams) {
       if (vcQualBtn) vcQualBtn.textContent = label;
     }
     document.querySelectorAll('.vctrls-dd-wrap.dd-open').forEach(w => w.classList.remove('dd-open'));
+    if (typeof updateStreamSummary === 'function') updateStreamSummary();
   }
 
   sorted.forEach(fmt => {
     const label = fmt.qualityLabel || fmt.quality || '?';
+    // v1.41: 画質だけでなく形式（コンテナ）も表示して見やすくする。
+    const container = (fmt.container || '').toLowerCase();
+    const dispLabel = container ? `${label} [${container}]` : label;
 
     // Quality buttons only go in the overlay dropdown, not the panel
     // (the panel shows mode buttons: 通常 / 音声のみ / 映像のみ)
     if (vcQualOpts) {
       const opt = document.createElement('button');
       opt.className = 'vctrls-dd-opt';
-      opt.textContent = label;
+      opt.textContent = dispLabel;
+      opt.title = dispLabel;
       opt.dataset.url = fmt.url;
       opt.addEventListener('click', () => setQuality(fmt));
       vcQualOpts.appendChild(opt);
@@ -295,5 +303,53 @@ function setupQualities(formatStreams) {
     }
   } catch {}
   return sorted[0];
+}
+
+// v1.41: 現在のストリーム選択（モード・取得元・画質・形式）を
+// プレイヤー下のサマリー行にひと目で分かる形で出す。
+// 各モードの表示は DOM の今の状態から読むだけ（新しい状態は持たない）。
+function updateStreamSummary() {
+  const el = document.getElementById('streamSummary');
+  if (!el) return;
+  const modeBtn = document.querySelector('.pc-mode-btn.active');
+  const mode = modeBtn ? modeBtn.textContent.trim() : '';
+  const srcLabel = document.getElementById('streamSrcLabel');
+  const src = srcLabel ? srcLabel.textContent.trim() : '';
+  let detail = '';
+  if (modeBtn && modeBtn.id === 'modeHQ') {
+    const vs = document.getElementById('hqVideoSelect');
+    const as = document.getElementById('hqAudioSelect');
+    const v = vs && vs.selectedOptions.length ? vs.selectedOptions[0].textContent.trim() : '';
+    const a = as && as.selectedOptions.length ? as.selectedOptions[0].textContent.trim() : '';
+    detail = [v ? `映像 ${v}` : '', a ? `音声 ${a}` : ''].filter(Boolean).join(' / ') || '読み込み中...';
+  } else if (modeBtn && modeBtn.id === 'modeEdu') {
+    const es = document.getElementById('eduParamSelect');
+    const p = es && es.selectedOptions.length ? es.selectedOptions[0].textContent.trim() : '';
+    detail = p ? `パラメータ： ${p}` : '埋め込み再生';
+  } else if (modeBtn && modeBtn.id === 'modeNocookie') {
+    detail = '埋め込み再生（YouTube）';
+  } else if (modeBtn && modeBtn.id === 'modePiped') {
+    detail = 'Piped再生（音付き360p）';
+  } else {
+    // ストリームモード：形式（通常／音声のみ／映像のみ）＋画質［形式］
+    const trackBtn = document.querySelector('#qualityBtns .quality-btn-track.active');
+    const track = trackBtn ? trackBtn.textContent.trim() : '通常';
+    let qual = window._currentStreamLabel || '';
+    if (!qual) {
+      const qb = document.getElementById('vcQualBtn');
+      qual = qb ? qb.textContent.trim() : '';
+    }
+    if (track === '音声のみ') {
+      const ab = document.querySelector('#audioTrackBtns .quality-btn.active');
+      detail = `音声のみ${ab ? ` ・ ${ab.textContent.trim()}` : ''}`;
+    } else if (track === '映像のみ') {
+      const vb = document.querySelector('#videoTrackBtns .quality-btn.active');
+      detail = `映像のみ${vb ? ` ・ ${vb.textContent.trim()}` : ''}`;
+    } else {
+      detail = qual && qual !== '画質' ? qual : '読み込み中...';
+    }
+  }
+  const parts = [mode, src, detail].filter(Boolean);
+  el.textContent = parts.join(' ・ ');
 }
 

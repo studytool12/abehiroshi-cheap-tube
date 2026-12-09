@@ -132,6 +132,41 @@ function setupPlayer(streamData, videoId, instanceUrl) {
     initHQMode(streamData);
   }
   setupStreamOnlyBtns();
+  initBackgroundPlayback(player, streamData);
+}
+
+let _bgPlaybackInit = false;
+function initBackgroundPlayback(player, streamData) {
+  // v1.53: バックグラウンド再生。MediaSession でロック画面・通知領域からの
+  // 操作に対応し、タブが隠れても音声を止めない（video と HQ音声の両方）。
+  // iOS は画面オフでの音声継続が制限されるため、PiP ボタンが iOS での
+  // 継続手段になる（画面オフの完全な継続は iOS の制約で「保留」）。
+  if ('mediaSession' in navigator) {
+    try {
+      const title = (streamData && streamData.title) || document.title || 'abehiroshi-cheap';
+      navigator.mediaSession.metadata = new MediaMetadata({ title: title, artist: 'abehiroshi-cheap', album: 'abehiroshi-cheap' });
+      navigator.mediaSession.setActionHandler('play', () => player.play().catch(() => {}));
+      navigator.mediaSession.setActionHandler('pause', () => player.pause());
+      navigator.mediaSession.setActionHandler('previoustrack', () => { player.currentTime = Math.max(0, player.currentTime - 10); });
+      navigator.mediaSession.setActionHandler('nexttrack', () => { player.currentTime = Math.min(player.duration || 0, player.currentTime + 10); });
+    } catch (e) {}
+  }
+  if (_bgPlaybackInit) return;
+  _bgPlaybackInit = true;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return;
+    // タブが隠れたときに再生中なら、そのまま音声を続ける。ブラウザが
+    // 勝手に止めた場合は再生し直す（video・HQ音声の両方）。
+    const els = [player, document.getElementById('hqAudio')];
+    let playing = false;
+    for (const el of els) {
+      if (el && !el.paused && !el.ended) {
+        playing = true;
+        el.play().catch(() => {});
+      }
+    }
+    if (playing && typeof _gestureToast === 'function') _gestureToast('バックグラウンド再生中');
+  });
 }
 
 function formatDescription(rawHtml, rawText) {

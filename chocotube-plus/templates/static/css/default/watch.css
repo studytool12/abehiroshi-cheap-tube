@@ -650,6 +650,67 @@ body.page-watch .pc-label {
   white-space: nowrap;
 }
 
+/* v1.41: 現在のストリーム選択のサマリー行（モード・取得元・画質・形式） */
+body.page-watch .stream-summary-row {
+  border-top: 1px solid var(--border);
+  padding-top: 0.4rem;
+  margin-top: 0.4rem;
+  min-height: 1.4rem;
+}
+body.page-watch .stream-summary-label {
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+body.page-watch .stream-summary-text {
+  font-size: 0.78rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* v1.41: 埋め込みモード（nocookie/edu）用の全画面ボタン。
+   自前の操作バーが隠れるモードのときだけ出す。 */
+body.page-watch .iframe-fs-btn {
+  display: none;
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 21;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  color: #fff;
+  cursor: pointer;
+}
+body.page-watch .iframe-fs-btn:hover { background: rgba(0, 0, 0, 0.75); }
+body.page-watch .player-wrap.iframe-mode .iframe-fs-btn { display: flex; }
+
+/* v1.41: 全画面が使えない環境への案内（iPhoneの埋め込み等） */
+body.page-watch .fs-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 22;
+  max-width: 90%;
+  background: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 0.78rem;
+  line-height: 1.5;
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+body.page-watch .fs-hint[hidden] { display: none; }
+
 /* Stream source grouped button */
 body.page-watch .pc-stream-group {
   display: inline-flex;

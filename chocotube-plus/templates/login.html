@@ -283,11 +283,12 @@
     .modal-overlay.open { display: flex; }
     .modal-card {
       width: min(450px, 100%);
-      border: 1px solid #e3e6ea;
+      border: 1px solid #dadce0;
       background: #fff;
       padding: 36px 40px 30px;
-      border-radius: 20px;
-      box-shadow: 0 16px 48px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.08);
+      /* Google の現行サインイン画面風：角丸28pxのカード＋薄い境界線 */
+      border-radius: 28px;
+      box-shadow: 0 1px 3px rgba(60,64,67,.3), 0 4px 12px rgba(60,64,67,.15);
       position: relative;
       text-align: center;
     }
@@ -328,18 +329,62 @@
       text-align: left;
     }
     .login-error.show { display: block; }
+    /* 入力欄：Google の現行サインイン風に角丸4px＋フローティングラベル。
+       ラベルは placeholder=" " の有無で上下する（CSS のみ）。 */
+    .field-wrap { position: relative; margin-bottom: 8px; text-align: left; }
     .field-input {
       width: 100%;
       padding: 13px 15px;
       border: 1px solid #80868b;
-      border-radius: 10px;
+      border-radius: 4px;
       font-size: 16px;
       font-family: inherit;
-      margin-bottom: 8px;
+      margin-bottom: 0;
       text-align: left;
       transition: border-color .15s ease, box-shadow .15s ease;
     }
     .field-input:focus { outline: none; border: 2px solid #1a73e8; padding: 12px 14px; box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.12); }
+    .field-label {
+      position: absolute;
+      left: 15px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: #80868b;
+      font-size: 16px;
+      pointer-events: none;
+      background: #fff;
+      padding: 0 4px;
+      transition: top .15s ease, font-size .15s ease, color .15s ease;
+    }
+    .field-input:focus + .field-label,
+    .field-input:not(:placeholder-shown) + .field-label {
+      top: 0;
+      font-size: 12px;
+      color: #1a73e8;
+    }
+    .login-showpw {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 14px;
+      color: #202124;
+      margin: 12px 0 24px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .login-showpw input { width: 16px; height: 16px; accent-color: #1a73e8; cursor: pointer; }
+    .login-modal-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid #e8eaed;
+      font-size: 12px;
+      color: #5f6368;
+    }
+    .login-modal-footer a { color: #5f6368; margin-left: 16px; }
+    .login-modal-footer a:first-child { margin-left: 0; }
     .login-forgot {
       display: block;
       text-align: left;
@@ -382,7 +427,7 @@
     @media (max-width: 600px) {
       .topbar-left { display: none; }
       .portal { padding-top: 8vh; }
-      .modal-card { padding: 28px 24px 24px; border-radius: 16px; }
+      .modal-card { padding: 28px 24px 24px; border-radius: 28px; }
       .googla-logo { margin-bottom: 26px; }
     }
   </style>
@@ -468,13 +513,25 @@
       <div class="login-error" id="loginError"><span id="loginErrorText">パスワードが正しくありません</span></div>
 
       <form id="loginForm" autocomplete="off">
-        <input class="field-input" type="password" id="password" name="password" placeholder="パスワードを入力" autocomplete="off" />
+        <div class="field-wrap">
+          <input class="field-input" type="password" id="password" name="password" placeholder=" " autocomplete="off" />
+          <label class="field-label" for="password">パスワード</label>
+        </div>
+        <label class="login-showpw"><input type="checkbox" id="showPassword" /> パスワードを表示する</label>
         <span class="login-forgot" id="loginForgot">パスワードをお忘れの場合</span>
         <div class="login-actions">
           <button type="button" class="login-create" id="loginCreate">アカウントを作成</button>
-          <button type="submit" class="login-btn" id="loginBtn">ログイン</button>
+          <button type="submit" class="login-btn" id="loginBtn">次へ</button>
         </div>
       </form>
+      <div class="login-modal-footer">
+        <span>日本語</span>
+        <span>
+          <a href="https://support.google.com/" target="_blank" rel="noopener">ヘルプ</a>
+          <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">プライバシー</a>
+          <a href="https://policies.google.com/terms" target="_blank" rel="noopener">規約</a>
+        </span>
+      </div>
     </div>
   </div>
 
@@ -591,7 +648,7 @@
     errorBox.classList.remove('show');
     pwInput.value = '';
     btn.disabled = false;
-    btn.textContent = 'ログイン';
+    btn.textContent = '次へ';
     setTimeout(function() { pwInput.focus(); }, 50);
   }
   function closeModal() {
@@ -606,6 +663,15 @@
   document.addEventListener('keydown', function(e) {
     if (e.key === 'Escape') closeModal();
   });
+
+  /* ---- パスワード表示の切り替え（Google のサインイン画面風） ---- */
+  var showPw = document.getElementById('showPassword');
+  if (showPw) {
+    showPw.addEventListener('change', function() {
+      pwInput.type = showPw.checked ? 'text' : 'password';
+      pwInput.focus();
+    });
+  }
 
   var forgotEl = document.getElementById('loginForgot');
   if (forgotEl) {
@@ -644,14 +710,14 @@
         window.location.href = r.data.redirect || '/';
       } else {
         btn.disabled = false;
-        btn.textContent = 'ログイン';
+        btn.textContent = '次へ';
         errorText.textContent = r.data.message || 'パスワードが正しくありません';
         errorBox.classList.add('show');
       }
     })
     .catch(function() {
       btn.disabled = false;
-      btn.textContent = 'ログイン';
+      btn.textContent = '次へ';
       errorText.textContent = 'ネットワークエラーが発生しました';
       errorBox.classList.add('show');
     });

@@ -1,0 +1,441 @@
+"""v1.47 サイト内Webブラウジング機能（CroxyProxy風・自作）。
+
+/browse ページで URL を入力すると、サーバー側（Render）がそのページを
+取得し、リンク・フォーム・画像・CSS の参照をプロキシ経由に書き換えて
+表示する。次のリンクを踏んでもサイト内のプロキシに留まる。
+CroxyProxy はクローズドソースのため移植ではなく自作（FastAPI＋httpx）。
+
+制限（帯域保護のため owner／VIP のみ。free は対象外）：
+- 取得サイズ上限：HTML 2MB・その他 5MB。超えたら 413。
+- 同時取得は全体で 3 件まで。1IP あたり 10 分に 20 件まで。
+- 取得できないサイト・表示が崩れるサイトはある前提（第1段階）。
+- Cookie・JS の書き換えは第2段階（今回は未対応＝「保留」）。
+  ログインが必要なページや JS で動的に読み込む内容は表示できない。
+- 取得先の Cookie は保存しない・送らない。SSRF 対策でプライベートIP・
+  自サイトへの取得は拒否する。
+"""
+import asyncio
+import html as html_lib
+import ipaddress
+import re
+import socket
+import time
+from html.parser import HTMLParser
+from urllib.parse import quote, urljoin, urlparse
+
+import httpx
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+import core
+from core import templates
+from routers.vip import is_vip
+
+router = APIRouter()
+
+# 取得サイズ上限（Render の帯域を食うため小さめに）。
+_BROWSE_HTML_MAX_BYTES = 2 * 1024 * 1024
+_BROWSE_ASSET_MAX_BYTES = 5 * 1024 * 1024
+_BROWSE_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
+# 同時取得は全体で 3 件まで。
+_BROWSE_SEMAPHORE = asyncio.Semaphore(3)
+# 1IP あたり 10 分に 20 件まで。
+_BROWSE_RATE_WINDOW_SECONDS = 10 * 60
+_BROWSE_RATE_MAX = 20
+_browse_rate: dict[str, tuple[int, float]] = {}
+
+# 自サイトへの取得（ループ防止）と危険なホストを拒否する。
+_BLOCKED_HOSTS = {"localhost", "metadata.google.internal"}
+
+
+def _client_ip(request: Request) -> str:
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    return (request.client.host if request.client else None) or "unknown"
+
+
+def _rate_limited(ip: str) -> bool:
+    now = time.time()
+    entry = _browse_rate.get(ip)
+    if not entry or now - entry[1] > _BROWSE_RATE_WINDOW_SECONDS:
+        _browse_rate[ip] = (1, now)
+        return False
+    count, first_at = entry
+    if count >= _BROWSE_RATE_MAX:
+        return True
+    _browse_rate[ip] = (count + 1, first_at)
+    return False
+
+
+# SSRF対策で拒否するアドレス範囲（RFC1918・ループバック・リンクローカル等）。
+# 198.18.0.0/15（ベンチマーク用）は含めない：VMのDNSは全ホストをこの
+# レンジに解決する（出口プロキシ経由）ため、含めると全サイトが開けなくなる。
+_BLOCKED_NETWORKS = [
+    ipaddress.ip_network("0.0.0.0/8"),
+    ipaddress.ip_network("10.0.0.0/8"),
+    ipaddress.ip_network("100.64.0.0/10"),
+    ipaddress.ip_network("127.0.0.0/8"),
+    ipaddress.ip_network("169.254.0.0/16"),
+    ipaddress.ip_network("172.16.0.0/12"),
+    ipaddress.ip_network("192.0.0.0/24"),
+    ipaddress.ip_network("192.0.2.0/24"),
+    ipaddress.ip_network("192.168.0.0/16"),
+    ipaddress.ip_network("198.51.100.0/24"),
+    ipaddress.ip_network("203.0.113.0/24"),
+    ipaddress.ip_network("224.0.0.0/4"),
+    ipaddress.ip_network("240.0.0.0/4"),
+    ipaddress.ip_network("255.255.255.255/32"),
+    ipaddress.ip_network("::1/128"),
+    ipaddress.ip_network("::/128"),
+    ipaddress.ip_network("fc00::/7"),
+    ipaddress.ip_network("fe80::/10"),
+]
+
+
+def _is_private_ip(host: str) -> bool:
+    """IPリテラルまたは解決後のアドレスがブロック対象の範囲内か。"""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(ip in net for net in _BLOCKED_NETWORKS)
+
+
+async def _host_is_safe(host: str) -> bool:
+    """ホスト名が安全（公開IPだけを指す）か。DNS解決結果も確認する。"""
+    if not host or host.lower() in _BLOCKED_HOSTS:
+        return False
+    if _is_private_ip(host):
+        return False
+    try:
+        infos = await asyncio.to_thread(socket.getaddrinfo, host, None)
+    except Exception:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        if _is_private_ip(addr):
+            return False
+    return True
+
+
+def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str | None]:
+    """入力URLを正規化する。ダメなら (None, 理由) を返す。"""
+    raw = (raw or "").strip()
+    if not raw:
+        return None, "URLを入力してください"
+    if len(raw) > 2048:
+        return None, "URLが長すぎます"
+    if "://" not in raw:
+        raw = "https://" + raw
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return None, "URLの形式が正しくありません"
+    if parsed.scheme not in ("http", "https"):
+        return None, "http / https のURLだけ開けます"
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return None, "URLの形式が正しくありません"
+    if own_host and host == own_host.lower():
+        return None, "このサイト自体はプロキシ経由で開けません"
+    return raw, None
+
+
+async def _fetch_capped(url: str) -> tuple[int, str, bytes, str]:
+    """URLを取得し、サイズ上限つきで読む。
+    返すのは (status, content_type, body, 最終URL)。上限超過は 413 を投げる。"""
+    client = await core.get_client()
+    is_html = False
+    async with _BROWSE_SEMAPHORE:
+        async with client.stream(
+            "GET", url,
+            headers={"User-Agent": "Mozilla/5.0 (compatible; abehiroshi-cheap browse/1.0)"},
+            timeout=_BROWSE_TIMEOUT,
+            follow_redirects=True,
+        ) as resp:
+            content_type = resp.headers.get("content-type", "")
+            is_html = "text/html" in content_type.lower()
+            cap = _BROWSE_HTML_MAX_BYTES if is_html else _BROWSE_ASSET_MAX_BYTES
+            body = bytearray()
+            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                body += chunk
+                if len(body) > cap:
+                    raise _BrowseTooLarge(cap)
+            return resp.status_code, content_type, bytes(body), str(resp.url)
+
+
+class _BrowseTooLarge(Exception):
+    def __init__(self, cap: int):
+        self.cap = cap
+
+
+# ── URL書き換え ──────────────────────────────────────────────────────────────
+
+_NAV_ATTRS = {
+    "a": ("href",),
+    "form": ("action",),
+    "iframe": ("src",),
+}
+_ASSET_ATTRS = {
+    "img": ("src", "srcset"),
+    "script": ("src",),
+    "link": ("href",),
+    "source": ("src", "srcset"),
+    "video": ("src", "poster"),
+    "audio": ("src",),
+    "embed": ("src",),
+    "object": ("data",),
+    "track": ("src",),
+}
+_URL_RE = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.IGNORECASE)
+
+
+def _rewrite_url(ref: str, base: str, kind: str) -> str:
+    """参照URLをプロキシ経由URLに書き換える。書き換えないものは元のまま。"""
+    ref = (ref or "").strip()
+    if not ref or ref.startswith("#"):
+        return ref
+    low = ref.lower()
+    if low.startswith(("javascript:", "data:", "mailto:", "tel:", "blob:")):
+        return ref
+    if ref.startswith("/browse/"):
+        return ref
+    abs_url = urljoin(base, ref)
+    parsed = urlparse(abs_url)
+    if parsed.scheme not in ("http", "https"):
+        return ref
+    prefix = "/browse/go" if kind == "nav" else "/browse/res"
+    return f"{prefix}?u={quote(abs_url, safe='')}"
+
+
+def _rewrite_css_urls(css: str, base: str) -> str:
+    def _sub(m: re.Match) -> str:
+        url = m.group(2).strip()
+        if not url or url.lower().startswith("data:"):
+            return m.group(0)
+        return f"url({_rewrite_url(url, base, 'asset')})"
+    return _URL_RE.sub(_sub, css)
+
+
+def _rewrite_srcset(srcset: str, base: str) -> str:
+    parts = []
+    for item in srcset.split(","):
+        item = item.strip()
+        if not item:
+            continue
+        bits = item.split()
+        url = _rewrite_url(bits[0], base, "asset")
+        parts.append(" ".join([url] + bits[1:]))
+    return ", ".join(parts)
+
+
+class _BrowseRewriter(HTMLParser):
+    """取得したHTMLの参照をプロキシ経由に書き換える。"""
+
+    def __init__(self, base: str):
+        super().__init__(convert_charrefs=True)
+        self.base = base
+        self.out: list[str] = []
+        self._in_style = False
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        tag = tag.lower()
+        if tag == "base":
+            return  # base は除去する（書き換え済みの絶対URLで動かすため）
+        if tag == "style":
+            self._in_style = True
+        new_attrs = []
+        for name, value in attrs:
+            name = name.lower()
+            value = value if value is not None else ""
+            if tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
+                value = _rewrite_url(value, self.base, "nav")
+            elif tag in _ASSET_ATTRS and name in _ASSET_ATTRS[tag]:
+                value = _rewrite_srcset(value, self.base) if name == "srcset" else _rewrite_url(value, self.base, "asset")
+            elif name == "style":
+                value = _rewrite_css_urls(value, self.base)
+            if tag == "form" and name == "method":
+                value = "get"  # POST は未対応のため GET に寄せる（第2段階で検討）
+            new_attrs.append((name, value))
+        self.out.append(self._render_tag(tag, new_attrs, False))
+
+    def handle_startendtag(self, tag: str, attrs: list) -> None:
+        tag = tag.lower()
+        if tag == "base":
+            return
+        new_attrs = []
+        for name, value in attrs:
+            name = name.lower()
+            value = value if value is not None else ""
+            if tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
+                value = _rewrite_url(value, self.base, "nav")
+            elif tag in _ASSET_ATTRS and name in _ASSET_ATTRS[tag]:
+                value = _rewrite_srcset(value, self.base) if name == "srcset" else _rewrite_url(value, self.base, "asset")
+            elif name == "style":
+                value = _rewrite_css_urls(value, self.base)
+            new_attrs.append((name, value))
+        self.out.append(self._render_tag(tag, new_attrs, True))
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "style":
+            self._in_style = False
+        self.out.append(f"</{tag}>")
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            data = _rewrite_css_urls(data, self.base)
+        self.out.append(data)
+
+    def handle_comment(self, data: str) -> None:
+        self.out.append(f"<!--{data}-->")
+
+    def handle_decl(self, decl: str) -> None:
+        self.out.append(f"<!{decl}>")
+
+    def handle_pi(self, data: str) -> None:
+        self.out.append(f"<?{data}>")
+
+    @staticmethod
+    def _render_tag(tag: str, attrs: list, self_closing: bool) -> str:
+        parts = [f"<{tag}"]
+        for name, value in attrs:
+            parts.append(f' {name}="{html_lib.escape(value, quote=True)}"')
+        parts.append(" />" if self_closing else ">")
+        return "".join(parts)
+
+    def result(self) -> str:
+        return "".join(self.out)
+
+
+def _inject_bar(html_text: str, target_url: str) -> str:
+    """ページ先頭にプロキシ経由であることの案内バーを入れる。"""
+    bar = (
+        '<div style="position:sticky;top:0;z-index:2147483647;'
+        'background:#0e7490;color:#fff;font:13px/1.5 sans-serif;'
+        'padding:6px 12px;display:flex;gap:10px;align-items:center;">'
+        '<span>プロキシ経由で表示中</span>'
+        f'<span style="opacity:.8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{html_lib.escape(target_url)}</span>'
+        '<a href="/browse" style="color:#fff;margin-left:auto;white-space:nowrap;">ブラウジングに戻る</a>'
+        "</div>"
+    )
+    m = re.search(r"<body[^>]*>", html_text, re.IGNORECASE)
+    if m:
+        pos = m.end()
+        return html_text[:pos] + bar + html_text[pos:]
+    return bar + html_text
+
+
+def _error_page(message: str) -> str:
+    return (
+        "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\">"
+        "<title>開けませんでした — ブラウジング</title></head>"
+        "<body style=\"font-family:sans-serif;max-width:640px;margin:40px auto;padding:0 16px;\">"
+        f"<h1 style=\"font-size:1.1rem;\">ページを開けませんでした</h1><p>{html_lib.escape(message)}</p>"
+        "<p><a href=\"/browse\">ブラウジングに戻る</a></p></body></html>"
+    )
+
+
+async def _require_browse(request: Request) -> str | None:
+    """owner／VIP だけが使える。free なら理由を返す（None なら利用可）。"""
+    if not await is_vip(request):
+        return "ブラウジングはVIP・owner専用です。設定のVIPタブから合言葉でアップグレードしてください。"
+    if _rate_limited(_client_ip(request)):
+        return "しばらく時間をおいてからもう一度お試しください"
+    return None
+
+
+@router.get("/browse")
+async def browse_page(request: Request):
+    locked = not await is_vip(request)
+    return templates.TemplateResponse(
+        request, "browse.html", {"active": "browse", "browse_locked": locked}
+    )
+
+
+@router.get("/browse/go")
+async def browse_go(request: Request, u: str = ""):
+    """ページを取得して書き換えて返す（owner／VIPのみ）。"""
+    denied = await _require_browse(request)
+    if denied:
+        return HTMLResponse(_error_page(denied), status_code=403)
+    target, err = _normalize_target(u, request.url.hostname)
+    if err:
+        return HTMLResponse(_error_page(err), status_code=400)
+    if not await _host_is_safe(urlparse(target).hostname or ""):
+        return HTMLResponse(_error_page("そのホストは開けません"), status_code=400)
+    try:
+        status, content_type, body, final_url = await _fetch_capped(target)
+    except _BrowseTooLarge as e:
+        return HTMLResponse(
+            _error_page(f"ページが大きすぎます（上限 {e.cap // 1024 // 1024}MB）"),
+            status_code=413,
+        )
+    except httpx.TimeoutException:
+        return HTMLResponse(_error_page("取得がタイムアウトしました"), status_code=504)
+    except Exception:
+        return HTMLResponse(_error_page("取得できませんでした"), status_code=502)
+    if status >= 400:
+        return HTMLResponse(
+            _error_page(f"取得先が {status} を返しました"), status_code=502
+        )
+    headers = {"Cache-Control": "no-store"}
+    if "text/html" in content_type.lower():
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            text = body.decode("utf-8", errors="replace")
+        rw = _BrowseRewriter(final_url)
+        try:
+            rw.feed(text)
+        except Exception:
+            return HTMLResponse(_error_page("ページの書き換えに失敗しました"), status_code=502)
+        return HTMLResponse(
+            _inject_bar(rw.result(), final_url),
+            headers={**headers, "Content-Type": "text/html; charset=utf-8"},
+        )
+    if "text/css" in content_type.lower():
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            text = body.decode("utf-8", errors="replace")
+        return Response(
+            _rewrite_css_urls(text, final_url),
+            media_type="text/css",
+            headers=headers,
+        )
+    return Response(body, media_type=content_type.split(";")[0] or "application/octet-stream", headers=headers)
+
+
+@router.get("/browse/res")
+async def browse_res(request: Request, u: str = ""):
+    """画像・CSS・JSなどの素材をプロキシ経由で返す（owner／VIPのみ）。"""
+    denied = await _require_browse(request)
+    if denied:
+        return JSONResponse({"ok": False, "error": "vip_required", "message": denied}, status_code=403)
+    target, err = _normalize_target(u, request.url.hostname)
+    if err:
+        return JSONResponse({"ok": False, "error": "invalid_url", "message": err}, status_code=400)
+    if not await _host_is_safe(urlparse(target).hostname or ""):
+        return JSONResponse({"ok": False, "error": "blocked_host"}, status_code=400)
+    try:
+        status, content_type, body, final_url = await _fetch_capped(target)
+    except _BrowseTooLarge:
+        return JSONResponse({"ok": False, "error": "too_large"}, status_code=413)
+    except httpx.TimeoutException:
+        return JSONResponse({"ok": False, "error": "timeout"}, status_code=504)
+    except Exception:
+        return JSONResponse({"ok": False, "error": "fetch_failed"}, status_code=502)
+    if status >= 400:
+        return JSONResponse({"ok": False, "error": "upstream_error", "status": status}, status_code=502)
+    headers = {"Cache-Control": "no-store"}
+    if "text/css" in content_type.lower():
+        try:
+            text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            text = body.decode("utf-8", errors="replace")
+        return Response(_rewrite_css_urls(text, final_url), media_type="text/css", headers=headers)
+    return Response(body, media_type=content_type.split(";")[0] or "application/octet-stream", headers=headers)

@@ -9,7 +9,7 @@
         <!-- Player -->
         <div class="player-wrap" id="playerWrap">
           <div class="player-skeleton" id="playerSkeleton"></div>
-          <video id="videoPlayer" class="video-player" preload="metadata" hidden></video>
+          <video id="videoPlayer" class="video-player" preload="metadata" playsinline hidden></video>
           <audio id="hqAudio" hidden></audio>
           <iframe id="nocookiePlayer" class="video-player nocookie-player" hidden allowfullscreen allow="autoplay; encrypted-media; picture-in-picture" src="about:blank"></iframe>
           <iframe id="eduPlayer" class="video-player nocookie-player" hidden allowfullscreen allow="autoplay; encrypted-media; picture-in-picture" src="about:blank"></iframe>
@@ -115,6 +115,14 @@
             </div>
           </div>
 
+          <!-- v1.41: 埋め込みモード（nocookie/edu）用の全画面ボタン。
+               埋め込みモードでは自前の操作バーが隠れるため、専用ボタンを出す。 -->
+          <button class="iframe-fs-btn" id="iframeFsBtn" title="フルスクリーン (F)">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
+          <!-- v1.41: 全画面が使えない環境（iPhoneの埋め込み等）への案内 -->
+          <div class="fs-hint" id="fsHint" hidden>このモードでは埋め込みプレイヤー右下の全画面ボタンを使ってください</div>
+
           <div class="player-error" id="playerError" hidden>
             <div class="player-error-icon">⚠️</div>
             <p id="playerErrorMsg">動画を再生できませんでした。</p>
@@ -190,9 +198,15 @@
             <span class="pc-alt-status" id="streamAltStatus"></span>
           </div>
 
+          <!-- v1.41: 現在のストリーム選択をひと目で分かるサマリー行 -->
+          <div class="pc-row stream-summary-row" id="streamSummaryRow">
+            <span class="stream-summary-label">現在のストリーム</span>
+            <span class="stream-summary-text" id="streamSummary">読み込み中...</span>
+          </div>
+
           <!-- Row 2: quality / HQ selectors -->
           <div class="pc-row pc-quality-row" id="qualityBar">
-            <span class="pc-label">画質</span>
+            <span class="pc-label">形式</span>
             <div class="quality-btns" id="qualityBtns">
               <span class="quality-loading" id="qualityLoading">読み込み中...</span>
             </div>
@@ -206,7 +220,7 @@
 
           <!-- Video track selector (stream video-only mode) -->
           <div class="pc-row pc-quality-row" id="videoTrackBar" hidden>
-            <span class="pc-label">画質</span>
+            <span class="pc-label">映像</span>
             <div class="quality-btns" id="videoTrackBtns"></div>
           </div>
 
@@ -221,7 +235,7 @@
           </div>
           <!-- Zernio quality bar (video-only) -->
           <div class="pc-row pc-quality-row" id="zernioQualBar" hidden>
-            <span class="pc-label">画質</span>
+            <span class="pc-label">Zernio 画質</span>
             <div class="quality-btns" id="zernioQualBtns">
               <button class="quality-btn" data-fid="8">144p</button>
               <button class="quality-btn" data-fid="1">240p</button>

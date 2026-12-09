@@ -202,7 +202,17 @@ import sys as _sys
 
 _YDL_CACHE: dict = {}
 _YDL_TTL = 1800  # 30分（署名URLの有効期限より十分短く取る）
+_YDL_CACHE_MAX = 200  # v1.50：上限なしだとメモリを食い潰すため200件で足切り
 _YDL_ID_RE = _re.compile(r"^[A-Za-z0-9_-]{6,20}$")
+
+
+def _cache_put_capped(cache: dict, key, value, max_n: int = 200) -> None:
+    """上限付きでキャッシュに入れる。超えたら一番古いものから消す。
+    値の [0] が保存時刻のタプル（_YDL_CACHE・_COMP_CACHE）用。"""
+    cache[key] = value
+    if len(cache) > max_n:
+        oldest = min(cache, key=lambda k: cache[k][0])
+        cache.pop(oldest, None)
 
 
 def _ydl_norm(d: dict) -> dict:
@@ -288,7 +298,7 @@ async def _ydl0(video_id: str):
         data = _ydl_norm(raw)
         if data["formatStreams"] or data["adaptiveFormats"]:
             data["title"] = raw.get("title", "")
-            _YDL_CACHE[video_id] = (now, data)
+            _cache_put_capped(_YDL_CACHE, video_id, (now, data), _YDL_CACHE_MAX)
             return data
     return JSONResponse({"error": "yt-dlp extraction failed"}, status_code=502)
 
@@ -309,6 +319,7 @@ _COMP_TARBALL_URL = "https://github.com/IV-org/invidious-companion/releases/down
 _COMP_PORT = 8282
 _COMP_SECRET = "".join(_secrets.choice(_string.ascii_letters + _string.digits) for _ in range(16))
 _COMP_CACHE: dict = {}
+_COMP_CACHE_MAX = 200  # v1.50：プレイヤーJSON全体を保持するため1件が大きい。200件で足切り
 _comp_proc = None
 _comp_lock = asyncio.Lock()
 # Optional external companions (e.g. the user's PCs over Tailscale Funnel /
@@ -405,7 +416,10 @@ async def _comp_player(video_id: str):
 async def _comp_player_ext_one(base_url: str, video_id: str):
     """One external companion host. Returns the player JSON, or None when
     unreachable. A freshly booted companion answers "starting" while its
-    PO token generates, so keep polling it until the per-host deadline."""
+    PO token generates, so keep polling it until the per-host deadline.
+    v1.49: connect/read timeouts are short (3s/10s) so a dead host is
+    dropped in ~9s instead of up to 60s; the poll loop still retries a
+    "starting" host until the 40s deadline."""
     client = await get_client()
     url = base_url + "/companion/youtubei/v1/player"
     headers = {"Authorization": f"Bearer {_COMP_EXT_SECRET}", "Content-Type": "application/json"}
@@ -414,7 +428,7 @@ async def _comp_player_ext_one(base_url: str, video_id: str):
     fails = 0
     while True:
         try:
-            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=httpx.Timeout(30.0))
+            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=httpx.Timeout(connect=3.0, read=10.0, write=5.0, pool=3.0))
             resp.raise_for_status()
             data = resp.json()
             fails = 0
@@ -484,7 +498,7 @@ async def _comp0(video_id: str, local: bool = False, request: Request = None):
     if not out["formatStreams"] and not out["adaptiveFormats"]:
         return JSONResponse({"error": "no streams"}, status_code=502)
     out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-    _COMP_CACHE[video_id] = (now, out)
+    _cache_put_capped(_COMP_CACHE, video_id, (now, out), _COMP_CACHE_MAX)
     return _limit_formats_for_role(out, role, emergency=await is_emergency())
 
 
@@ -935,8 +949,10 @@ async def api_video_info(video_id: str, nocache: bool = False):
             _VIDEOINFO_CACHE[video_id] = {"data": result, "time": time.time()}
             if not fut.done():
                 fut.set_result(result)
-            # v1.4: ブラウザ側にも60秒キャッシュさせ、同じ動画の再取得を減らす
-            return JSONResponse(result, headers={"Cache-Control": "private, max-age=60"})
+            # v1.55: 動画メタデータは public, max-age=300, s-maxage=3600
+            # （ユーザー指示の検索・動画メタデータ・サムネイル共通ルール）。
+            # 権限で中身が変わらないため public でよい。
+            return JSONResponse(result, headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
 
         if not fut.done():
             fut.set_exception(Exception("fetch failed"))
@@ -1598,6 +1614,11 @@ def _limit_formats_for_role(data: dict, role: str | None, emergency: bool = Fals
     return out
 
 
+# v1.51：/proxy/piped-stream の1リクエストあたり転送上限（64MB）。
+# HLSセグメントは通常数MBのため十分で、異常な長時間中継を防ぐ。
+_PIPED_STREAM_MAX_BYTES = 64 * 1024 * 1024
+
+
 def _is_piped_proxy_url_allowed(url: str) -> bool:
     from urllib.parse import urlparse
 
@@ -1646,6 +1667,13 @@ def _rewrite_hls_manifest(body: str, base_url: str) -> str:
 
 @router.get("/proxy/piped-stream")
 async def proxy_piped_stream(url: str, request: Request):
+    # v1.51：直接取得の可否を調査した結果、中継を残すことにした。
+    # Piped の HLS セグメントは piped-proxy.* / googlevideo.com 等から来るが、
+    # googlevideo は ACAO を返さず、piped-proxy は URL の有効期限が切れると
+    # 500 になるため、ブラウザ（hls.js の XHR）から直接取れる保証がない。
+    # oydcdn だけ ACAO:* を確認。直接化すると Chrome で再生が壊れる恐れが
+    # あるため、中継は残し、代わりに1リクエストの転送量と読取時間に上限を
+    # 付けて Render の帯域を抑える（セグメントは通常数MBのため 64MB で十分）。
     from fastapi.responses import PlainTextResponse, StreamingResponse
 
     if not _is_piped_proxy_url_allowed(url):
@@ -1657,7 +1685,7 @@ async def proxy_piped_stream(url: str, request: Request):
         req_headers["Range"] = range_val
 
     cl = httpx.AsyncClient(
-        timeout=httpx.Timeout(connect=10.0, read=90.0, write=10.0, pool=5.0),
+        timeout=httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=5.0),
         follow_redirects=True,
     )
     is_manifest = ".m3u8" in url or "/manifest/hls_" in url
@@ -1695,8 +1723,13 @@ async def proxy_piped_stream(url: str, request: Request):
         fwd["accept-ranges"] = "bytes"
 
     async def _gen():
+        # v1.51：1リクエストの転送量に上限（64MB）。超えたら打ち切る。
+        sent = 0
         try:
             async for chunk in resp.aiter_bytes(65536):
+                sent += len(chunk)
+                if sent > _PIPED_STREAM_MAX_BYTES:
+                    break
                 yield chunk
         finally:
             await resp.aclose()

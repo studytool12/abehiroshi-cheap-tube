@@ -9,7 +9,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import RedirectResponse
 
 import core
-from routers import health, owner, pages, static, vip
+from routers import browse, health, owner, pages, static, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
 from routers.tool import youtube as tool_youtube
@@ -82,6 +82,7 @@ app.include_router(search.router)
 app.include_router(download.router)
 app.include_router(static.router)
 app.include_router(pages.router)
+app.include_router(browse.router)
 app.include_router(vip.router)
 app.include_router(owner.router)
 app.include_router(health.router)
@@ -159,8 +160,95 @@ class BandwidthMiddleware(BaseHTTPMiddleware):
         return response
 
 
+import anyio
+import brotli
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, IdentityResponder
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+
+class _BrotliResponder(IdentityResponder):
+    """GZipResponder の brotli 版。IdentityResponder の送出ロジックを流用し、
+    圧縮だけ brotli にする。Content-Encoding 付きの応答は素通しする。"""
+
+    content_encoding = "br"
+
+    def __init__(self, app: ASGIApp, minimum_size: int, *, exclude_content_types=DEFAULT_EXCLUDED_CONTENT_TYPES):
+        super().__init__(app, minimum_size, exclude_content_types=exclude_content_types)
+        self._compressor = None
+
+    async def apply_compression(self, body: bytes, *, more_body: bool) -> bytes:
+        if len(body) >= 128 * 1024:
+            return await anyio.to_thread.run_sync(self._compress_body, body, more_body)
+        return self._compress_body(body, more_body)
+
+    def _compress_body(self, body: bytes, more_body: bool) -> bytes:
+        if self._compressor is None:
+            self._compressor = brotli.Compressor(quality=5)
+        if more_body:
+            return self._compressor.process(body) + self._compressor.flush()
+        return self._compressor.process(body) + self._compressor.finish()
+
+
+class BrotliMiddleware:
+    """v1.52: brotli圧縮（gzip のフォールバック付き）。
+    GZipMiddleware より内側に入れる（先に add する）ため、br 対応の
+    クライアントには br を返し、GZip は Content-Encoding 付きの応答を
+    素通しするので二重圧縮にならない。br 非対応なら素通しして gzip に任せる。"""
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 500, *, exclude_content_types=DEFAULT_EXCLUDED_CONTENT_TYPES):
+        self.app = app
+        self.minimum_size = minimum_size
+        self.exclude_content_types = exclude_content_types
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        headers = Headers(scope=scope)
+        if "br" in headers.get("Accept-Encoding", ""):
+            responder = _BrotliResponder(self.app, self.minimum_size, exclude_content_types=self.exclude_content_types)
+        else:
+            responder = IdentityResponder(self.app, self.minimum_size, exclude_content_types=self.exclude_content_types)
+        await responder(scope, receive, send)
+
+
+_NOSTORE_EXACT = {"/api/view/status", "/api/vip/status", "/api/site-settings", "/api/login", "/api/dl/status"}
+_NOSTORE_PREFIX = ("/api/owner/",)
+
+
+class NoStoreMiddleware:
+    """v1.55: 権限・視聴回数チェックの API には Cache-Control: no-store を
+    付けて絶対にキャッシュさせない（ブラウザ・共有キャッシュの両方）。
+    対象：視聴残り回数・VIP状態・サイト設定・ログイン・ダウンロード状態・
+    owner 専用 API。"""
+
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        if path not in _NOSTORE_EXACT and not path.startswith(_NOSTORE_PREFIX):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_nostore(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(raw=message.get("headers", []))
+                headers["Cache-Control"] = "no-store"
+                message["headers"] = headers.raw
+            await send(message)
+
+        await self.app(scope, receive, send_with_nostore)
+
+
 app.add_middleware(AuthMiddleware)
 app.add_middleware(StaticCacheMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(BandwidthMiddleware)
+app.add_middleware(NoStoreMiddleware)
+app.add_middleware(BrotliMiddleware, minimum_size=500)
 app.add_middleware(GZipMiddleware, minimum_size=500)

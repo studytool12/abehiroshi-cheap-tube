@@ -63,6 +63,7 @@ function initModeBar(videoId) {
         saveSettings({ ...getSettings(), streamSource: val });
         syncStreamSrcUI(val);
         streamSrcPanel.hidden = true;
+        if (typeof updateStreamSummary === 'function') setTimeout(updateStreamSummary, 900);
         if (typeof _renderSettingsTab === 'function') _renderSettingsTab();
         if (val === 'zernio') {
           // 旧フェッチを無効化してからZernioを起動
@@ -102,6 +103,11 @@ function initModeBar(videoId) {
       if (vw) vw.setAttribute('hidden', '');
       if (aw) aw.setAttribute('hidden', '');
     }
+    // v1.41: 埋め込みモード（none）では自前の操作バーが隠れるため、
+    // 専用の全画面ボタン（iframeFsBtn）を出す。サマリー行も更新する。
+    const _pw = document.getElementById('playerWrap');
+    if (_pw) _pw.classList.toggle('iframe-mode', mode === 'none');
+    if (typeof updateStreamSummary === 'function') setTimeout(updateStreamSummary, 500);
   }
 
   function savePreferredMode(mode) {
@@ -559,8 +565,17 @@ function setupStreamOnlyBtns() {
     qualityBtns.appendChild(btn);
   }
 
+  // v1.41: 画質の選択肢と形式の選択肢の境目に区切りラベルを入れる。
+  let overlayTrackSepAdded = false;
   function addOverlayOpt(label, mode) {
     if (!vcQualOpts) return;
+    if (!overlayTrackSepAdded) {
+      overlayTrackSepAdded = true;
+      const sep = document.createElement('div');
+      sep.className = 'vctrls-dd-label';
+      sep.textContent = '形式';
+      vcQualOpts.appendChild(sep);
+    }
     const opt = document.createElement('button');
     opt.className = 'vctrls-dd-opt vctrls-dd-opt-track';
     opt.textContent = label;
@@ -672,6 +687,7 @@ function switchStreamOnlyMode(mode) {
       const activeQBtn = document.querySelector('#qualityBtns .quality-btn:not(.quality-btn-track).active');
       _vcQb.textContent = activeQBtn ? activeQBtn.textContent : '画質';
     }
+    if (typeof updateStreamSummary === 'function') updateStreamSummary();
     return;
 
   } else if (mode === 'audio') {
@@ -703,6 +719,7 @@ function switchStreamOnlyMode(mode) {
     document.querySelectorAll('#qualityBtns .quality-btn-track[data-track-mode="audio"]').forEach(b => b.classList.add('active'));
     document.querySelectorAll('#vcQualOpts .vctrls-dd-opt-track[data-track-mode="audio"]').forEach(b => b.classList.add('active'));
     if (vcQualBtn) vcQualBtn.textContent = '音声のみ';
+    if (typeof updateStreamSummary === 'function') updateStreamSummary();
 
   } else if (mode === 'video') {
     playerWrap.classList.remove('stream-audio-only');
@@ -732,6 +749,7 @@ function switchStreamOnlyMode(mode) {
     document.querySelectorAll('#qualityBtns .quality-btn-track[data-track-mode="video"]').forEach(b => b.classList.add('active'));
     document.querySelectorAll('#vcQualOpts .vctrls-dd-opt-track[data-track-mode="video"]').forEach(b => b.classList.add('active'));
     if (vcQualBtn) vcQualBtn.textContent = '映像のみ';
+    if (typeof updateStreamSummary === 'function') updateStreamSummary();
   }
 }
 
@@ -750,6 +768,7 @@ function switchAudioTrack(url, container) {
       b.classList.toggle('active', b.dataset.audioUrl === url);
     });
   }
+  if (typeof updateStreamSummary === 'function') updateStreamSummary();
 }
 
 function switchVideoTrack(url, container) {
@@ -768,6 +787,7 @@ function switchVideoTrack(url, container) {
       b.classList.toggle('active', b.dataset.videoUrl === url);
     });
   }
+  if (typeof updateStreamSummary === 'function') updateStreamSummary();
 }
 
 // ── Piped mode ────────────────────────────────────────────────────────────────

@@ -54,8 +54,11 @@ async function fetchYtdlpStream(videoId) {
 }
 
 async function fetchCompanionStream(videoId) {
+  // v1.49: PCオフ時は即座にフォールバックするため 60秒→8秒に短縮する。
+  // サーバー側も接続3秒・読み取り10秒で早く見切るため、8秒で十分に
+  // 生きている companion からの応答が返る（PCオン時の再生は変わらない）。
   const res = await fetch(`/api/companionstream/${encodeURIComponent(videoId)}`, {
-    signal: AbortSignal.timeout(60000)
+    signal: AbortSignal.timeout(8000)
   });
   if (!res.ok) throw new Error(`Companion HTTP ${res.status}`);
   const data = await res.json();
@@ -139,6 +142,22 @@ function setHQInstanceLabel(invInstance) {
   label.textContent = instanceHostname(invInstance);
 }
 
+const FALLBACK_HISTORY_KEY = 'choco_fallback_history';
+const FALLBACK_HISTORY_MAX = 50;
+function recordFallbackHistory(source, ok, videoId) {
+  // v1.54: 再生のたびに取得元（自宅PC／自作API／Piped 等）と成功／失敗・
+  // 日時・動画IDをこの端末だけに記録する（サーバーには送らない）。
+  // 設定の owner 欄で一覧表示する。owner 欄自体が owner 専用のため、
+  // free／VIP には見えない。
+  try {
+    const raw = localStorage.getItem(FALLBACK_HISTORY_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    const arr = Array.isArray(list) ? list : [];
+    arr.unshift({ t: Date.now(), v: videoId || '', s: instanceHostname(source) || String(source || 'auto'), ok: !!ok });
+    localStorage.setItem(FALLBACK_HISTORY_KEY, JSON.stringify(arr.slice(0, FALLBACK_HISTORY_MAX)));
+  } catch (e) {}
+}
+
 async function doStreamAlt(videoId, restoreTime = 0) {
   const btn = document.getElementById('streamAltBtn');
   const status = document.getElementById('streamAltStatus');
@@ -173,6 +192,8 @@ async function doStreamAlt(videoId, restoreTime = 0) {
     qualityBtns.innerHTML = '';
 
     const formats = newStreamData.formatStreams || [];
+    // v1.54：取得元と成功／失敗を記録する（0件＝失敗）。
+    recordFallbackHistory(newInvInstance, formats.length > 0, videoId);
     if (formats.length === 0) {
       if (isStreamModeActive()) {
         // v1.4 (#2): 代替取得でもストリーム0件なら埋め込みへ自動切替する
@@ -200,6 +221,12 @@ async function doStreamAlt(videoId, restoreTime = 0) {
         player.muted = volState.muted;
         const vcQualBtn2 = document.getElementById('vcQualBtn');
         if (vcQualBtn2) vcQualBtn2.textContent = bestFormat.qualityLabel || bestFormat.quality || '画質';
+        // v1.41: サマリー行用に現在のストリーム（画質＋形式）を覚えて表示する。
+        const _c = (bestFormat.container || '').toLowerCase();
+        window._currentStreamLabel = _c
+          ? `${bestFormat.qualityLabel || bestFormat.quality || '?'} [${_c}]`
+          : (bestFormat.qualityLabel || bestFormat.quality || '');
+        if (typeof updateStreamSummary === 'function') updateStreamSummary();
         const firstOpt2 = document.querySelector('#vcQualOpts .vctrls-dd-opt');
         if (firstOpt2) firstOpt2.classList.add('active');
         document.querySelectorAll('#qualityBtns .quality-btn-track[data-track-mode="normal"]').forEach(b => b.classList.add('active'));
@@ -224,6 +251,8 @@ async function doStreamAlt(videoId, restoreTime = 0) {
     }
   } catch (e) {
     if (status && shouldShowStatus()) { status.textContent = '取得に失敗しました'; status.className = 'pc-alt-status stream-alt-fail'; }
+    // v1.54：取得自体が失敗したときも記録する（要求した取得元で失敗）。
+    recordFallbackHistory((typeof streamSourcePref !== 'undefined' ? streamSourcePref : 'auto'), false, videoId);
     throw e;
   } finally {
     if (btn) btn.disabled = false;
@@ -745,13 +774,56 @@ function initCustomControls() {
   }
 
   // ── Fullscreen ──
+  // v1.41: どの再生モードでも全画面ボタンが効くようにする。
+  // 原因：(1) iPhone Safari には Element.requestFullscreen が無く、
+  // 従来の `playerWrap.requestFullscreen().catch(...)` は同期で
+  // TypeError を投げて何も起きなかった。(2) nocookie/edu の埋め込み
+  // モードでは自前の操作バーごと隠れるため全画面ボタン自体が無かった。
+  // 対策：requestFullscreen（ベンダ接頭辞つきも）があればそれを使い、
+  // 無ければ video 要素の webkitEnterFullscreen（iOS）を使う。
+  // それも無ければ埋め込みプレイヤー内の全画面ボタンを案内する。
+  let fsHintTimer = null;
+  function showFsHint() {
+    const hint = document.getElementById('fsHint');
+    if (!hint) return;
+    hint.hidden = false;
+    clearTimeout(fsHintTimer);
+    fsHintTimer = setTimeout(() => { hint.hidden = true; }, 4000);
+  }
+  function requestPlayerFullscreen() {
+    if (document.fullscreenElement) {
+      try {
+        const p = document.exitFullscreen && document.exitFullscreen();
+        if (p && p.catch) p.catch(() => {});
+      } catch (_) {}
+      return;
+    }
+    const req = playerWrap.requestFullscreen
+      || playerWrap.webkitRequestFullscreen
+      || playerWrap.mozRequestFullScreen
+      || playerWrap.msRequestFullscreen;
+    if (req) {
+      try {
+        const r = req.call(playerWrap);
+        if (r && r.catch) r.catch(() => {});
+      } catch (_) {}
+      return;
+    }
+    // iOS Safari（iPhone）：video 要素の専用APIで全画面にする。
+    if (player && !player.hidden && player.webkitEnterFullscreen) {
+      try { player.webkitEnterFullscreen(); } catch (_) {}
+      return;
+    }
+    showFsHint();
+  }
   function updateFsBtn() {
     vcFs.innerHTML = document.fullscreenElement ? IC.fsOff : IC.fsOn;
+    const ifs = document.getElementById('iframeFsBtn');
+    if (ifs) ifs.innerHTML = document.fullscreenElement ? IC.fsOff : IC.fsOn;
   }
-  vcFs.addEventListener('click', () => {
-    if (!document.fullscreenElement) playerWrap.requestFullscreen().catch(() => {});
-    else document.exitFullscreen().catch(() => {});
-  });
+  vcFs.addEventListener('click', requestPlayerFullscreen);
+  const iframeFsBtn = document.getElementById('iframeFsBtn');
+  if (iframeFsBtn) iframeFsBtn.addEventListener('click', requestPlayerFullscreen);
   document.addEventListener('fullscreenchange', () => {
     updateFsBtn();
     if (document.fullscreenElement) showCtrls();

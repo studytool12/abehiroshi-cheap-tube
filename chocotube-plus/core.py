@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.39"
+APP_VERSION = "1.40"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -438,6 +438,7 @@ def _has_valid_stream(data) -> bool:
 
 _innertube_cont_cache: dict = {}
 _INNERTUBE_CONT_TTL = 600
+_INNERTUBE_CONT_MAX = 200  # v1.50：上限なしだとメモリを食い潰すため200件で足切り
 
 
 def _innertube_cont_set(channel_id: str, tab: str, inv_cont: str, innertube_key: str):
@@ -447,6 +448,10 @@ def _innertube_cont_set(channel_id: str, tab: str, inv_cont: str, innertube_key:
     stale = [k for k, v in _innertube_cont_cache.items() if now - v["time"] > _INNERTUBE_CONT_TTL]
     for k in stale:
         del _innertube_cont_cache[k]
+    # 上限を超えたら一番古いものから消す（既存の _VIDEOINFO_CACHE と同じ方式）。
+    if len(_innertube_cont_cache) > _INNERTUBE_CONT_MAX:
+        oldest = min(_innertube_cont_cache, key=lambda k: _innertube_cont_cache[k]["time"])
+        del _innertube_cont_cache[oldest]
 
 
 def _innertube_cont_get(channel_id: str, tab: str, inv_cont: str) -> str | None:

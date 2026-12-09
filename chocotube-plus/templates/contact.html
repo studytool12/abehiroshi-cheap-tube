@@ -14,17 +14,6 @@
   gap: 10px;
   margin-bottom: 6px;
 }
-.contact-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: .83rem;
-  color: var(--text-secondary, #8a9bb0);
-  text-decoration: none;
-  margin-bottom: 14px;
-  transition: color .15s;
-}
-.contact-back:hover { color: var(--text-primary, #e2e8f0); }
 .contact-title {
   font-size: 1.3rem;
   font-weight: 700;
@@ -142,10 +131,6 @@
 {% endblock %}
 {% block content %}
 <main class="contact-main">
-  <a href="/about" class="contact-back">
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16"><polyline points="15 18 9 12 15 6"/></svg>
-    概要に戻る
-  </a>
   <div class="contact-header">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
     <h1 class="contact-title">お問い合わせ</h1>

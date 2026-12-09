@@ -692,6 +692,8 @@ function initOwnerPanel() {
     refreshCacheStats();
     // 帯域の使用量（v1.40）
     refreshBandwidthUsage();
+    // 再生の取得元履歴（v1.54）
+    renderFallbackHistory();
   }
 
   // 帯域の使用量（v1.40）：起動からの送信量と無料枠5GBに対する割合を表示する。
@@ -736,6 +738,43 @@ function initOwnerPanel() {
     await refreshBandwidthUsage();
     showBwUsageMessage('表示を更新しました');
     bwRefreshBtn.disabled = false;
+  });
+
+  // 再生の取得元履歴（v1.54）：視聴ページが localStorage に記録した
+  // 取得元・成功／失敗の一覧を表示する（この端末だけ・サーバーには送らない）。
+  const fbHistList = document.getElementById('ownerFallbackHistoryList');
+  const fbHistRefreshBtn = document.getElementById('ownerFallbackHistoryRefreshBtn');
+  const fbHistClearBtn = document.getElementById('ownerFallbackHistoryClearBtn');
+  const fbHistMessage = document.getElementById('ownerFallbackHistoryMessage');
+  function renderFallbackHistory() {
+    if (!fbHistList) return;
+    let arr = [];
+    try {
+      const raw = localStorage.getItem('choco_fallback_history');
+      const parsed = raw ? JSON.parse(raw) : [];
+      arr = Array.isArray(parsed) ? parsed : [];
+    } catch (_e) { arr = []; }
+    if (!arr.length) {
+      fbHistList.textContent = 'まだ記録がありません';
+      return;
+    }
+    const lines = arr.slice(0, 30).map((e) => {
+      const d = new Date(e.t || 0);
+      const ts = d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate()
+        + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+      return ts + '・' + (e.s || 'auto') + '・' + (e.ok ? '成功' : '失敗') + (e.v ? '・' + e.v : '');
+    });
+    fbHistList.textContent = lines.join('\n');
+    fbHistList.style.whiteSpace = 'pre-line';
+  }
+  if (fbHistRefreshBtn) fbHistRefreshBtn.addEventListener('click', () => {
+    renderFallbackHistory();
+    if (fbHistMessage) fbHistMessage.textContent = '表示を更新しました';
+  });
+  if (fbHistClearBtn) fbHistClearBtn.addEventListener('click', () => {
+    try { localStorage.removeItem('choco_fallback_history'); } catch (_e) {}
+    renderFallbackHistory();
+    if (fbHistMessage) fbHistMessage.textContent = '履歴を消しました';
   });
 
   // refreshStatus から呼ばれる：owner のときだけ表示して情報を読み込む。

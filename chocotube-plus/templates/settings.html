@@ -540,6 +540,19 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">再生の取得元履歴（owner専用）</div>
+              <div class="settings-row-desc">この端末で再生したときの取得元（自宅PC／自作API／Piped 等）と成功／失敗を直近30件まで表示します。この端末だけの記録で、サーバーには送りません</div>
+            </div>
+            <div class="settings-row-desc" id="ownerFallbackHistoryList">まだ記録がありません</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerFallbackHistoryRefreshBtn" type="button">表示を更新する</button>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerFallbackHistoryClearBtn" type="button">履歴を消す</button>
+            </div>
+            <div class="settings-row-desc" id="ownerFallbackHistoryMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">緊急帯域保護モード（全員に適用・owner専用）</div>
               <div class="settings-row-desc">転送量が足りなくなりそうなときに使います。オンにすると全員が最低画質になり、free のダウンロードは止まり、検索の先読みもしなくなります。落ち着いたらオフに戻してください</div>
             </div>

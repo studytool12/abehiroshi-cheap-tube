@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}ブラウジング — abehiroshi-cheap{% endblock %}
+{% block body_class %}browse-page{% endblock %}
+{% block head %}
+<style>
+.browse-main {
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 28px 16px 60px;
+}
+.browse-title {
+  font-size: 1.3rem;
+  font-weight: 700;
+  color: var(--text-primary, #e2e8f0);
+  margin: 0 0 6px;
+}
+.browse-desc {
+  font-size: .82rem;
+  color: var(--text-secondary, #8a9bb0);
+  margin-bottom: 20px;
+  line-height: 1.6;
+}
+.browse-form-wrap {
+  background: var(--card-bg, rgba(20,25,40,0.7));
+  border: 1px solid var(--card-border, rgba(99,115,150,0.18));
+  border-radius: 0;
+  padding: 18px;
+  margin-bottom: 18px;
+}
+.browse-url-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.browse-url-input {
+  flex: 1;
+  min-width: 220px;
+  background: rgba(10,14,24,0.6);
+  border: 1px solid var(--card-border, rgba(99,115,150,0.25));
+  color: var(--text-primary, #e2e8f0);
+  border-radius: 0;
+  padding: 10px 12px;
+  font-size: .85rem;
+  font-family: inherit;
+}
+.browse-url-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: .8rem;
+  font-weight: 600;
+  color: var(--accent-secondary, #f4a460);
+  background: rgba(210,105,30,0.08);
+  border: 1px solid rgba(210,105,30,0.35);
+  border-radius: 0;
+  padding: 8px 16px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.browse-url-btn:hover { background: rgba(210,105,30,0.18); }
+.browse-note {
+  font-size: .78rem;
+  color: var(--text-secondary, #8a9bb0);
+  line-height: 1.7;
+  margin-top: 14px;
+}
+.browse-note a { color: var(--accent-secondary, #f4a460); text-decoration: none; }
+.browse-note a:hover { text-decoration: underline; }
+.browse-locked {
+  background: var(--card-bg, rgba(20,25,40,0.7));
+  border: 1px solid var(--card-border, rgba(99,115,150,0.18));
+  border-radius: 0;
+  padding: 22px 18px;
+  font-size: .85rem;
+  line-height: 1.7;
+  color: var(--text-primary, #e2e8f0);
+}
+.browse-locked a { color: var(--accent-secondary, #f4a460); text-decoration: none; }
+.browse-locked a:hover { text-decoration: underline; }
+</style>
+{% endblock %}
+{% block content %}
+<main class="browse-main">
+  <h1 class="browse-title">ブラウジング</h1>
+  <p class="browse-desc">サイト内でウェブページを開きます。URLを入力すると、このサイト経由でページを表示します。リンクを踏んでもサイト内のプロキシに留まります。</p>
+
+  {% if browse_locked %}
+  <div class="browse-locked">
+    ブラウジングは <strong>VIP・owner専用</strong> です。帯域を保護するため、free では使えません。
+    <a href="/settings">設定のVIPタブ</a>から合言葉でアップグレードしてください。
+  </div>
+  {% else %}
+  <div class="browse-form-wrap">
+    <form class="browse-url-form" id="browseUrlForm" method="get" action="/browse/go">
+      <input type="text" id="browseUrlInput" name="u" class="browse-url-input"
+             placeholder="https://example.com" autocomplete="off" spellcheck="false" />
+      <button type="submit" class="browse-url-btn" id="browseUrlBtn">開く</button>
+    </form>
+    <div class="browse-note">
+      試しに開く：<a href="/browse/go?u=https%3A%2F%2Fexample.com">example.com</a><br>
+      ・1ページ 2MB・画像など 5MB までの上限があります。大きいページは開けません。<br>
+      ・ログインが必要なページや、JavaScript で動的に読み込む内容は表示できません（Cookie・JSの書き換えは今後の対応です）。<br>
+      ・表示が崩れるサイトもあります。まず基本のページ表示ができるところまで作っています。
+    </div>
+  </div>
+  {% endif %}
+</main>
+
+<script>
+(function(){
+  var form = document.getElementById('browseUrlForm');
+  var input = document.getElementById('browseUrlInput');
+  if (!form || !input) return;
+  form.addEventListener('submit', function () {
+    var v = (input.value || '').trim();
+    if (v && v.indexOf('://') === -1) input.value = 'https://' + v;
+  });
+})();
+</script>
+{% endblock %}
