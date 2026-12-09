@@ -415,6 +415,44 @@ function initShareBtn(videoId) {
       title: document.title,
     };
   });
+
+  // v1.33: QRコード表示（共有パネルの「QRコードを表示」からモーダルを開く）
+  const qrItem = panel.querySelector('[data-action="qr"]');
+  if (qrItem && !qrItem.dataset.qrInit) {
+    qrItem.dataset.qrInit = '1';
+    qrItem.addEventListener('click', () => {
+      const vid = (new URLSearchParams(location.search)).get('v') || videoId;
+      const ytUrl = `https://www.youtube.com/watch?v=${vid}`;
+      const backdrop = document.getElementById('qrModalBackdrop');
+      const img = document.getElementById('qrModalImg');
+      const urlEl = document.getElementById('qrModalUrl');
+      const copyBtn = document.getElementById('qrModalCopyBtn');
+      const closeBtn = document.getElementById('qrModalClose');
+      if (!backdrop || !img) return;
+      img.src = `/api/qr?v=${encodeURIComponent(vid)}`;
+      img.alt = '動画URLのQRコード';
+      if (urlEl) urlEl.textContent = ytUrl;
+      if (copyBtn && !copyBtn.dataset.qrCopyInit) {
+        copyBtn.dataset.qrCopyInit = '1';
+        copyBtn.addEventListener('click', () => {
+          copyText(ytUrl);
+          showCopyToast('YouTube URLをコピーしました');
+        });
+      }
+      if (closeBtn && !closeBtn.dataset.qrCloseInit) {
+        closeBtn.dataset.qrCloseInit = '1';
+        closeBtn.addEventListener('click', () => backdrop.setAttribute('hidden', ''));
+      }
+      if (!backdrop.dataset.qrBackdropInit) {
+        backdrop.dataset.qrBackdropInit = '1';
+        backdrop.addEventListener('click', (e) => {
+          if (e.target === backdrop) backdrop.setAttribute('hidden', '');
+        });
+      }
+      panel.hidden = true;
+      backdrop.removeAttribute('hidden');
+    });
+  }
 }
 
 function initDownloadBtn(videoId, meta) {

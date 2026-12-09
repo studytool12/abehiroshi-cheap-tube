@@ -438,6 +438,10 @@ body.page-watch .vctrls-btn:hover {
   transform: scale(1.1);
   background: rgba(255,255,255,0.1);
 }
+body.page-watch .vctrls-btn-active {
+  color: var(--accent-bright, #38bdf8);
+  background: rgba(255,255,255,0.12);
+}
 body.page-watch .vctrls-btn svg { display: block; }
 
 /* ── Skip buttons ── */
@@ -3573,3 +3577,37 @@ body.page-watch .pb-hint {
   line-height: 1.5;
   margin-top: -0.3rem;
 }
+
+/* ── QRコードモーダル（v1.33）── */
+body.page-watch .qr-modal-body { text-align: center; }
+body.page-watch .qr-modal-desc {
+  font-size: 0.82rem;
+  color: var(--muted, #94a3b8);
+  line-height: 1.6;
+  margin: 0 0 0.9rem;
+}
+body.page-watch .qr-modal-img {
+  display: block;
+  width: 220px;
+  height: 220px;
+  margin: 0 auto 0.9rem;
+  background: #fff;
+  padding: 10px;
+}
+body.page-watch .qr-modal-url {
+  font-size: 0.75rem;
+  color: var(--muted, #94a3b8);
+  word-break: break-all;
+  line-height: 1.5;
+  margin-bottom: 0.9rem;
+}
+body.page-watch .qr-modal-copy-btn {
+  background: var(--accent, #0e7490);
+  color: #fff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.5rem 1.1rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+body.page-watch .qr-modal-copy-btn:hover { opacity: 0.85; }

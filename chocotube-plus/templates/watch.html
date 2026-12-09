@@ -106,6 +106,9 @@
                   <button class="vctrls-btn vctrls-kb-btn" id="vcKbBtn" title="キーボードショートカット (?)">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 16h8"/></svg>
                   </button>
+                  <button class="vctrls-btn" id="vcPip" title="ピクチャーインピクチャー (P)">
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><rect x="2" y="4" width="20" height="14" rx="2"/><rect x="12" y="12" width="6" height="4" rx="1" fill="currentColor" stroke="none"/></svg>
+                  </button>
                   <button class="vctrls-btn" id="vcFs" title="フルスクリーン (F)"></button>
                 </div>
               </div>
@@ -390,6 +393,10 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                   このURLをコピー
                 </button>
+                <button class="share-panel-item" data-action="qr">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM21 14v7h-7"/></svg>
+                  QRコードを表示
+                </button>
                 <button class="share-panel-item" data-action="native" id="watchShareNative">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
                   共有...
@@ -628,6 +635,24 @@
         </div>
       </div>
       <div class="dl-modal-body" id="dlModalBody">
+      </div>
+    </div>
+  </div>
+
+  <!-- QR Code Modal -->
+  <div class="kb-modal-backdrop" id="qrModalBackdrop" hidden>
+    <div class="kb-modal" id="qrModal">
+      <div class="kb-modal-header">
+        <h2 class="kb-modal-title">QRコード</h2>
+        <button class="kb-modal-close" id="qrModalClose">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="kb-modal-body qr-modal-body">
+        <p class="qr-modal-desc">スマホのカメラで読み取ると、この動画の YouTube ページが開きます。</p>
+        <img class="qr-modal-img" id="qrModalImg" src="" alt="動画URLのQRコード" />
+        <div class="qr-modal-url" id="qrModalUrl"></div>
+        <button class="qr-modal-copy-btn" id="qrModalCopyBtn" type="button">URLをコピー</button>
       </div>
     </div>
   </div>

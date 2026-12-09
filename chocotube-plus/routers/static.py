@@ -1,12 +1,15 @@
 import asyncio
+import io
 import json
 import os
 import pathlib
+import re
 import time
 
 import httpx
+import segno
 from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 from core import APP_VERSION, DISPLAY_NAME, get_client
 
@@ -21,6 +24,27 @@ async def whats():
 @router.get("/version")
 async def version():
     return {"ver": APP_VERSION}
+
+
+# ── QRコード（v1.33）─────────────────────────────────────────────────────────
+# 視聴中の動画の YouTube URL を QRコード（SVG）で返す。スマホで読み取って
+# その場で開くためのもの。videoId（11文字）以外は受け付けないので、任意の
+# URL を QR化する抜け道にはならない。QR は決定的な内容なので1日キャッシュ可。
+_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+@router.get("/api/qr")
+async def qr_code(v: str = ""):
+    if not _VIDEO_ID_RE.match(v or ""):
+        return JSONResponse({"ok": False, "error": "invalid_video_id"}, status_code=400)
+    url = f"https://www.youtube.com/watch?v={v}"
+    buf = io.BytesIO()
+    segno.make(url, error="m").save(buf, kind="svg", scale=8, border=2)
+    return Response(
+        content=buf.getvalue(),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 # ── Choco chat (内蔵データ) ───────────────────────────────────────────────────

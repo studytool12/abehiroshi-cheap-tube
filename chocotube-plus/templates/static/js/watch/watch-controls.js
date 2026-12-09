@@ -261,6 +261,7 @@ function initCustomControls() {
   const vcBuf       = document.getElementById('vcBuf');
   const vcTime      = document.getElementById('vcTime');
   const vcFs        = document.getElementById('vcFs');
+  const vcPip       = document.getElementById('vcPip');
   const vcSkipBack  = document.getElementById('vcSkipBack');
   const vcSkipFwd   = document.getElementById('vcSkipFwd');
   const vcCenterPlay  = document.getElementById('vcCenterPlay');
@@ -767,6 +768,17 @@ function initCustomControls() {
       document.exitPictureInPicture().catch(() => {});
     } else if (player && !player.hidden) {
       player.requestPictureInPicture().catch(() => {});
+    }
+  }
+  // v1.33: プレイヤー右下の PiP ボタン（キーボード P と同じ動作）。
+  // 対応していないブラウザではボタンを出さない。
+  if (vcPip) {
+    if (!document.pictureInPictureEnabled) {
+      vcPip.hidden = true;
+    } else {
+      vcPip.addEventListener('click', togglePiP);
+      document.addEventListener('enterpictureinpicture', () => vcPip.classList.add('vctrls-btn-active'));
+      document.addEventListener('leavepictureinpicture', () => vcPip.classList.remove('vctrls-btn-active'));
     }
   }
 
