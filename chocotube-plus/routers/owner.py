@@ -55,6 +55,23 @@ async def _worker_post(path: str, payload: dict) -> tuple[int, dict]:
         return 502, {"ok": False, "error": "worker_unreachable"}
 
 
+async def _worker_get(path: str, params: dict) -> tuple[int, dict]:
+    """Worker へ GET する。戻り値：(HTTP status, JSON)。"""
+    client = await core.get_client()
+    try:
+        resp = await client.get(
+            f"{WORKER_BASE_URL}{path}",
+            params=params,
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        try:
+            return resp.status_code, resp.json()
+        except Exception:
+            return resp.status_code, {"ok": False, "error": "invalid_response"}
+    except Exception:
+        return 502, {"ok": False, "error": "worker_unreachable"}
+
+
 def _reset_site_settings_cache() -> None:
     """サイト設定のプロセス内キャッシュを消す（変更をすぐ反映させる）。"""
     core._site_settings_cache.update({"value": None, "at": 0.0})
@@ -203,6 +220,80 @@ async def api_owner_stats(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     settings = await core.get_site_settings()
     return {"ok": True, "total_access": settings.get("total_access") or 0}
+
+
+# ---- 要望送信機能（v1.25） ----
+# 要望はブラウザから直接 Worker へ送られ、KV に保存される。
+# 一覧・返信・既読は owner だけがここ（設定の owner 欄）から読める。
+# free／VIP には見えない（送った人にも返信は見せない）。
+
+def _valid_feedback_id(value) -> bool:
+    """要望レコードの id 形式（`<時刻ミリ秒>:<乱数8桁>`）かどうか。"""
+    import re
+    return isinstance(value, str) and re.fullmatch(r"[0-9]+:[0-9a-f]{8}", value) is not None
+
+
+@router.get("/api/owner/feedback")
+async def api_owner_feedback(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    status, result = await _worker_get("/api/owner/feedback", {"token": token})
+    if status != 200 or not result.get("ok"):
+        message = "認証サーバーに接続できませんでした" if status == 502 else "要望の読み込みに失敗しました"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    return {"ok": True, "items": result.get("items") or []}
+
+
+@router.post("/api/owner/feedback/reply")
+async def api_owner_feedback_reply(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    feedback_id = data.get("id")
+    reply = (data.get("reply") or "").strip()
+    if not _valid_feedback_id(feedback_id) or not reply or len(reply) > 1000:
+        return JSONResponse({"ok": False, "message": "返信は1〜1000文字で入力してください"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/feedback/reply",
+        {"token": token, "id": feedback_id, "reply": reply},
+    )
+    if status != 200 or not result.get("ok"):
+        message = "認証サーバーに接続できませんでした" if status == 502 else "返信に失敗しました"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    return {"ok": True}
+
+
+@router.post("/api/owner/feedback/read")
+async def api_owner_feedback_read(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    feedback_id = data.get("id")
+    if not _valid_feedback_id(feedback_id):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/feedback/read",
+        {"token": token, "id": feedback_id},
+    )
+    if status != 200 or not result.get("ok"):
+        message = "認証サーバーに接続できませんでした" if status == 502 else "既読に失敗しました"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    return {"ok": True}
 
 
 @router.get("/api/site-settings")

@@ -49,6 +49,15 @@
  *   - POST /api/view/consume          : 視聴回数の消費（v1.21・free は 1 日 10 回まで・IP 単位）。
  *   - GET  /api/view/status?ip=...     : 今日の視聴残り回数（v1.21）。
  *                                     トークン無効なら Free として返す。
+ *   - POST /api/feedback               : 要望の送信（v1.25・公開）。
+ *                                     ブラウザから直接送る。Render は通らない。
+ *                                     1件1000文字まで、IP ごとに1時間5件まで。
+ *                                     KV（ABE_CONFIG）に feedback: として保存する。
+ *   - GET  /api/owner/feedback        : 要望の一覧（v1.25・owner 専用）。
+ *                                     owner トークン必須。free／VIP には読めない。
+ *   - POST /api/owner/feedback/reply  : 要望への返信（v1.25・owner 専用）。
+ *                                     返信も owner だけが読める。
+ *   - POST /api/owner/feedback/read   : 要望を既読にする（v1.25・owner 専用）。
  *   - それ以外                       : 404
  *
  * Step 6 の考え方：
@@ -173,6 +182,27 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/api/view/status") {
       return handleViewStatus(request, env, url);
+    }
+
+    // v1.25 要望送信機能：ブラウザから直接送るため CORS（プリフライト）も受ける。
+    if (request.method === "OPTIONS" && url.pathname === "/api/feedback") {
+      return new Response(null, { status: 204, headers: corsHeaders() });
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/feedback") {
+      return handleFeedback(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/owner/feedback") {
+      return handleOwnerFeedbackList(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/feedback/reply") {
+      return handleOwnerFeedbackReply(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/feedback/read") {
+      return handleOwnerFeedbackRead(request, env);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -391,6 +421,188 @@ async function handleViewStatus(request, env, url) {
   const raw = await env.ABE_CONFIG.get(_viewKey(ip));
   const used = raw === null ? 0 : Number(raw) || 0;
   return jsonResponse({ ok: true, used, remaining: Math.max(0, VIEW_DAILY_LIMIT - used), limit: VIEW_DAILY_LIMIT });
+}
+
+// v1.25 要望送信機能の設定：1件1000文字まで・IP ごとに1時間5件まで・90日保存。
+const FEEDBACK_MAX_LENGTH = 1000;
+const FEEDBACK_RATE_WINDOW_SECONDS = 60 * 60;
+const FEEDBACK_RATE_MAX_PER_HOUR = 5;
+const FEEDBACK_STORE_SECONDS = 90 * 24 * 60 * 60;
+const FEEDBACK_LIST_LIMIT = 100;
+
+/** 要望フォーム用の CORS ヘッダー（ブラウザから直接送るため）。 */
+function corsHeaders() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  };
+}
+
+/** 要望フォーム用の JSON レスポンス（CORS つき）。 */
+function corsJsonResponse(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: { "Content-Type": "application/json; charset=utf-8", ...corsHeaders() },
+  });
+}
+
+/**
+ * POST /api/feedback（v1.25・公開）
+ * リクエスト JSON: { "text": "要望の文章" }（1〜1000文字）。
+ * ブラウザから直接送る（Render を通らないので Render の帯域は使わない）。
+ * IP ごとに1時間5件まで。内容は KV（ABE_CONFIG）に `feedback:<時刻>:<乱数>`
+ * として保存する（read:false・reply:null の初期状態・90日保存）。
+ * 送った人の情報（名前・連絡先など）は送らない。返信は owner だけが読む。
+ */
+async function handleFeedback(request, env) {
+  const clientIp = getClientIp(request);
+  const rateKey = `feedback_rate:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < FEEDBACK_RATE_WINDOW_SECONDS;
+  const effectiveCount = inWindow ? rate.count : 0;
+  if (effectiveCount >= FEEDBACK_RATE_MAX_PER_HOUR) {
+    return corsJsonResponse({ ok: false, error: "rate_limited" }, 429);
+  }
+  const body = await readJsonBody(request);
+  const text = body && typeof body.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > FEEDBACK_MAX_LENGTH) {
+    return corsJsonResponse({ ok: false, error: "invalid_text" }, 400);
+  }
+  await env.ABE_CONFIG.put(
+    rateKey,
+    JSON.stringify({ count: effectiveCount + 1, firstAt: inWindow ? rate.firstAt : nowSeconds }),
+    { expirationTtl: FEEDBACK_RATE_WINDOW_SECONDS },
+  );
+  const id = `${Date.now()}:${randomToken(4)}`;
+  const record = {
+    id,
+    text,
+    createdAt: new Date().toISOString(),
+    read: false,
+    reply: null,
+    repliedAt: null,
+  };
+  await env.ABE_CONFIG.put(`feedback:${id}`, JSON.stringify(record), {
+    expirationTtl: FEEDBACK_STORE_SECONDS,
+  });
+  return corsJsonResponse({ ok: true });
+}
+
+/** owner トークンをクエリ（?token=）または Authorization: Bearer から読む。 */
+async function requireOwnerTokenFromQuery(request, env, url) {
+  const auth = request.headers.get("Authorization") || "";
+  let token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) token = (url.searchParams.get("token") || "").trim();
+  if (!token) return null;
+  const role = await getTokenRole(env, token);
+  return role === "owner" ? token : null;
+}
+
+/**
+ * GET /api/owner/feedback（v1.25・owner 専用）
+ * 要望の一覧を新しい順に返す。owner トークン必須。
+ * free／VIP のトークンでは読めない（送った人も自分の要望・返信を読めない）。
+ * 返すのは { id, text, createdAt, read, reply, repliedAt } だけ。
+ */
+async function handleOwnerFeedbackList(request, env, url) {
+  const token = await requireOwnerTokenFromQuery(request, env, url);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const items = [];
+  let cursor;
+  for (let page = 0; page < 5; page++) {
+    const listed = await env.ABE_CONFIG.list({ prefix: "feedback:", cursor, limit: 100 });
+    for (const entry of listed.keys || []) {
+      try {
+        const raw = await env.ABE_CONFIG.get(entry.name);
+        if (!raw) continue;
+        const rec = JSON.parse(raw);
+        if (!rec || typeof rec.text !== "string") continue;
+        items.push({
+          id: rec.id || entry.name.slice("feedback:".length),
+          text: rec.text,
+          createdAt: rec.createdAt || "",
+          read: !!rec.read,
+          reply: typeof rec.reply === "string" ? rec.reply : null,
+          repliedAt: rec.repliedAt || null,
+        });
+      } catch (_e) {
+        // 壊れたレコードは一覧から飛ばす。
+      }
+    }
+    if (listed.list_complete) break;
+    cursor = listed.cursor;
+    if (!cursor) break;
+  }
+  items.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return jsonResponse({ ok: true, items: items.slice(0, FEEDBACK_LIST_LIMIT) });
+}
+
+/** 要望レコードの id 形式（`<時刻ミリ秒>:<乱数8桁>`）かどうか。 */
+function isValidFeedbackId(id) {
+  return typeof id === "string" && /^[0-9]+:[0-9a-f]{8}$/.test(id);
+}
+
+/**
+ * POST /api/owner/feedback/reply（v1.25・owner 専用）
+ * リクエスト JSON: { "token": "<owner トークン>", "id": "<要望の id>", "reply": "返信文" }。
+ * 返信は 1〜1000文字。書き込むと read:true にもなる。
+ * 返信を読むのは owner パネルだけ（送った人には見せない）。
+ */
+async function handleOwnerFeedbackReply(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  const id = body.id;
+  const reply = typeof body.reply === "string" ? body.reply.trim() : "";
+  if (!isValidFeedbackId(id) || !reply || reply.length > FEEDBACK_MAX_LENGTH) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const key = `feedback:${id}`;
+  const raw = await env.ABE_CONFIG.get(key);
+  if (!raw) return jsonResponse({ ok: false, error: "not_found" }, 404);
+  let rec;
+  try {
+    rec = JSON.parse(raw);
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "not_found" }, 404);
+  }
+  rec.reply = reply;
+  rec.repliedAt = new Date().toISOString();
+  rec.read = true;
+  await env.ABE_CONFIG.put(key, JSON.stringify(rec), { expirationTtl: FEEDBACK_STORE_SECONDS });
+  return jsonResponse({ ok: true });
+}
+
+/**
+ * POST /api/owner/feedback/read（v1.25・owner 専用）
+ * リクエスト JSON: { "token": "<owner トークン>", "id": "<要望の id>" }。
+ * 返信なしで既読だけつける。
+ */
+async function handleOwnerFeedbackRead(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  if (!isValidFeedbackId(body.id)) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const key = `feedback:${body.id}`;
+  const raw = await env.ABE_CONFIG.get(key);
+  if (!raw) return jsonResponse({ ok: false, error: "not_found" }, 404);
+  let rec;
+  try {
+    rec = JSON.parse(raw);
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "not_found" }, 404);
+  }
+  rec.read = true;
+  await env.ABE_CONFIG.put(key, JSON.stringify(rec), { expirationTtl: FEEDBACK_STORE_SECONDS });
+  return jsonResponse({ ok: true });
 }
 
 /**

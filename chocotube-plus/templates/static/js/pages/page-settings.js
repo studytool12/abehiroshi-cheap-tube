@@ -810,6 +810,162 @@ function initOwnerPanel() {
     if (wpImageInput) wpImageInput.value = '';
     setWallpaper(null);
   });
+
+  /* 要望・お問い合わせ（v1.25・owner 専用）。
+   * 一覧は /api/owner/feedback 経由（Render が owner Cookie をつけて Worker へ）。
+   * 要望の文章は textContent で入れる（HTML として解釈させない）。 */
+  const fbList = document.getElementById('ownerFeedbackList');
+  const fbCount = document.getElementById('ownerFeedbackCount');
+  const fbRefreshBtn = document.getElementById('ownerFeedbackRefreshBtn');
+  const fbMessage = document.getElementById('ownerFeedbackMessage');
+  const showFbMessage = (text) => { if (fbMessage) fbMessage.textContent = text; };
+
+  function formatFeedbackDate(iso) {
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (_e) { return ''; }
+  }
+
+  function renderFeedbackItem(item) {
+    const wrap = document.createElement('div');
+    wrap.className = 'settings-row settings-row--col';
+    wrap.style.marginBottom = '10px';
+
+    const head = document.createElement('div');
+    head.className = 'settings-row-info';
+    const headLabel = document.createElement('div');
+    headLabel.className = 'settings-row-label';
+    headLabel.textContent = (item.read ? '既読' : '未読') + '・' + formatFeedbackDate(item.createdAt);
+    head.appendChild(headLabel);
+    wrap.appendChild(head);
+
+    const textEl = document.createElement('div');
+    textEl.className = 'settings-row-desc';
+    textEl.style.whiteSpace = 'pre-wrap';
+    textEl.style.color = 'var(--text-primary, #e2e8f0)';
+    textEl.textContent = item.text || '';
+    wrap.appendChild(textEl);
+
+    if (item.reply) {
+      const replyLabel = document.createElement('div');
+      replyLabel.className = 'settings-row-label';
+      replyLabel.style.marginTop = '8px';
+      replyLabel.textContent = '返信（' + formatFeedbackDate(item.repliedAt) + '）';
+      wrap.appendChild(replyLabel);
+      const replyEl = document.createElement('div');
+      replyEl.className = 'settings-row-desc';
+      replyEl.style.whiteSpace = 'pre-wrap';
+      replyEl.textContent = item.reply;
+      wrap.appendChild(replyEl);
+    }
+
+    const replyRow = document.createElement('div');
+    replyRow.className = 'wallpaper-custom-row';
+    const replyInput = document.createElement('textarea');
+    replyInput.className = 'settings-text-input';
+    replyInput.rows = 2;
+    replyInput.maxLength = 1000;
+    replyInput.placeholder = '返信を書く（owner だけが見られます）';
+    replyInput.value = item.reply || '';
+    replyRow.appendChild(replyInput);
+    const replyBtn = document.createElement('button');
+    replyBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+    replyBtn.type = 'button';
+    replyBtn.textContent = '返信する';
+    replyRow.appendChild(replyBtn);
+    wrap.appendChild(replyRow);
+
+    const actionRow = document.createElement('div');
+    actionRow.className = 'wallpaper-custom-row';
+    if (!item.read) {
+      const readBtn = document.createElement('button');
+      readBtn.className = 'settings-danger-btn';
+      readBtn.type = 'button';
+      readBtn.textContent = '既読にする';
+      readBtn.addEventListener('click', async () => {
+        readBtn.disabled = true;
+        try {
+          const res = await fetch('/api/owner/feedback/read', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: item.id }),
+          });
+          if (res.ok) { showFbMessage('既読にしました'); refreshFeedback(); }
+          else showFbMessage('既読に失敗しました');
+        } catch (_e) {
+          showFbMessage('認証サーバーに接続できませんでした');
+        } finally {
+          readBtn.disabled = false;
+        }
+      });
+      actionRow.appendChild(readBtn);
+    }
+    wrap.appendChild(actionRow);
+
+    replyBtn.addEventListener('click', async () => {
+      const reply = (replyInput.value || '').trim();
+      if (!reply || reply.length > 1000) {
+        showFbMessage('返信は1〜1000文字で入力してください');
+        return;
+      }
+      replyBtn.disabled = true;
+      showFbMessage('返信中…');
+      try {
+        const res = await fetch('/api/owner/feedback/reply', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: item.id, reply }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          showFbMessage('返信しました（owner だけが見られます）');
+          refreshFeedback();
+        } else {
+          showFbMessage(data.message || '返信に失敗しました');
+        }
+      } catch (_e) {
+        showFbMessage('認証サーバーに接続できませんでした');
+      } finally {
+        replyBtn.disabled = false;
+      }
+    });
+
+    return wrap;
+  }
+
+  async function refreshFeedback() {
+    if (!fbList) return;
+    showFbMessage('読み込み中…');
+    try {
+      const res = await fetch('/api/owner/feedback', { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showFbMessage(data.message || '要望の読み込みに失敗しました');
+        return;
+      }
+      const items = Array.isArray(data.items) ? data.items : [];
+      const unread = items.filter((it) => !it.read).length;
+      if (fbCount) fbCount.textContent = items.length ? ('全' + items.length + '件（未読' + unread + '件）') : '';
+      fbList.textContent = '';
+      if (!items.length) {
+        showFbMessage('まだ要望は届いていません');
+        return;
+      }
+      showFbMessage('');
+      items.forEach((item) => { fbList.appendChild(renderFeedbackItem(item)); });
+    } catch (_e) {
+      showFbMessage('認証サーバーに接続できませんでした');
+    }
+  }
+
+  if (fbRefreshBtn) fbRefreshBtn.addEventListener('click', refreshFeedback);
+  // owner パネルを開いたときにも一覧を読み込む。
+  const _origRefreshOwnerInfo = refreshOwnerInfo;
+  refreshOwnerInfo = function () { _origRefreshOwnerInfo(); refreshFeedback(); };
 }
 
 })();
