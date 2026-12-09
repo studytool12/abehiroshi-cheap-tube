@@ -89,7 +89,7 @@ function getSearchConfig() {
         return cfg;
       }
     } catch (_) {}
-    return { ytapi: true, worker: true };
+    return { ytapi: true, worker: true, search_priority: ['self', 'worker', 'piped'] };
   })();
   return _searchConfigPromise;
 }
@@ -633,26 +633,73 @@ async function doSearch(resetPage = false) {
       && !filters.features;
     const searchCfg = await getSearchConfig();
 
-    // 自作検索 API（v1.16・Cloudflare 優先）: Worker から YouTube へ直結する
-    // 自前ルート。フィルター既定のときだけ試し、ダメなら下の ytapi / Worker
-    // / Piped / Invidious へ落ちる。search-config に self が無くても試す
-    // （古いキャッシュ対策で、明示的に false のときだけ止める）。
-    if (searchCfg.self !== false && !raw && filtersAreDefault && (currentPage === 1 || currentSource === 'self')) {
-      try {
-        const selfFilters = { q, nextpage: currentPage > 1 ? (selfNextpages[currentPage] || null) : null };
-        const resp = await fetch(buildSelfApiPath(selfFilters), { signal: AbortSignal.timeout(12000) });
-        if (!resp.ok) throw new Error(`Self HTTP ${resp.status}`);
-        const selfData = await resp.json();
-        if (selfData.error) throw new Error(selfData.error);
-        if (selfData.results && selfData.results.length) { raw = selfData; usedSource = 'self'; }
-      } catch (selfErr) {
-        console.warn('[Search] Self API failed, falling back:', selfErr);
+    // v1.27: 検索で使う API の優先順位は owner が site_config で決める
+    // （/api/search-config の search_priority。既定は自作API → ねむのWorker → Piped）。
+    // その順に試し、ダメなら下の ytapi → Piped／Invidious へ落ちる。
+    // フィルター既定のときだけ試す（フィルター付きは下の Piped／Invidious の
+    // 既存の処理に任せる）。2ページ目以降は今の取得元に留まる。
+    const searchPriority = (Array.isArray(searchCfg.search_priority)
+      ? searchCfg.search_priority.filter((n) => ['self', 'worker', 'piped'].includes(n))
+      : []);
+    const priorityOrder = searchPriority.length ? searchPriority : ['self', 'worker', 'piped'];
+    let pipedTried = false;
+    for (const backend of priorityOrder) {
+      if (raw || !filtersAreDefault) break;
+      if (backend === 'self') {
+        // 自作検索 API（v1.16・Cloudflare 優先）: Worker から YouTube へ直結する
+        // 自前ルート。search-config に self が無くても試す（古いキャッシュ対策で、
+        // 明示的に false のときだけ止める）。
+        if (searchCfg.self !== false && (currentPage === 1 || currentSource === 'self')) {
+          try {
+            const selfFilters = { q, nextpage: currentPage > 1 ? (selfNextpages[currentPage] || null) : null };
+            const resp = await fetch(buildSelfApiPath(selfFilters), { signal: AbortSignal.timeout(12000) });
+            if (!resp.ok) throw new Error(`Self HTTP ${resp.status}`);
+            const selfData = await resp.json();
+            if (selfData.error) throw new Error(selfData.error);
+            if (selfData.results && selfData.results.length) { raw = selfData; usedSource = 'self'; }
+          } catch (selfErr) {
+            console.warn('[Search] Self API failed, falling back:', selfErr);
+          }
+        }
+      } else if (backend === 'worker') {
+        // Self-hosted Worker metadata API (Invidious-compatible): it needs no quota
+        // and is immune to public-instance outages.
+        // v1.4 (#5): 未設定の場合は試さない。
+        if (searchCfg.worker && (currentPage === 1 || currentSource === 'worker')) {
+          try {
+            const workerFilters = { q, nextpage: currentPage > 1 ? (workerNextpages[currentPage] || null) : null };
+            const resp = await fetch(buildWorkerApiPath(workerFilters), { signal: AbortSignal.timeout(12000) });
+            if (!resp.ok) throw new Error(`Worker HTTP ${resp.status}`);
+            const workerData = await resp.json();
+            if (workerData.error) throw new Error(workerData.error);
+            if (workerData.results && workerData.results.length) { raw = workerData; usedSource = 'worker'; }
+          } catch (workerErr) {
+            console.warn('[Search] Worker API failed, falling back:', workerErr);
+          }
+        }
+      } else if (backend === 'piped') {
+        // Piped: ここではフィルター既定のときだけ優先順位どおりに試す
+        // （フィルター付きは下の既存の処理が担う）。失敗しても下で
+        // Invidious へ落ちる。ここで試し済みなら下では試さない。
+        if (currentPage === 1 || currentSource === 'piped') {
+          pipedTried = true;
+          try {
+            const pipedFilters = getPipedFilters();
+            const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
+            if (!resp.ok) throw new Error(`Piped HTTP ${resp.status}`);
+            const pipedData = await resp.json();
+            if (pipedData.error) throw new Error(pipedData.error);
+            if (pipedData.results && pipedData.results.length) { raw = pipedData; usedSource = 'piped'; }
+          } catch (pipedErr) {
+            console.warn('[Search] Piped failed, falling back:', pipedErr);
+          }
+        }
       }
     }
 
     // YouTube Data API v3 is quota-based and immune to instance outages,
-    // so try it first for plain keyword searches (it ignores the
-    // Invidious-only filters, hence the defaults check). Any failure
+    // so try it after the owner-priority backends for plain keyword searches
+    // (it ignores the Invidious-only filters, hence the defaults check). Any failure
     // (including "not configured") falls through to Invidious / Piped.
     // v1.4 (#5): 未設定の場合は /api/search-config で確認して試さない。
     if (!raw && searchCfg.ytapi && filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
@@ -668,24 +715,6 @@ async function doSearch(resetPage = false) {
       }
     }
 
-    // Self-hosted Worker metadata API (Invidious-compatible) comes right
-    // after the YouTube Data API: it needs no quota and is immune to
-    // public-instance outages. Same plain-keyword-only conditions as
-    // ytapi, and any failure falls through to Invidious / Piped.
-    // v1.4 (#5): 未設定の場合は試さない。
-    if (searchCfg.worker && !raw && filtersAreDefault && (currentPage === 1 || currentSource === 'worker')) {
-      try {
-        const workerFilters = { q, nextpage: currentPage > 1 ? (workerNextpages[currentPage] || null) : null };
-        const resp = await fetch(buildWorkerApiPath(workerFilters), { signal: AbortSignal.timeout(12000) });
-        if (!resp.ok) throw new Error(`Worker HTTP ${resp.status}`);
-        const workerData = await resp.json();
-        if (workerData.error) throw new Error(workerData.error);
-        if (workerData.results && workerData.results.length) { raw = workerData; usedSource = 'worker'; }
-      } catch (workerErr) {
-        console.warn('[Search] Worker API failed, falling back:', workerErr);
-      }
-    }
-
     const searchOrder = (typeof getSettings === 'function') ? (getSettings().searchSourceOrder || 'inv-piped') : 'inv-piped';
     // page 2+ navigation → stay on currentSource for Piped nextpage token continuity
     // page 1 (initial load, new search, filter change) → always use setting
@@ -693,7 +722,9 @@ async function doSearch(resetPage = false) {
       ? currentSource
       : (searchOrder === 'piped-inv' ? 'piped' : 'invidious');
 
-    if (!raw && primarySource === 'piped') {
+    // v1.27: 優先順位のループで Piped を試し済みなら、ここでは試さない
+    // （同じ検索を2回投げないため）。その場合は Invidious へ進む。
+    if (!raw && primarySource === 'piped' && !pipedTried) {
       try {
         const pipedFilters = getPipedFilters();
         const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
@@ -715,14 +746,16 @@ async function doSearch(resetPage = false) {
         usedSource = 'invidious';
       } catch (invErr) {
         console.warn('[Search] Invidious failed, trying Piped:', invErr);
-        try {
-          const pipedFilters = getPipedFilters();
-          const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
-          if (resp.ok) {
-            const pipedData = await resp.json();
-            if (!pipedData.error) { raw = pipedData; usedSource = 'piped'; }
-          }
-        } catch (_) {}
+        if (!pipedTried) {
+          try {
+            const pipedFilters = getPipedFilters();
+            const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
+            if (resp.ok) {
+              const pipedData = await resp.json();
+              if (!pipedData.error) { raw = pipedData; usedSource = 'piped'; }
+            }
+          } catch (_) {}
+        }
         if (!raw) throw invErr;
       }
     }

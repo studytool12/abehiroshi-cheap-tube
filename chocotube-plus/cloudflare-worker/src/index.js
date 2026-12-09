@@ -920,9 +920,22 @@ async function handleSetPassphrase(request, env) {
   return jsonResponse({ ok: true, role: body.role, revoked: deleted });
 }
 
-/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}}。 */
+/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}, search_priority:["self","worker","piped"]}。 */
+const SEARCH_BACKENDS = ["self", "worker", "piped"];
+const DEFAULT_SEARCH_PRIORITY = ["self", "worker", "piped"];
+
+function cleanSearchPriority(raw) {
+  if (!Array.isArray(raw) || raw.length !== SEARCH_BACKENDS.length) return [...DEFAULT_SEARCH_PRIORITY];
+  const seen = new Set();
+  for (const name of raw) {
+    if (!SEARCH_BACKENDS.includes(name) || seen.has(name)) return [...DEFAULT_SEARCH_PRIORITY];
+    seen.add(name);
+  }
+  return [...raw];
+}
+
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false } };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY] };
   try {
     const raw = await env.ABE_CONFIG.get("site_config");
     if (!raw) return defaults;
@@ -943,6 +956,7 @@ async function readSiteConfig(env) {
         ann && typeof ann === "object" && typeof ann.text === "string" && ann.text.length <= 200
           ? { text: ann.text, enabled: ann.enabled === true }
           : { text: "", enabled: false },
+      search_priority: cleanSearchPriority(parsed.search_priority),
     };
   } catch (_e) {
     return defaults;
@@ -955,8 +969,8 @@ async function writeSiteConfig(env, cfg) {
 
 /**
  * GET /api/site-settings（公開）
- * { ok, bandwidth_mode, wallpaper, thumb_quality, announcement, total_access } を返す。
- * 帯域モード・固定壁紙・お知らせバナー・累計アクセス数は全員が読むものなので認証なし。
+ * { ok, bandwidth_mode, wallpaper, thumb_quality, announcement, search_priority, total_access } を返す。
+ * 帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・累計アクセス数は全員が読むものなので認証なし。
  */
 async function handleSiteSettings(env) {
   const cfg = await readSiteConfig(env);
@@ -969,6 +983,7 @@ async function handleSiteSettings(env) {
     wallpaper: cfg.wallpaper,
     thumb_quality: cfg.thumb_quality,
     announcement: cfg.announcement,
+    search_priority: cfg.search_priority,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -982,8 +997,10 @@ async function handleSiteSettings(env) {
  *                   "bandwidth_mode": "normal"|"limited"|"relaxed"（省略可）,
  *                   "wallpaper": null | {type:"color"|"image", value:"..."}（省略可）,
  *                   "thumb_quality": "high"|"standard"|"economy"（省略可）,
- *                   "announcement": null | {text:"...", enabled:true|false}（省略可） }
- * 帯域モード・固定壁紙・サムネイル画質・お知らせバナーを変更する。変更した項目だけを更新する。
+ *                   "announcement": null | {text:"...", enabled:true|false}（省略可）,
+ *                   "search_priority": ["self","worker","piped"] の並べ替え（省略可。
+ *                     3つとも1回ずつ、重複なし。検索で使う API の優先順位） }
+ * 帯域モード・固定壁紙・サムネイル画質・お知らせバナー・検索APIの優先順位を変更する。変更した項目だけを更新する。
  * お知らせバナーの文面は200文字まで。null を送ると文面を空にして非表示に戻す。
  */
 async function handleOwnerSiteConfig(request, env) {
@@ -1042,8 +1059,20 @@ async function handleOwnerSiteConfig(request, env) {
       return jsonResponse({ ok: false, error: "invalid_announcement" }, 400);
     }
   }
+  if (body.search_priority !== undefined) {
+    const prio = body.search_priority;
+    if (
+      !Array.isArray(prio) ||
+      prio.length !== SEARCH_BACKENDS.length ||
+      new Set(prio).size !== SEARCH_BACKENDS.length ||
+      prio.some((name) => !SEARCH_BACKENDS.includes(name))
+    ) {
+      return jsonResponse({ ok: false, error: "invalid_search_priority" }, 400);
+    }
+    cfg.search_priority = [...prio];
+  }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority });
 }
 
 /**

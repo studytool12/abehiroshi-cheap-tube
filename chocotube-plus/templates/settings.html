@@ -536,6 +536,38 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">検索で使う API の優先順位（全員に適用・owner専用）</div>
+              <div class="settings-row-desc">検索のときにどの API から先に試すか決めます。1番目がダメなら2番目、2番目がダメなら3番目へ進みます。どれもダメなときは今まで通り別の方法で探します。同じものを2回選ぶことはできません</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc">1番目
+                <select class="settings-text-input" id="ownerSearchPriority1">
+                  <option value="self">自作API</option>
+                  <option value="worker">ねむのWorker</option>
+                  <option value="piped">Piped</option>
+                </select>
+              </label>
+              <label class="settings-row-desc">2番目
+                <select class="settings-text-input" id="ownerSearchPriority2">
+                  <option value="self">自作API</option>
+                  <option value="worker">ねむのWorker</option>
+                  <option value="piped">Piped</option>
+                </select>
+              </label>
+              <label class="settings-row-desc">3番目
+                <select class="settings-text-input" id="ownerSearchPriority3">
+                  <option value="self">自作API</option>
+                  <option value="worker">ねむのWorker</option>
+                  <option value="piped">Piped</option>
+                </select>
+              </label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerSearchPrioritySaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerSearchPriorityMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">ログインパスワードを変更（owner専用）</div>
               <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
             </div>

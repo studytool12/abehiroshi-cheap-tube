@@ -321,6 +321,11 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.27 — 使用API切替（owner パネル）</h3>
+      <ul>
+        <li>owner が設定画面の owner 欄から、検索で使う API の優先順位（自作API・ねむのWorker・Piped）を変えられるようになりました。1番目がダメなら2番目、2番目がダメなら3番目へ進みます。どれもダメなときは今まで通り別の方法で探します</li>
+        <li>順番は Cloudflare の Worker に保存され、検索画面はその設定を読んで試す順番を決めます（今まで通り自作API → ねむのWorker → Piped が既定です）</li>
+      </ul>
       <h3>v1.26 — お知らせバナー編集（owner パネル）</h3>
       <ul>
         <li>owner が設定画面の owner 欄からお知らせバナーの文面と表示／非表示を変えられるようになりました。表示するとホームと検索ページの一番上に出ます（文面は200文字まで）</li>

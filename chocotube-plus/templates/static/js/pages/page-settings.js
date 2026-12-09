@@ -631,6 +631,15 @@ function initOwnerPanel() {
         const ann = data.announcement || {};
         if (annInput) annInput.value = ann.text || '';
         if (annEnabled) annEnabled.checked = ann.enabled === true;
+        // 検索APIの優先順位（v1.27）
+        const prio = Array.isArray(data.search_priority) ? data.search_priority : ['self', 'worker', 'piped'];
+        const prioLabels = { self: '自作API', worker: 'ねむのWorker', piped: 'Piped' };
+        ['ownerSearchPriority1', 'ownerSearchPriority2', 'ownerSearchPriority3'].forEach((id, i) => {
+          const sel = document.getElementById(id);
+          if (sel && prio[i]) sel.value = prio[i];
+        });
+        const prioMessage = document.getElementById('ownerSearchPriorityMessage');
+        if (prioMessage) prioMessage.textContent = '今の順番：' + prio.map((n) => prioLabels[n] || n).join(' → ');
       }
     } catch (_e) { /* 表示だけなので失敗しても無視する */ }
   }
@@ -784,6 +793,40 @@ function initOwnerPanel() {
   const wpClearBtn = document.getElementById('ownerWallpaperClearBtn');
   const wpMessage = document.getElementById('ownerWallpaperMessage');
   const showWpMessage = (text) => { if (wpMessage) wpMessage.textContent = text; };
+
+  // 検索APIの優先順位（v1.27）：1番目・2番目・3番目を owner が決める。
+  const prioSaveBtn = document.getElementById('ownerSearchPrioritySaveBtn');
+  const prioMessage = document.getElementById('ownerSearchPriorityMessage');
+  const showPrioMessage = (text) => { if (prioMessage) prioMessage.textContent = text; };
+  if (prioSaveBtn) prioSaveBtn.addEventListener('click', async () => {
+    const prio = ['ownerSearchPriority1', 'ownerSearchPriority2', 'ownerSearchPriority3']
+      .map((id) => { const sel = document.getElementById(id); return sel ? sel.value : ''; });
+    if (new Set(prio).size !== 3) {
+      showPrioMessage('同じものを2回選ぶことはできません。3つとも違うものを選んでください');
+      return;
+    }
+    prioSaveBtn.disabled = true;
+    showPrioMessage('保存中…');
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ search_priority: prio }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        const labels = { self: '自作API', worker: 'ねむのWorker', piped: 'Piped' };
+        showPrioMessage('検索APIの優先順位を変えました（今の順番：' + prio.map((n) => labels[n] || n).join(' → ') + '）。次回の検索から反映されます');
+      } else {
+        showPrioMessage(data.message || '保存に失敗しました');
+      }
+    } catch (_e) {
+      showPrioMessage('認証サーバーに接続できませんでした');
+    } finally {
+      prioSaveBtn.disabled = false;
+    }
+  });
 
   if (annSaveBtn) annSaveBtn.addEventListener('click', async () => {
     const text = (annInput ? annInput.value : '').trim();

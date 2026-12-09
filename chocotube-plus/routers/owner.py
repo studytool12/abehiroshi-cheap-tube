@@ -13,7 +13,7 @@
 - POST /api/owner/site-config：帯域モード・固定壁紙・サムネイル画質・お知らせ
   バナーを変える（全使用者に適用）。
 - GET /api/owner/stats：累計アクセス数を返す（owner 専用）。
-- GET /api/site-settings：帯域モード・固定壁紙・お知らせバナー・累計アクセス数を返す（公開）。
+- GET /api/site-settings：帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・累計アクセス数を返す（公開）。
   固定壁紙と帯域モードとお知らせバナーは全員が読むものなので認証なし。
 """
 
@@ -208,6 +208,17 @@ async def api_owner_site_config(request: Request):
             payload["announcement"] = {"text": ann["text"], "enabled": ann["enabled"]}
         else:
             return JSONResponse({"ok": False, "message": "お知らせバナーの設定が正しくありません"}, status_code=400)
+    if "search_priority" in data:
+        prio = data["search_priority"]
+        if (
+            isinstance(prio, list)
+            and len(prio) == 3
+            and len(set(prio)) == 3
+            and all(name in ("self", "worker", "piped") for name in prio)
+        ):
+            payload["search_priority"] = list(prio)
+        else:
+            return JSONResponse({"ok": False, "message": "検索APIの優先順位が正しくありません"}, status_code=400)
     if len(payload) == 1:
         return JSONResponse({"ok": False, "message": "変更する項目がありません"}, status_code=400)
     status, result = await _worker_post("/api/owner/site-config", payload)
@@ -226,6 +237,7 @@ async def api_owner_site_config(request: Request):
         "wallpaper": result.get("wallpaper"),
         "thumb_quality": result.get("thumb_quality"),
         "announcement": result.get("announcement"),
+        "search_priority": result.get("search_priority"),
     }
 
 
@@ -321,4 +333,5 @@ async def api_site_settings(request: Request):
         "total_access": settings.get("total_access") or 0,
         "thumb_quality": settings.get("thumb_quality") or "standard",
         "announcement": settings.get("announcement") or {"text": "", "enabled": False},
+        "search_priority": settings.get("search_priority") or ["self", "worker", "piped"],
     }

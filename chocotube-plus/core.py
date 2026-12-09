@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.26"
+APP_VERSION = "1.27"
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
@@ -145,9 +145,25 @@ def _clean_announcement(raw) -> dict:
     return {"text": text[:200], "enabled": raw.get("enabled") is True}
 
 
+_SEARCH_BACKENDS = ("self", "worker", "piped")
+_DEFAULT_SEARCH_PRIORITY = ["self", "worker", "piped"]
+
+
+def _clean_search_priority(raw) -> list:
+    """Worker から来た検索APIの優先順位を3つの重複なし配列に整える。"""
+    if (
+        isinstance(raw, list)
+        and len(raw) == len(_SEARCH_BACKENDS)
+        and len(set(raw)) == len(_SEARCH_BACKENDS)
+        and all(name in _SEARCH_BACKENDS for name in raw)
+    ):
+        return list(raw)
+    return list(_DEFAULT_SEARCH_PRIORITY)
+
+
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
-    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}}
+    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY)}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -165,6 +181,7 @@ async def get_site_settings() -> dict:
                 "total_access": data.get("total_access") or 0,
                 "thumb_quality": data.get("thumb_quality") or "standard",
                 "announcement": _clean_announcement(data.get("announcement")),
+                "search_priority": _clean_search_priority(data.get("search_priority")),
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"

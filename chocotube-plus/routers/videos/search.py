@@ -7,7 +7,7 @@ import httpx
 from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
-from core import get_client
+from core import get_client, get_site_settings
 
 router = APIRouter()
 
@@ -16,13 +16,29 @@ router = APIRouter()
 # ytapi / Worker API は環境変数がないと毎回 503 を返すだけなので、
 # 前端はこれを1回だけ確認し、未設定のものは最初から試さない。
 # 外部への問い合わせは一切しない。
+# v1.27: 検索で使う API の優先順位（owner が site_config で決める）も返す。
+# 既定は ["self", "worker", "piped"]（自作API → ねむのWorker → Piped）。
 @router.get("/api/search-config")
 async def api_search_config():
+    priority = ["self", "worker", "piped"]
+    try:
+        settings = await get_site_settings()
+        prio = settings.get("search_priority")
+        if (
+            isinstance(prio, list)
+            and len(prio) == 3
+            and len(set(prio)) == 3
+            and all(name in ("self", "worker", "piped") for name in prio)
+        ):
+            priority = list(prio)
+    except Exception:
+        pass
     return JSONResponse({
         "ytapi": bool(os.environ.get("YOUTUBE_API_KEY", "").strip()),
         "worker": bool(os.environ.get("WORKER_API_BASE_URL", "").strip()),
         # 自作検索は Cloudflare の Worker ルートが常に生きている（v1.16）。
         "self": True,
+        "search_priority": priority,
     })
 
 
