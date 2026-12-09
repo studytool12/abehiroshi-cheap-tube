@@ -95,9 +95,18 @@ const RENDER_ORIGIN = "https://abehiroshi-cheap.onrender.com";
 // アプリの AuthMiddleware を通すための Cookie 値。main.py の
 // AUTH_COOKIE_VALUE と同じ公開の静的マーカー（秘密ではない）。
 const RENDER_AUTH_COOKIE_VALUE = "choco_session_ok";
-// 動画情報キャッシュの KV への保存期間（7日）。新鮮とみなす時間は
+// 動画情報キャッシュの KV への保存期間（30日）。新鮮とみなす時間は
 // v1.30 から owner の設定（site_config.ttl.videoinfo_hours、既定24時間）。
-const VIDEOINFO_STORE_SECONDS = 7 * 24 * 60 * 60;
+// v1.35（仕様 8.3 永続キャッシュ）：保存期間を 7日→30日に延ばし、
+// 人気の動画は下のスライド更新で実質ずっと残るようにした。
+const VIDEOINFO_STORE_SECONDS = 30 * 24 * 60 * 60;
+// v1.35：新鮮なヒット／STALE返却のとき、保存からこの時間が過ぎていたら
+// 同じ中身を保存し直して KV の期限を延ばす（スライド式の更新）。
+// よく見られる動画だけ期限が延び続け、見られない動画は30日で消える。
+// 書き込みは1動画あたり3日に1回までなので、KV の書き込み枠（無料1日1000回）
+// を圧迫しない。cachedAt は変えないため、新鮮さの判定（既定24時間）は
+// そのままで、古いデータが新鮮扱いされることはない。
+const VIDEOINFO_REFRESH_AFTER_SECONDS = 3 * 24 * 60 * 60;
 // VIP の 1 日あたりダウンロード回数の上限（v1.18）。owner は無制限。
 const DL_DAILY_LIMIT = 5;
 // ダウンロード回数カウンタ（KV `dl:<token>:<JST日付>`）の保存期間（2日）。
@@ -620,14 +629,38 @@ async function handleOwnerFeedbackRead(request, env) {
 }
 
 /**
- * GET /api/cache/videoinfo/:video_id（Step 6・仕様 8.2）
+ * GET /api/cache/videoinfo/:video_id（Step 6・仕様 8.2・8.3）
  * 動画情報の KV キャッシュ。流れは仕様書の図の通り：
  *   KV確認 → ヒット（新鮮なうち＝owner設定の時間以内、既定24時間）→ 即時返却（X-Cache: HIT）
  *          → ミス/期限切れ → Render問い合わせ → KV保存 → 返却（X-Cache: MISS）
  *          → Render障害時 → 期限切れキャッシュがあれば返却（X-Cache: STALE）
+ * v1.35（仕様 8.3 永続キャッシュ）：保存期間は30日。ヒット／STALE返却のとき
+ * 保存から3日以上過ぎていたら同じ中身を保存し直し、よく見られる動画の
+ * 期限だけが延び続ける（見られない動画は30日で消える）。cachedAt は変えない
+ * ので、新鮮さの判定はそのままで古いデータが新鮮扱いされることはない。
  * 返すのは公開の動画メタデータのみ。ブラウザからの cross-origin fetch のため
  * Access-Control-Allow-Origin: * をつける（認証情報は使わない）。
  */
+/**
+ * v1.35（仕様 8.3）：動画情報キャッシュのスライド更新。保存から
+ * refreshAfterSeconds 以上過ぎたエントリを、同じ中身（cachedAt はそのまま）
+ * で保存し直し、KV の期限を30日延ばす。よく見られる動画だけが残り続ける。
+ * 応答を遅くしないよう呼び出し側は ctx.waitUntil で回す。失敗しても
+ * 返却は止めない。HIT のときは新鮮さの半分（下限12時間・上限3日）を
+ * 過ぎたら延ばす。STALE のときは3日を過ぎたら延ばす。
+ */
+async function refreshVideoinfoCache(env, cacheKey, envelope, nowSeconds, refreshAfterSeconds) {
+  const age = nowSeconds - (envelope.cachedAt || 0);
+  if (age <= refreshAfterSeconds) return;
+  try {
+    await env.ABE_CACHE.put(cacheKey, JSON.stringify(envelope), {
+      expirationTtl: VIDEOINFO_STORE_SECONDS,
+    });
+  } catch (_e) {
+    // 保存し直しの失敗は返却を止めない。
+  }
+}
+
 async function handleCacheVideoinfo(request, env, url, ctx) {
   const videoId = decodeURIComponent(url.pathname.slice("/api/cache/videoinfo/".length));
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
@@ -661,7 +694,15 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
 
   // 新鮮なキャッシュがあれば Render に触らず即返す。
   if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < videoinfoFreshSeconds) {
-    if (ctx) ctx.waitUntil(recordCacheStat(env, "videoinfo", "hit"));
+    if (ctx) {
+      ctx.waitUntil(recordCacheStat(env, "videoinfo", "hit"));
+      // v1.35：新鮮さの半分（下限12時間・上限3日）を過ぎていたら期限を延ばす。
+      const refreshAfter = Math.max(
+        12 * 60 * 60,
+        Math.min(VIDEOINFO_REFRESH_AFTER_SECONDS, videoinfoFreshSeconds / 2),
+      );
+      ctx.waitUntil(refreshVideoinfoCache(env, cacheKey, envelope, nowSeconds, refreshAfter));
+    }
     return cacheResponse(envelope.data, 200, "HIT");
   }
 
@@ -703,7 +744,11 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
 
   // Render 障害時：期限切れでもキャッシュが残っていればそれを返す。
   if (envelope && envelope.data) {
-    if (ctx) ctx.waitUntil(recordCacheStat(env, "videoinfo", "stale"));
+    if (ctx) {
+      ctx.waitUntil(recordCacheStat(env, "videoinfo", "stale"));
+      // v1.35：障害中も人気の動画の期限を延ばし、復旧までの代替表示を保つ。
+      ctx.waitUntil(refreshVideoinfoCache(env, cacheKey, envelope, nowSeconds, VIDEOINFO_REFRESH_AFTER_SECONDS));
+    }
     return cacheResponse(envelope.data, 200, "STALE");
   }
   return cacheResponse({ ok: false, error: "origin_unavailable" }, 502, "NONE");
