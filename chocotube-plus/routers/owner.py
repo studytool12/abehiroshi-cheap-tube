@@ -223,6 +223,29 @@ async def api_owner_site_config(request: Request):
         if not isinstance(data["emergency"], bool):
             return JSONResponse({"ok": False, "message": "緊急帯域保護モードの設定が正しくありません"}, status_code=400)
         payload["emergency"] = data["emergency"]
+    if "ttl" in data:
+        t = data["ttl"]
+        if not isinstance(t, dict):
+            return JSONResponse({"ok": False, "message": "キャッシュの保持時間の設定が正しくありません"}, status_code=400)
+        ttl_payload: dict = {}
+        if "videoinfo_hours" in t:
+            vh = t["videoinfo_hours"]
+            if not isinstance(vh, int) or isinstance(vh, bool) or vh < 1 or vh > 72:
+                return JSONResponse({"ok": False, "message": "動画情報の保持時間は1〜72時間で入力してください"}, status_code=400)
+            ttl_payload["videoinfo_hours"] = vh
+        if "search_hours" in t:
+            sh = t["search_hours"]
+            if not isinstance(sh, int) or isinstance(sh, bool) or sh < 1 or sh > 24:
+                return JSONResponse({"ok": False, "message": "検索結果の保持時間は1〜24時間で入力してください"}, status_code=400)
+            ttl_payload["search_hours"] = sh
+        if "thumb_max_age" in t:
+            ta = t["thumb_max_age"]
+            if not isinstance(ta, int) or isinstance(ta, bool) or ta < 3600 or ta > 604800:
+                return JSONResponse({"ok": False, "message": "サムネイルの保持時間は1〜168時間で入力してください"}, status_code=400)
+            ttl_payload["thumb_max_age"] = ta
+        if not ttl_payload:
+            return JSONResponse({"ok": False, "message": "キャッシュの保持時間の設定が正しくありません"}, status_code=400)
+        payload["ttl"] = ttl_payload
     if len(payload) == 1:
         return JSONResponse({"ok": False, "message": "変更する項目がありません"}, status_code=400)
     status, result = await _worker_post("/api/owner/site-config", payload)
@@ -243,6 +266,7 @@ async def api_owner_site_config(request: Request):
         "announcement": result.get("announcement"),
         "search_priority": result.get("search_priority"),
         "emergency": result.get("emergency"),
+        "ttl": result.get("ttl"),
     }
 
 
@@ -372,4 +396,5 @@ async def api_site_settings(request: Request):
         "announcement": settings.get("announcement") or {"text": "", "enabled": False},
         "search_priority": settings.get("search_priority") or ["self", "worker", "piped"],
         "emergency": settings.get("emergency") is True,
+        "ttl": settings.get("ttl") or {"videoinfo_hours": 24, "search_hours": 1, "thumb_max_age": 86400},
     }

@@ -593,6 +593,26 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">キャッシュの保持時間（全員に適用・owner専用）</div>
+              <div class="settings-row-desc">動画情報・検索結果・サムネイルを保存しておく時間を決めます。長くすると YouTube へ取りに行く回数が減って速くなりますが、古い情報が残りやすくなります。短くすると新しい情報が早く出ますが、取りに行く回数が増えます</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc">動画情報
+                <input type="number" class="settings-text-input" id="ownerTtlVideoinfoHours" min="1" max="72" step="1" inputmode="numeric" /> 時間
+              </label>
+              <label class="settings-row-desc">検索結果
+                <input type="number" class="settings-text-input" id="ownerTtlSearchHours" min="1" max="24" step="1" inputmode="numeric" /> 時間
+              </label>
+              <label class="settings-row-desc">サムネイル
+                <input type="number" class="settings-text-input" id="ownerTtlThumbHours" min="1" max="168" step="1" inputmode="numeric" /> 時間
+              </label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerTtlSaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerTtlMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">ログインパスワードを変更（owner専用）</div>
               <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
             </div>

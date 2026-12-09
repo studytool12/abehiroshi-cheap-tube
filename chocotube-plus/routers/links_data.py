@@ -6,7 +6,7 @@
 確認日は LINKS_CHECKED_DATE を参照。
 """
 
-LINKS_CHECKED_DATE = "2026-12-07"
+LINKS_CHECKED_DATE = "2026-12-09"
 
 CATEGORIES = [
     {"id": "youtube", "label": "YouTube系"},
@@ -2500,6 +2500,42 @@ DISTRIBUTION_LINKS = [
         "category": "proxy",
         "added": "2026-12-08",
         "note": "SW型と推測・学習サイト偽装（2026-12-08確認）",
+    },
+    # ---- 2026-12-09追加：毎日プロキシ探索で発見したGAS製・教育機関ドメイン配下の本命5件（2回確認で生存） ----
+    {
+        "name": "うおtube by sennin",
+        "url": "https://script.google.com/a/macros/oskedu.jp/s/AKfycbyAGkj0YfVq1W3dCuTNtBjHFiZPp5x1sxH8cySIQE23vYBZcxFUQsEBrAgCEBsk9BfFew/exec",
+        "category": "youtube",
+        "added": "2026-12-09",
+        "note": "GAS製・教育機関ドメイン（oskedu.jp）",
+    },
+    {
+        "name": "しあtube",
+        "url": "https://script.google.com/a/macros/nerima-edu.jp/s/AKfycbxm0tNsWUp7nhFboWBgldo4diYLQIHKCB1YaCa2OI6gwe50HxuEbRb5wHh53rjaaWwArw/exec",
+        "category": "youtube",
+        "added": "2026-12-09",
+        "note": "GAS製・教育機関ドメイン（nerima-edu.jp）",
+    },
+    {
+        "name": "海斗tube",
+        "url": "https://script.google.com/a/macros/g.himeji-hyg.ed.jp/s/AKfycbxxDjsRjMZnEge1_mjHV5WRem7etxCENhSWT0gXhuwTdQX52GOm6dtQOWVNBgte0MkgUQ/exec",
+        "category": "youtube",
+        "added": "2026-12-09",
+        "note": "GAS製・教育機関ドメイン（g.himeji-hyg.ed.jp）",
+    },
+    {
+        "name": "海斗ダウンローダー",
+        "url": "https://script.google.com/a/macros/g.himeji-hyg.ed.jp/s/AKfycbxilFYx8SniWbvvn89YXI5INsKEnEQ2Qfj64gHkGvQEzSDfgOgN_U6gZeKU6eJQuFEagQ/exec",
+        "category": "youtube",
+        "added": "2026-12-09",
+        "note": "GAS製・教育機関ドメイン（g.himeji-hyg.ed.jp）・ダウンローダー",
+    },
+    {
+        "name": "PointMarket | ポイマ v2",
+        "url": "https://script.google.com/a/macros/g.sendai-c.ed.jp/s/AKfycbxsk0JB8Lal1KnZLCaPcxqCXTK33cxkeMVoI7Bvqr37uBgvooFQGmwjt6NBxw6iYeUBbw/exec",
+        "category": "proxy",
+        "added": "2026-12-09",
+        "note": "GAS製・教育機関ドメイン（g.sendai-c.ed.jp）・多機能（プロキシ・YouTube・ブラウザ等）",
     },
 
 ]

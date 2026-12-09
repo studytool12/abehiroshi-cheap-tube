@@ -1056,9 +1056,26 @@ async function handleSetPassphrase(request, env) {
   return jsonResponse({ ok: true, role: body.role, revoked: deleted });
 }
 
-/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}, search_priority:["self","worker","piped"], emergency:false}。 */
+/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}, search_priority:["self","worker","piped"], emergency:false, ttl:{videoinfo_hours:24, search_hours:1, thumb_max_age:86400}}。 */
 const SEARCH_BACKENDS = ["self", "worker", "piped"];
 const DEFAULT_SEARCH_PRIORITY = ["self", "worker", "piped"];
+
+// v1.30 APIごとのTTL設定（仕様 8.2）：owner がキャッシュの保持時間を変えられる。
+// 動画情報＝新鮮とみなす時間（時間）、検索＝新鮮とみなす時間（時間）、
+// サムネイル＝エッジキャッシュの max-age（秒）。範囲外は既定に戻す。
+const DEFAULT_TTL = { videoinfo_hours: 24, search_hours: 1, thumb_max_age: 86400 };
+
+function cleanTtl(raw) {
+  const out = { ...DEFAULT_TTL };
+  if (!raw || typeof raw !== "object") return out;
+  const vh = raw.videoinfo_hours;
+  if (Number.isInteger(vh) && vh >= 1 && vh <= 72) out.videoinfo_hours = vh;
+  const sh = raw.search_hours;
+  if (Number.isInteger(sh) && sh >= 1 && sh <= 24) out.search_hours = sh;
+  const ta = raw.thumb_max_age;
+  if (Number.isInteger(ta) && ta >= 3600 && ta <= 604800) out.thumb_max_age = ta;
+  return out;
+}
 
 function cleanSearchPriority(raw) {
   if (!Array.isArray(raw) || raw.length !== SEARCH_BACKENDS.length) return [...DEFAULT_SEARCH_PRIORITY];
@@ -1071,7 +1088,7 @@ function cleanSearchPriority(raw) {
 }
 
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL } };
   try {
     const raw = await env.ABE_CONFIG.get("site_config");
     if (!raw) return defaults;
@@ -1095,6 +1112,8 @@ async function readSiteConfig(env) {
       search_priority: cleanSearchPriority(parsed.search_priority),
       // v1.29 緊急帯域保護モード：on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止。
       emergency: parsed.emergency === true,
+      // v1.30 APIごとのTTL設定：動画情報・検索・サムネイルのキャッシュ保持時間。
+      ttl: cleanTtl(parsed.ttl),
     };
   } catch (_e) {
     return defaults;

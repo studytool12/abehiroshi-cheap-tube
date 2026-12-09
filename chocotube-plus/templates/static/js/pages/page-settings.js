@@ -648,6 +648,14 @@ function initOwnerPanel() {
         });
         const prioMessage = document.getElementById('ownerSearchPriorityMessage');
         if (prioMessage) prioMessage.textContent = '今の順番：' + prio.map((n) => prioLabels[n] || n).join(' → ');
+        // キャッシュの保持時間（v1.30）
+        const ttl = data.ttl || {};
+        const ttlVideoinfo = document.getElementById('ownerTtlVideoinfoHours');
+        if (ttlVideoinfo) ttlVideoinfo.value = ttl.videoinfo_hours ?? 24;
+        const ttlSearch = document.getElementById('ownerTtlSearchHours');
+        if (ttlSearch) ttlSearch.value = ttl.search_hours ?? 1;
+        const ttlThumb = document.getElementById('ownerTtlThumbHours');
+        if (ttlThumb) ttlThumb.value = Math.round((ttl.thumb_max_age ?? 86400) / 3600);
       }
     } catch (_e) { /* 表示だけなので失敗しても無視する */ }
     // キャッシュのヒット率（v1.28）
@@ -934,6 +942,49 @@ function initOwnerPanel() {
       showPrioMessage('認証サーバーに接続できませんでした');
     } finally {
       prioSaveBtn.disabled = false;
+    }
+  });
+
+  // キャッシュの保持時間（v1.30）：動画情報・検索結果・サムネイルの3つを owner が決める。
+  const ttlSaveBtn = document.getElementById('ownerTtlSaveBtn');
+  const ttlMessage = document.getElementById('ownerTtlMessage');
+  const showTtlMessage = (text) => { if (ttlMessage) ttlMessage.textContent = text; };
+  if (ttlSaveBtn) ttlSaveBtn.addEventListener('click', async () => {
+    const readHours = (id) => { const el = document.getElementById(id); return el ? Number(el.value) : NaN; };
+    const videoinfoHours = readHours('ownerTtlVideoinfoHours');
+    const searchHours = readHours('ownerTtlSearchHours');
+    const thumbHours = readHours('ownerTtlThumbHours');
+    if (!Number.isInteger(videoinfoHours) || videoinfoHours < 1 || videoinfoHours > 72) {
+      showTtlMessage('動画情報の保持時間は1〜72時間で入力してください');
+      return;
+    }
+    if (!Number.isInteger(searchHours) || searchHours < 1 || searchHours > 24) {
+      showTtlMessage('検索結果の保持時間は1〜24時間で入力してください');
+      return;
+    }
+    if (!Number.isInteger(thumbHours) || thumbHours < 1 || thumbHours > 168) {
+      showTtlMessage('サムネイルの保持時間は1〜168時間で入力してください');
+      return;
+    }
+    ttlSaveBtn.disabled = true;
+    showTtlMessage('保存中…');
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ttl: { videoinfo_hours: videoinfoHours, search_hours: searchHours, thumb_max_age: thumbHours * 3600 } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        showTtlMessage('キャッシュの保持時間を変えました（動画情報 ' + videoinfoHours + '時間・検索結果 ' + searchHours + '時間・サムネイル ' + thumbHours + '時間）。今ある保存データはそのまま残ります');
+      } else {
+        showTtlMessage(data.message || '保存に失敗しました');
+      }
+    } catch (_e) {
+      showTtlMessage('認証サーバーに接続できませんでした');
+    } finally {
+      ttlSaveBtn.disabled = false;
     }
   });
 
