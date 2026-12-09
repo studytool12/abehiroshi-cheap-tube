@@ -249,6 +249,38 @@ async def api_owner_stats(request: Request):
     return {"ok": True, "total_access": settings.get("total_access") or 0}
 
 
+# ---- キャッシュのヒット率と削除（v1.28・owner 専用） ----
+# Worker が数えた HIT／MISS と保存中の件数を owner だけが読める。
+# 削除は Worker の KV（動画情報・プレイヤー・検索の3種類）を全部消す。
+
+@router.get("/api/owner/cache-stats")
+async def api_owner_cache_stats(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    status, result = await _worker_get("/api/stats/cache", {"token": token})
+    if status != 200 or not result.get("ok"):
+        message = "認証サーバーに接続できませんでした" if status == 502 else "キャッシュの状態を読み込めませんでした"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    return {"ok": True, "stats": result.get("stats") or {}, "entries": result.get("entries") or {}}
+
+
+@router.post("/api/owner/cache/clear")
+async def api_owner_cache_clear(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    status, result = await _worker_post("/api/owner/cache/clear", {"token": token})
+    if status != 200 or not result.get("ok"):
+        message = "認証サーバーに接続できませんでした" if status == 502 else "キャッシュの削除に失敗しました"
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
+    return {"ok": True, "deleted": result.get("deleted") or {}, "total": result.get("total") or 0}
+
+
 # ---- 要望送信機能（v1.25） ----
 # 要望はブラウザから直接 Worker へ送られ、KV に保存される。
 # 一覧・返信・既読は owner だけがここ（設定の owner 欄）から読める。

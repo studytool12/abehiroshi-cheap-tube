@@ -568,6 +568,19 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">キャッシュのヒット率と削除（owner専用）</div>
+              <div class="settings-row-desc">動画情報・動画のストリーム取得・検索結果を Cloudflare に保存しておいたものが、どれくらい使われたか見られます。ヒット率が高いほど、YouTube へ取りに行く回数が少なく速くなります。削除すると保存しておいた結果が全部消え、次からは取り直しになります（ヒット率の数え直しも最初からになります）</div>
+            </div>
+            <div class="settings-row-desc" id="ownerCacheStatsLabel">—</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerCacheRefreshBtn" type="button">表示を更新する</button>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerCacheClearBtn" type="button">キャッシュを削除する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerCacheMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">ログインパスワードを変更（owner専用）</div>
               <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
             </div>

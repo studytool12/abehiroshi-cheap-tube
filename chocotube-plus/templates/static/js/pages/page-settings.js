@@ -642,6 +642,8 @@ function initOwnerPanel() {
         if (prioMessage) prioMessage.textContent = '今の順番：' + prio.map((n) => prioLabels[n] || n).join(' → ');
       }
     } catch (_e) { /* 表示だけなので失敗しても無視する */ }
+    // キャッシュのヒット率（v1.28）
+    refreshCacheStats();
   }
 
   // refreshStatus から呼ばれる：owner のときだけ表示して情報を読み込む。
@@ -793,6 +795,105 @@ function initOwnerPanel() {
   const wpClearBtn = document.getElementById('ownerWallpaperClearBtn');
   const wpMessage = document.getElementById('ownerWallpaperMessage');
   const showWpMessage = (text) => { if (wpMessage) wpMessage.textContent = text; };
+
+  // キャッシュのヒット率と削除（v1.28）：Worker が数えた HIT／MISS を表示する。
+  const cacheLabel = document.getElementById('ownerCacheStatsLabel');
+  const cacheRefreshBtn = document.getElementById('ownerCacheRefreshBtn');
+  const cacheClearBtn = document.getElementById('ownerCacheClearBtn');
+  const cacheMessage = document.getElementById('ownerCacheMessage');
+  const showCacheMessage = (text) => { if (cacheMessage) cacheMessage.textContent = text; };
+
+  function formatCacheStats(data) {
+    const stats = data.stats || {};
+    const entries = data.entries || {};
+    const parts = [];
+    const kinds = [
+      ['videoinfo', '動画情報'],
+      ['player', 'ストリーム取得'],
+      ['search', '検索結果'],
+    ];
+    let totalHit = 0;
+    let totalMiss = 0;
+    for (const [key, label] of kinds) {
+      const s = stats[key] || {};
+      const hit = Number(s.hit) || 0;
+      const miss = Number(s.miss) || 0;
+      const stale = Number(s.stale) || 0;
+      totalHit += hit;
+      totalMiss += miss;
+      const rate = (hit + miss) > 0 ? Math.round((hit / (hit + miss)) * 100) : null;
+      const entry = entries[key] || {};
+      const entryText = typeof entry.count === 'number'
+        ? (entry.complete ? '保存 ' + entry.count + '件' : '保存 1000件以上')
+        : '保存件数不明';
+      let line = label + '：ヒット ' + hit + '回／ミス ' + miss + '回';
+      line += rate === null ? '（まだ記録なし' : '（ヒット率 ' + rate + '%';
+      if (stale > 0) line += '・期限切れのまま返した ' + stale + '回';
+      line += '・' + entryText + '）';
+      parts.push(line);
+    }
+    const totalRate = (totalHit + totalMiss) > 0
+      ? Math.round((totalHit / (totalHit + totalMiss)) * 100) : null;
+    let text = parts.join(' ／ ');
+    text += totalRate === null ? ' ／ 合計ヒット率：まだ記録なし' : ' ／ 合計ヒット率 ' + totalRate + '%';
+    if (stats.since) {
+      const since = new Date(stats.since * 1000);
+      text += '（' + since.getFullYear() + '/' + (since.getMonth() + 1) + '/' + since.getDate()
+        + ' ' + String(since.getHours()).padStart(2, '0') + ':' + String(since.getMinutes()).padStart(2, '0')
+        + ' から数えた分）';
+    }
+    return text;
+  }
+
+  async function refreshCacheStats() {
+    if (!cacheLabel) return;
+    try {
+      const res = await fetch('/api/owner/cache-stats', { credentials: 'same-origin' });
+      if (!res.ok) {
+        cacheLabel.textContent = '読み込めませんでした';
+        return;
+      }
+      const data = await res.json();
+      cacheLabel.textContent = formatCacheStats(data);
+    } catch (_e) {
+      cacheLabel.textContent = '読み込めませんでした';
+    }
+  }
+
+  if (cacheRefreshBtn) cacheRefreshBtn.addEventListener('click', async () => {
+    cacheRefreshBtn.disabled = true;
+    showCacheMessage('読み込み中…');
+    await refreshCacheStats();
+    showCacheMessage('表示を更新しました');
+    cacheRefreshBtn.disabled = false;
+  });
+
+  if (cacheClearBtn) cacheClearBtn.addEventListener('click', async () => {
+    if (!window.confirm('キャッシュを全部削除しますか？保存しておいた動画情報・ストリーム取得・検索結果が消え、次からは取り直しになります。ヒット率の数え直しも最初からになります。')) {
+      return;
+    }
+    cacheClearBtn.disabled = true;
+    showCacheMessage('削除中…');
+    try {
+      const res = await fetch('/api/owner/cache/clear', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        showCacheMessage('キャッシュを削除しました（合計 ' + (data.total ?? 0) + '件）。ヒット率の数え直しも最初からになります');
+        await refreshCacheStats();
+      } else {
+        showCacheMessage(data.message || '削除に失敗しました');
+      }
+    } catch (_e) {
+      showCacheMessage('認証サーバーに接続できませんでした');
+    } finally {
+      cacheClearBtn.disabled = false;
+    }
+  });
 
   // 検索APIの優先順位（v1.27）：1番目・2番目・3番目を owner が決める。
   const prioSaveBtn = document.getElementById('ownerSearchPrioritySaveBtn');

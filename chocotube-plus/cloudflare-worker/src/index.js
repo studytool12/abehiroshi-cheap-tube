@@ -59,6 +59,10 @@
  *   - POST /api/owner/feedback/reply  : 要望への返信（v1.25・owner 専用）。
  *                                     返信も owner だけが読める。
  *   - POST /api/owner/feedback/read   : 要望を既読にする（v1.25・owner 専用）。
+ *   - GET  /api/stats/cache           : キャッシュの HIT／MISS 数とヒット率
+ *                                     （v1.28・owner 専用）。保存中の件数も返す。
+ *   - POST /api/owner/cache/clear     : キャッシュを全部削除する（v1.28・owner 専用）。
+ *                                     削除するとヒット率の数え直しも最初からになる。
  *   - それ以外                       : 404
  *
  * Step 6 の考え方：
@@ -120,7 +124,7 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname.startsWith("/api/cache/videoinfo/")) {
-      return handleCacheVideoinfo(request, env, url);
+      return handleCacheVideoinfo(request, env, url, ctx);
     }
 
     if (request.method === "POST" && url.pathname === "/api/vip/set-passphrase") {
@@ -161,12 +165,12 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/api/yt/search") {
-      return handleYtSearch(request, env);
+      return handleYtSearch(request, env, ctx);
     }
 
     const playerMatch = url.pathname.match(/^\/api\/yt\/player\/([A-Za-z0-9_-]{11})$/);
     if (request.method === "GET" && playerMatch) {
-      return handleYtPlayer(request, env, playerMatch[1]);
+      return handleYtPlayer(request, env, playerMatch[1], ctx);
     }
 
     if (request.method === "POST" && url.pathname === "/api/dl/consume") {
@@ -204,6 +208,15 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/owner/feedback/read") {
       return handleOwnerFeedbackRead(request, env);
+    }
+
+    // v1.28 キャッシュのヒット率と削除（owner 専用）。
+    if (request.method === "GET" && url.pathname === "/api/stats/cache") {
+      return handleCacheStats(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/cache/clear") {
+      return handleOwnerCacheClear(request, env);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -615,7 +628,7 @@ async function handleOwnerFeedbackRead(request, env) {
  * 返すのは公開の動画メタデータのみ。ブラウザからの cross-origin fetch のため
  * Access-Control-Allow-Origin: * をつける（認証情報は使わない）。
  */
-async function handleCacheVideoinfo(request, env, url) {
+async function handleCacheVideoinfo(request, env, url, ctx) {
   const videoId = decodeURIComponent(url.pathname.slice("/api/cache/videoinfo/".length));
   if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) {
     return cacheResponse({ ok: false, error: "invalid_video_id" }, 400, "NONE");
@@ -644,6 +657,7 @@ async function handleCacheVideoinfo(request, env, url) {
 
   // 新鮮なキャッシュがあれば Render に触らず即返す。
   if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < VIDEOINFO_FRESH_SECONDS) {
+    if (ctx) ctx.waitUntil(recordCacheStat(env, "videoinfo", "hit"));
     return cacheResponse(envelope.data, 200, "HIT");
   }
 
@@ -679,11 +693,13 @@ async function handleCacheVideoinfo(request, env, url) {
     } catch (_e) {
       // KV 保存の失敗は返却を止めない。
     }
+    if (ctx) ctx.waitUntil(recordCacheStat(env, "videoinfo", "miss"));
     return cacheResponse(freshData, 200, "MISS");
   }
 
   // Render 障害時：期限切れでもキャッシュが残っていればそれを返す。
   if (envelope && envelope.data) {
+    if (ctx) ctx.waitUntil(recordCacheStat(env, "videoinfo", "stale"));
     return cacheResponse(envelope.data, 200, "STALE");
   }
   return cacheResponse({ ok: false, error: "origin_unavailable" }, 502, "NONE");
@@ -709,6 +725,126 @@ async function recordRateHit(env, rateKey, count, firstAt) {
   await env.ABE_CONFIG.put(rateKey, JSON.stringify({ count, firstAt }), {
     expirationTtl: CACHE_RATE_WINDOW_SECONDS,
   });
+}
+
+// v1.28 キャッシュの HIT／MISS を数える。KV（ABE_CACHE）に 1つの JSON として保存する。
+// { videoinfo: {hit, miss, stale}, player: {hit, miss}, search: {hit, miss}, since: <UNIX秒> }
+// 応答を遅くしないよう、呼び出し側は ctx.waitUntil で裏側に回す。
+// 同時に来たリクエストで読み書きが重なると 1回分が消えることがある（おおよその数）。
+const CACHE_STATS_KEY = "cache_stats";
+const CACHE_STATS_TTL_SECONDS = 30 * 24 * 60 * 60;
+const CACHE_CLEAR_PREFIXES = [
+  ["videoinfo", "api_cache:videoinfo:"],
+  ["player", "ytplayer:"],
+  ["search", "ytsearch:"],
+];
+
+function emptyCacheStats() {
+  return {
+    videoinfo: { hit: 0, miss: 0, stale: 0 },
+    player: { hit: 0, miss: 0 },
+    search: { hit: 0, miss: 0 },
+    since: Math.floor(Date.now() / 1000),
+  };
+}
+
+async function recordCacheStat(env, kind, result) {
+  try {
+    const raw = await env.ABE_CACHE.get(CACHE_STATS_KEY);
+    let stats = null;
+    try {
+      stats = raw ? JSON.parse(raw) : null;
+    } catch (_e) {
+      stats = null;
+    }
+    if (!stats || typeof stats !== "object") stats = emptyCacheStats();
+    const bucket = stats[kind];
+    if (bucket && typeof bucket[result] === "number") bucket[result] += 1;
+    await env.ABE_CACHE.put(CACHE_STATS_KEY, JSON.stringify(stats), {
+      expirationTtl: CACHE_STATS_TTL_SECONDS,
+    });
+  } catch (_e) {
+    // 統計の保存失敗は本体の応答を止めない。
+  }
+}
+
+/**
+ * GET /api/stats/cache（v1.28・owner 専用）
+ * キャッシュの HIT／MISS 数と保存中の件数を返す。owner トークン必須。
+ * 返すのは { stats: {videoinfo:{hit,miss,stale}, player:{hit,miss}, search:{hit,miss}, since},
+ *            entries: {videoinfo:{count,complete}, player:{...}, search:{...}} }。
+ * entries の count は最大 1000 件まで数え、complete が false ならそれ以上ある。
+ */
+async function handleCacheStats(request, env, url) {
+  const token = await requireOwnerTokenFromQuery(request, env, url);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  let stats = null;
+  try {
+    const raw = await env.ABE_CACHE.get(CACHE_STATS_KEY);
+    if (raw) stats = JSON.parse(raw);
+  } catch (_e) {
+    stats = null;
+  }
+  if (!stats || typeof stats !== "object") {
+    stats = { videoinfo: { hit: 0, miss: 0, stale: 0 }, player: { hit: 0, miss: 0 }, search: { hit: 0, miss: 0 }, since: null };
+  }
+  const entries = {};
+  for (const [name, prefix] of CACHE_CLEAR_PREFIXES) {
+    try {
+      const listed = await env.ABE_CACHE.list({ prefix, limit: 1000 });
+      entries[name] = { count: (listed.keys || []).length, complete: !!listed.list_complete };
+    } catch (_e) {
+      entries[name] = { count: 0, complete: false };
+    }
+  }
+  return jsonResponse({ ok: true, stats, entries });
+}
+
+/**
+ * POST /api/owner/cache/clear（v1.28・owner 専用）
+ * リクエスト JSON: { "token": "<owner トークン>" }。
+ * 動画情報・プレイヤー・検索のキャッシュ（KV の3つの接頭辞）を全部削除する。
+ * 削除した件数を種類ごとに返す。ヒット率の数え直しも最初からにするため、
+ * 統計（cache_stats）も一緒に消す。削除は最大 500 件（種類ごとに 5ページ×100件）
+ * まで行い、それ以上ある場合は残る（もう一度押せば続きを消せる）。
+ */
+async function handleOwnerCacheClear(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  const deleted = { videoinfo: 0, player: 0, search: 0 };
+  for (const [name, prefix] of CACHE_CLEAR_PREFIXES) {
+    let cursor;
+    for (let page = 0; page < 5; page++) {
+      let listed;
+      try {
+        listed = await env.ABE_CACHE.list({ prefix, cursor, limit: 100 });
+      } catch (_e) {
+        break;
+      }
+      for (const entry of listed.keys || []) {
+        try {
+          await env.ABE_CACHE.delete(entry.name);
+          deleted[name] += 1;
+        } catch (_e) {
+          // 1件の削除失敗は全体を止めない。
+        }
+      }
+      if (listed.list_complete) break;
+      cursor = listed.cursor;
+      if (!cursor) break;
+    }
+  }
+  try {
+    await env.ABE_CACHE.delete(CACHE_STATS_KEY);
+  } catch (_e) {
+    // 統計の削除失敗は結果を止めない。
+  }
+  const total = deleted.videoinfo + deleted.player + deleted.search;
+  return jsonResponse({ ok: true, deleted, total });
 }
 
 /**
@@ -1144,7 +1280,7 @@ const YT_SEARCH_FRESH_SECONDS = 60 * 60;
 const YT_SEARCH_STORE_SECONDS = 2 * 60 * 60;
 const YT_UPSTREAM_TIMEOUT_MS = 5000;
 
-async function handleYtPlayer(request, env, videoId) {
+async function handleYtPlayer(request, env, videoId, ctx) {
   const clientIp = getClientIp(request);
   const rateKey = `ytplayer_rate:${clientIp}`;
   const rate = await readRateCounter(env, rateKey);
@@ -1167,6 +1303,7 @@ async function handleYtPlayer(request, env, videoId) {
   }
   if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < YT_PLAYER_FRESH_SECONDS) {
     envelope.data._cache = "HIT";
+    if (ctx) ctx.waitUntil(recordCacheStat(env, "player", "hit"));
     return jsonResponse(envelope.data, 200, { "X-Cache": "HIT" });
   }
 
@@ -1215,6 +1352,7 @@ async function handleYtPlayer(request, env, videoId) {
   }
   data._source = "self-worker";
   data._cache = "MISS";
+  if (ctx) ctx.waitUntil(recordCacheStat(env, "player", "miss"));
   // v1.24：取得した結果を KV に保存する（保存の失敗は返却を止めない）。
   try {
     await env.ABE_CACHE.put(
@@ -1228,7 +1366,7 @@ async function handleYtPlayer(request, env, videoId) {
   return jsonResponse(data, 200, { "X-Cache": "MISS" });
 }
 
-async function handleYtSearch(request, env) {
+async function handleYtSearch(request, env, ctx) {
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") || "").trim();
   const nextpage = url.searchParams.get("nextpage") || "";
@@ -1256,6 +1394,7 @@ async function handleYtSearch(request, env) {
         const envelope = JSON.parse(raw);
         if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < YT_SEARCH_FRESH_SECONDS) {
           envelope.data._cache = "HIT";
+          if (ctx) ctx.waitUntil(recordCacheStat(env, "search", "hit"));
           return jsonResponse(envelope.data, 200, { "X-Cache": "HIT" });
         }
       }
@@ -1351,6 +1490,8 @@ async function handleYtSearch(request, env) {
     return jsonResponse({ ok: false, error: "parse_failed" }, 502);
   }
   const payload = { results, nextpage: next, _source: "self", _cache: "MISS" };
+  // v1.28：1ページ目の取得は MISS として数える（続きページは数えない）。
+  if (searchCacheKey && ctx) ctx.waitUntil(recordCacheStat(env, "search", "miss"));
   // v1.24：1ページ目の結果を KV に保存する（保存の失敗は返却を止めない）。
   if (searchCacheKey) {
     try {
