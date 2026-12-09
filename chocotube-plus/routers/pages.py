@@ -107,7 +107,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.25"
+CURRENT_VERSION = "1.26"
 
 router = APIRouter()
 
@@ -123,7 +123,8 @@ async def index_page(request: Request):
     if not core._keepalive_self_url:
         core._keepalive_self_url = self_url
     _access_counter["count"] += 1
-    return templates.TemplateResponse(request, "index.html", {"access_count": _access_counter["count"]})
+    settings = await core.get_site_settings()
+    return templates.TemplateResponse(request, "index.html", {"access_count": _access_counter["count"], "announcement": settings.get("announcement") or {"text": "", "enabled": False}})
 
 
 @router.get("/trending")
@@ -188,7 +189,8 @@ async def shorts_page(request: Request, video_id: str):
 
 @router.get("/search")
 async def search_page(request: Request):
-    return templates.TemplateResponse(request, "search.html")
+    settings = await core.get_site_settings()
+    return templates.TemplateResponse(request, "search.html", {"announcement": settings.get("announcement") or {"text": "", "enabled": False}})
 
 
 @router.get("/channel")

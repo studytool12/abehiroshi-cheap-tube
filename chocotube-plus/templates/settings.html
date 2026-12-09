@@ -521,6 +521,21 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">お知らせバナー（全員に適用・owner専用）</div>
+              <div class="settings-row-desc">ホームと検索ページの一番上に表示するお知らせです。文面は200文字まで。表示するにチェックを入れて保存すると、全員に見えるようになります。空のまま保存すると表示されません</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="text" class="settings-text-input" id="ownerAnnouncementInput" placeholder="お知らせの文面（200文字まで）" maxlength="200" autocomplete="off" />
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerAnnouncementEnabled" /> 表示する</label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerAnnouncementSaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerAnnouncementMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">ログインパスワードを変更（owner専用）</div>
               <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
             </div>

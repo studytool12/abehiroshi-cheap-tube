@@ -598,6 +598,13 @@ function initOwnerPanel() {
 
   const showBwMessage = (text) => { if (bwMessage) bwMessage.textContent = text; };
 
+  // お知らせバナー（v1.26）：文面と表示／非表示を owner が設定する。
+  const annInput = document.getElementById('ownerAnnouncementInput');
+  const annEnabled = document.getElementById('ownerAnnouncementEnabled');
+  const annSaveBtn = document.getElementById('ownerAnnouncementSaveBtn');
+  const annMessage = document.getElementById('ownerAnnouncementMessage');
+  const showAnnMessage = (text) => { if (annMessage) annMessage.textContent = text; };
+
   function markBandwidthMode(mode) {
     if (!bwRow) return;
     const labels = { normal: '通常', limited: '節約', relaxed: '緩和' };
@@ -621,6 +628,9 @@ function initOwnerPanel() {
         const data = await res.json();
         markBandwidthMode(data.bandwidth_mode || 'normal');
         markThumbQuality(data.thumb_quality || 'standard');
+        const ann = data.announcement || {};
+        if (annInput) annInput.value = ann.text || '';
+        if (annEnabled) annEnabled.checked = ann.enabled === true;
       }
     } catch (_e) { /* 表示だけなので失敗しても無視する */ }
   }
@@ -774,6 +784,39 @@ function initOwnerPanel() {
   const wpClearBtn = document.getElementById('ownerWallpaperClearBtn');
   const wpMessage = document.getElementById('ownerWallpaperMessage');
   const showWpMessage = (text) => { if (wpMessage) wpMessage.textContent = text; };
+
+  if (annSaveBtn) annSaveBtn.addEventListener('click', async () => {
+    const text = (annInput ? annInput.value : '').trim();
+    const enabled = !!(annEnabled && annEnabled.checked);
+    if (text.length > 200) {
+      showAnnMessage('文面は200文字までです');
+      return;
+    }
+    if (enabled && !text) {
+      showAnnMessage('表示するには文面を入れてください');
+      return;
+    }
+    annSaveBtn.disabled = true;
+    showAnnMessage('保存中…');
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ announcement: { text, enabled } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        showAnnMessage(enabled ? 'お知らせバナーを表示しました（ホームと検索ページに出ます）' : 'お知らせバナーを非表示にしました');
+      } else {
+        showAnnMessage(data.message || '保存に失敗しました');
+      }
+    } catch (_e) {
+      showAnnMessage('認証サーバーに接続できませんでした');
+    } finally {
+      annSaveBtn.disabled = false;
+    }
+  });
 
   async function setWallpaper(wallpaper) {
     showWpMessage('変更中…');

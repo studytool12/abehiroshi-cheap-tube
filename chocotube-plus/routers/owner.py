@@ -10,10 +10,11 @@
   なる。同時にセッション世代を上げて全員ログアウトさせる。
 - POST /api/owner/set-passphrase：VIP / owner 合言葉を変える。ハッシュだけを
   KV に保存し、その側のトークンをすべて無効化する。
-- POST /api/owner/site-config：帯域モード・固定壁紙を変える（全使用者に適用）。
+- POST /api/owner/site-config：帯域モード・固定壁紙・サムネイル画質・お知らせ
+  バナーを変える（全使用者に適用）。
 - GET /api/owner/stats：累計アクセス数を返す（owner 専用）。
-- GET /api/site-settings：帯域モード・固定壁紙・累計アクセス数を返す（公開）。
-  固定壁紙と帯域モードは全員が読むものなので認証なし。
+- GET /api/site-settings：帯域モード・固定壁紙・お知らせバナー・累計アクセス数を返す（公開）。
+  固定壁紙と帯域モードとお知らせバナーは全員が読むものなので認証なし。
 """
 
 import hashlib
@@ -194,6 +195,19 @@ async def api_owner_site_config(request: Request):
         if data["thumb_quality"] not in ("high", "standard", "economy"):
             return JSONResponse({"ok": False, "message": "サムネイル画質が正しくありません"}, status_code=400)
         payload["thumb_quality"] = data["thumb_quality"]
+    if "announcement" in data:
+        ann = data["announcement"]
+        if ann is None:
+            payload["announcement"] = None
+        elif (
+            isinstance(ann, dict)
+            and isinstance(ann.get("text"), str)
+            and len(ann["text"]) <= 200
+            and isinstance(ann.get("enabled"), bool)
+        ):
+            payload["announcement"] = {"text": ann["text"], "enabled": ann["enabled"]}
+        else:
+            return JSONResponse({"ok": False, "message": "お知らせバナーの設定が正しくありません"}, status_code=400)
     if len(payload) == 1:
         return JSONResponse({"ok": False, "message": "変更する項目がありません"}, status_code=400)
     status, result = await _worker_post("/api/owner/site-config", payload)
@@ -211,6 +225,7 @@ async def api_owner_site_config(request: Request):
         "bandwidth_mode": result.get("bandwidth_mode"),
         "wallpaper": result.get("wallpaper"),
         "thumb_quality": result.get("thumb_quality"),
+        "announcement": result.get("announcement"),
     }
 
 
@@ -305,4 +320,5 @@ async def api_site_settings(request: Request):
         "wallpaper": settings.get("wallpaper"),
         "total_access": settings.get("total_access") or 0,
         "thumb_quality": settings.get("thumb_quality") or "standard",
+        "announcement": settings.get("announcement") or {"text": "", "enabled": False},
     }

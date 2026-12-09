@@ -24,9 +24,10 @@
  *   - GET  /api/session/generation  : セッション世代番号を返す
  *   - POST /api/session/bump        : owner 専用。セッション世代番号を +1 し、
  *                                     ログイン中の全ユーザーを強制ログアウトする
- *   - GET  /api/site-settings       : サイト全体の設定（帯域モード・固定壁紙）と
- *                                     累計アクセス数を返す（公開）
- *   - POST /api/owner/site-config   : owner 専用。帯域モード・固定壁紙を変更する
+ *   - GET  /api/site-settings       : サイト全体の設定（帯域モード・固定壁紙・
+ *                                     お知らせバナー）と累計アクセス数を返す（公開）
+ *   - POST /api/owner/site-config   : owner 専用。帯域モード・固定壁紙・
+ *                                     サムネイル画質・お知らせバナーを変更する
  *   - POST /api/stats/access        : 累計アクセス数を増やす（ログイン時にアプリが呼ぶ）
  *   - GET  /api/cache/videoinfo/:id : 動画情報の KV キャッシュ（Step 6・8.2）
  *   - GET  /api/thumb/:video_id      : サムネイルの Cloudflare Cache 配信（8.4）
@@ -919,15 +920,16 @@ async function handleSetPassphrase(request, env) {
   return jsonResponse({ ok: true, role: body.role, revoked: deleted });
 }
 
-/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard"}。 */
+/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}}。 */
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard" };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false } };
   try {
     const raw = await env.ABE_CONFIG.get("site_config");
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     const mode = parsed.bandwidth_mode;
     const quality = parsed.thumb_quality;
+    const ann = parsed.announcement;
     return {
       bandwidth_mode:
         mode === "limited" || mode === "relaxed" ? mode : "normal",
@@ -937,6 +939,10 @@ async function readSiteConfig(env) {
           : null,
       thumb_quality:
         quality === "high" || quality === "economy" ? quality : "standard",
+      announcement:
+        ann && typeof ann === "object" && typeof ann.text === "string" && ann.text.length <= 200
+          ? { text: ann.text, enabled: ann.enabled === true }
+          : { text: "", enabled: false },
     };
   } catch (_e) {
     return defaults;
@@ -949,8 +955,8 @@ async function writeSiteConfig(env, cfg) {
 
 /**
  * GET /api/site-settings（公開）
- * { ok, bandwidth_mode, wallpaper, total_access } を返す。
- * 帯域モード・固定壁紙・累計アクセス数は全員が読むものなので認証なし。
+ * { ok, bandwidth_mode, wallpaper, thumb_quality, announcement, total_access } を返す。
+ * 帯域モード・固定壁紙・お知らせバナー・累計アクセス数は全員が読むものなので認証なし。
  */
 async function handleSiteSettings(env) {
   const cfg = await readSiteConfig(env);
@@ -962,6 +968,7 @@ async function handleSiteSettings(env) {
     bandwidth_mode: cfg.bandwidth_mode,
     wallpaper: cfg.wallpaper,
     thumb_quality: cfg.thumb_quality,
+    announcement: cfg.announcement,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -973,8 +980,11 @@ async function handleSiteSettings(env) {
  * POST /api/owner/site-config（owner 専用）
  * リクエスト JSON: { "token": "<owner トークン>",
  *                   "bandwidth_mode": "normal"|"limited"|"relaxed"（省略可）,
- *                   "wallpaper": null | {type:"color"|"image", value:"..."}（省略可） }
- * 帯域モードと固定壁紙を変更する。変更した項目だけを更新する。
+ *                   "wallpaper": null | {type:"color"|"image", value:"..."}（省略可）,
+ *                   "thumb_quality": "high"|"standard"|"economy"（省略可）,
+ *                   "announcement": null | {text:"...", enabled:true|false}（省略可） }
+ * 帯域モード・固定壁紙・サムネイル画質・お知らせバナーを変更する。変更した項目だけを更新する。
+ * お知らせバナーの文面は200文字まで。null を送ると文面を空にして非表示に戻す。
  */
 async function handleOwnerSiteConfig(request, env) {
   const body = await readJsonBody(request);
@@ -1016,8 +1026,24 @@ async function handleOwnerSiteConfig(request, env) {
     }
     cfg.thumb_quality = body.thumb_quality;
   }
+  if (body.announcement !== undefined) {
+    const ann = body.announcement;
+    if (ann === null) {
+      cfg.announcement = { text: "", enabled: false };
+    } else if (
+      ann &&
+      typeof ann === "object" &&
+      typeof ann.text === "string" &&
+      ann.text.length <= 200 &&
+      (ann.enabled === true || ann.enabled === false)
+    ) {
+      cfg.announcement = { text: ann.text, enabled: ann.enabled };
+    } else {
+      return jsonResponse({ ok: false, error: "invalid_announcement" }, 400);
+    }
+  }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement });
 }
 
 /**

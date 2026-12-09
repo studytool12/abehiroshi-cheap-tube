@@ -3,6 +3,19 @@
 {% block body_class %}page-search{% endblock %}
 {% block head %}
 <style>
+  /* お知らせバナー（v1.26・owner が設定） */
+  .announcement-banner {
+    max-width: 1100px;
+    margin: 0.9rem auto 0;
+    padding: 0.6rem 1rem;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-left: 4px solid #0e7490;
+    color: var(--text);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    text-align: center;
+  }
   #cse-captcha-overlay {
     display: none;
     position: fixed;
@@ -107,6 +120,9 @@
 </script>
 {% endblock %}
 {% block content %}
+{% if announcement and announcement.enabled and announcement.text %}
+<div class="announcement-banner" role="status">{{ announcement.text }}</div>
+{% endif %}
 
 <div id="cse-captcha-overlay">
   <div id="cse-captcha-box">
