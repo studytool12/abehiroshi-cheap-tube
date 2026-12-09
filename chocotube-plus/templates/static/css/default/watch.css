@@ -145,6 +145,45 @@ body.page-watch .player-error {
 
 body.page-watch .player-error-icon { font-size: 2.5rem; }
 
+/* ── Sleep timer overlay ── */
+body.page-watch .sleep-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  background: rgba(var(--w-dbg), 0.95);
+  color: var(--text);
+  text-align: center;
+  padding: 2rem;
+}
+body.page-watch .sleep-overlay[hidden] { display: none; }
+body.page-watch .sleep-overlay-icon { font-size: 2.5rem; }
+body.page-watch .sleep-overlay-title {
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+body.page-watch .sleep-overlay-msg {
+  font-size: 0.88rem;
+  color: var(--muted);
+  margin: 0;
+}
+body.page-watch .sleep-resume-btn {
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.45rem 1.1rem;
+  border-radius: 0;
+  border: 1px solid transparent;
+  background: rgba(var(--w-a1), 0.85);
+  color: #fff;
+  cursor: pointer;
+}
+body.page-watch .sleep-resume-btn:hover { background: rgba(var(--w-a1), 1); }
+
 /* ===== CUSTOM VIDEO CONTROLS OVERLAY ===== */
 
 /* Center play overlay */
@@ -3446,6 +3485,54 @@ body.page-watch .switch-label-row.disabled {
 body.page-watch .pb-toggle-label {
   font-size: 0.81rem;
   color: var(--text, #e2e8f0);
+  white-space: nowrap;
+}
+
+/* ── スリープタイマー ── */
+body.page-watch .sleep-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem 0.8rem;
+  flex-wrap: wrap;
+  margin-top: 0.45rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--border);
+}
+body.page-watch .sleep-label {
+  font-size: 0.81rem;
+  color: var(--text, #e2e8f0);
+  white-space: nowrap;
+}
+body.page-watch .sleep-btns {
+  display: flex;
+  gap: 0.28rem;
+  flex-wrap: wrap;
+}
+body.page-watch .sleep-btn {
+  font-size: 0.76rem;
+  font-weight: 600;
+  padding: 0.2rem 0.55rem;
+  border-radius: 0;
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.13s, color 0.13s, border-color 0.13s;
+}
+body.page-watch .sleep-btn:hover:not(.active) {
+  color: var(--text);
+  border-color: var(--muted);
+  background: var(--surface);
+}
+body.page-watch .sleep-btn.active {
+  background: rgba(var(--w-a1), 0.85);
+  color: #fff;
+  border-color: transparent;
+}
+body.page-watch .sleep-remaining {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--accent-bright, #0000cc);
   white-space: nowrap;
 }
 body.page-watch .switch-btn {

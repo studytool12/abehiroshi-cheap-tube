@@ -120,6 +120,14 @@
               再読み込み
             </button>
           </div>
+
+          <!-- Sleep timer overlay -->
+          <div class="sleep-overlay" id="sleepOverlay" hidden>
+            <div class="sleep-overlay-icon">🌙</div>
+            <div class="sleep-overlay-title">おやすみ</div>
+            <p class="sleep-overlay-msg">スリープタイマーの時間になりました。再生を止めました。</p>
+            <button class="sleep-resume-btn" id="sleepResumeBtn" type="button">再生を再開する</button>
+          </div>
         </div>
 
         <!-- Player controls panel -->
@@ -309,6 +317,18 @@
               </label>
             </div>
             <p class="pb-hint">位置保存はストリームモードのみ有効。ループON時は自動送り無効。</p>
+
+            <!-- スリープタイマー -->
+            <div class="sleep-row" id="sleepRow">
+              <span class="sleep-label">スリープタイマー</span>
+              <div class="sleep-btns" id="sleepBtns">
+                <button class="sleep-btn active" type="button" data-min="0">オフ</button>
+                <button class="sleep-btn" type="button" data-min="15">15分</button>
+                <button class="sleep-btn" type="button" data-min="30">30分</button>
+                <button class="sleep-btn" type="button" data-min="60">60分</button>
+              </div>
+              <span class="sleep-remaining" id="sleepRemaining" hidden></span>
+            </div>
 
           </div>
         </div>

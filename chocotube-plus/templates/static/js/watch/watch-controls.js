@@ -1121,6 +1121,7 @@ async function initWatch(videoId) {
   initCustomControls();
   initNarrowSidebar();
   initPlaybackSettingsPanel();
+  if (typeof initSleepTimer === 'function') initSleepTimer();
   initComments(videoId);
   if (listParam) initPlaylistPanel(listParam, indexParam);
 
