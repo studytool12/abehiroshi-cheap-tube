@@ -1,6 +1,46 @@
 {% extends "base.html" %}
 {% block title %}{% if server_videoinfo %}{{ server_videoinfo.title }} - abehiroshi-cheap{% else %}視聴中 - abehiroshi-cheap{% endif %}{% endblock %}
 {% block body_class %}page-watch{% endblock %}
+{% block head %}
+<!-- v1.73: 再生画面だけの軽い独自デザイン（CSSのみ・新規アセットなし）。
+     YouTube風の角ばった見た目から、丸み＋ティール（#0ea5a4）のアクセントへ。
+     既存の id / クラス名・配置・機能は一切変えていない。 -->
+<style>
+  /* プレイヤー：角を丸めてカード化（従来は角0・影なし） */
+  body.page-watch .player-wrap {
+    border-radius: 16px;
+    box-shadow: 0 10px 28px rgba(5, 9, 20, 0.35);
+    outline: 1px solid rgba(255, 255, 255, 0.08);
+  }
+  body.page-watch .player-wrap:fullscreen { border-radius: 0; box-shadow: none; outline: none; }
+  /* タイトル：左にティールのアクセント線（従来は装飾なし） */
+  body.page-watch .watch-title {
+    border-left: 4px solid #0ea5a4;
+    padding-left: 0.65rem;
+    font-size: 1.2rem;
+  }
+  /* 再生モード切替：ピル型＋ティール表示（従来は角0の青ボタン＋下線バー） */
+  body.page-watch .pc-mode-btn { border-radius: 999px; }
+  body.page-watch .pc-mode-btn.active {
+    background: linear-gradient(135deg, #0ea5a4, #0d9488);
+    border-color: transparent;
+  }
+  body.page-watch .pc-mode-btn.active::after { display: none; }
+  /* 関連動画見出し：先頭にティールのドット（従来は文字のみ） */
+  body.page-watch .related-title::before {
+    content: "";
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 0.45rem;
+    border-radius: 50%;
+    background: #0ea5a4;
+    vertical-align: 1px;
+  }
+  /* 操作パネル：角を丸めてプレイヤーとそろえる（従来は角0） */
+  body.page-watch .player-controls { border-radius: 12px; }
+</style>
+{% endblock %}
 {% block content %}
 <main class="watch-main" id="watchMain">
     <div class="watch-layout">

@@ -46,6 +46,27 @@ async def json_editer(request: Request):
     )
 
 
+@router.get("/tool/programing/javascript-editer")
+async def javascript_editer(request: Request):
+    return templates.TemplateResponse(
+        request, "tool/programing/javascript-editer.html", {"active": "tool"}
+    )
+
+
+@router.get("/tool/programing/css-editer")
+async def css_editer(request: Request):
+    return templates.TemplateResponse(
+        request, "tool/programing/css-editer.html", {"active": "tool"}
+    )
+
+
+@router.get("/tool/programing/svg-editer")
+async def svg_editer(request: Request):
+    return templates.TemplateResponse(
+        request, "tool/programing/svg-editer.html", {"active": "tool"}
+    )
+
+
 @router.get("/tool/programing/workspace")
 async def workspace(request: Request):
     return templates.TemplateResponse(

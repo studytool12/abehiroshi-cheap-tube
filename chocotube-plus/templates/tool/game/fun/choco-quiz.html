@@ -4,8 +4,6 @@
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
 <title>チョコクイズ</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Noto+Sans+JP:wght@400;500;700;900&display=swap">
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 
@@ -32,7 +30,7 @@ html,body{
     radial-gradient(700px 500px at 85% 5%,rgba(139,69,19,0.22),transparent 65%),
     var(--bg);
   background-attachment:fixed;
-  font-family:'Noto Sans JP',sans-serif;
+  font-family:system-ui,-apple-system,'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;
   color:var(--text);
   overflow-x:hidden;
 }
@@ -53,7 +51,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 #titleScreen{justify-content:center;gap:0}
 
 .title-logo{
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   font-size:clamp(2rem,8vw,3.5rem);
   font-weight:900;
   text-align:center;
@@ -67,7 +65,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
   font-size:.8rem;
   color:var(--muted);
   letter-spacing:.15em;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   text-align:center;
   margin-bottom:36px;
 }
@@ -82,7 +80,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
   width:100%;
   padding:.9rem 1.2rem;
   border:none;border-radius:14px;
-  font-family:'Noto Sans JP',sans-serif;
+  font-family:system-ui,-apple-system,'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;
   font-size:.95rem;font-weight:700;
   cursor:pointer;
   position:relative;overflow:hidden;
@@ -112,7 +110,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 .high-score-row{
   font-size:.78rem;
   color:var(--muted);
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   text-align:center;
 }
 .high-score-row span{color:var(--gold);font-weight:700}
@@ -182,7 +180,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
   font-size:.75rem;
   padding:3px 9px;
   border-radius:999px;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   flex-shrink:0;
 }
 .stage-badge.cleared-badge{background:rgba(34,197,94,0.15);color:#4ade80;border:1px solid rgba(34,197,94,0.3)}
@@ -215,7 +213,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 
 .quiz-mode-label{
   font-size:.72rem;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   color:var(--muted);
   white-space:nowrap;
   letter-spacing:.06em;
@@ -256,7 +254,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
   display:flex;justify-content:space-between;
   margin-bottom:20px;
   font-size:.72rem;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   color:var(--muted);
 }
 .quiz-stats .correct-count{color:var(--green)}
@@ -275,7 +273,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 }
 .timer-num{
   font-size:1.4rem;font-weight:900;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   position:absolute;
 }
 
@@ -305,7 +303,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 }
 .question-num{
   font-size:.7rem;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   color:var(--muted);
   margin-bottom:10px;
 }
@@ -361,7 +359,7 @@ svg.timer-ring{transform:rotate(-90deg)}
   padding:.6rem 1rem;
   border-radius:10px;
   font-size:.8rem;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   margin-top:10px;
   opacity:0;
   transition:opacity .2s;
@@ -421,7 +419,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 
 .result-score-big{
   font-size:3rem;font-weight:900;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   margin-bottom:4px;
 }
 .result-score-big .numerator{color:var(--accent2)}
@@ -431,7 +429,7 @@ svg.timer-ring{transform:rotate(-90deg)}
   font-size:.75rem;
   color:var(--muted);
   margin-bottom:20px;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
 }
 .result-req .req-num{color:var(--text)}
 
@@ -450,7 +448,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 .result-hs{
   font-size:.76rem;
   color:var(--muted);
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   margin-bottom:20px;
 }
 .result-hs .hs-val{color:var(--gold)}
@@ -485,7 +483,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 /* ════════════════════ ENDLESS HUD ════════════════════ */
 .endless-hud{
   display:flex;align-items:center;gap:6px;
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
   font-size:.78rem;
   color:var(--muted);
 }
@@ -504,7 +502,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 @keyframes spin{to{transform:rotate(360deg)}}
 .loading-text{
   font-size:.85rem;color:var(--muted);
-  font-family:'Share Tech Mono',monospace;
+  font-family:ui-monospace,'SF Mono',Menlo,Consolas,monospace;
 }
 
 /* ════════════════════ SCAN LINES ════════════════════ */

@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>神経衰弱</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; background: #101c2e; overflow-x: hidden;
+    font-family: system-ui, -apple-system, "Hiragino Kaku Gothic ProN", sans-serif; }
+  #wrap { min-height: 100%; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; padding: 16px; }
+  h1 { color: #fff; font-size: 22px; }
+  #hud { display: flex; gap: 18px; color: #bcd6ff; font-size: 15px; font-weight: 700; }
+  #hud b { color: #ffd54a; }
+  #board { display: grid; grid-template-columns: repeat(4, 74px); gap: 10px; }
+  .card { width: 74px; height: 96px; perspective: 500px; cursor: pointer; }
+  .card-inner { position: relative; width: 100%; height: 100%;
+    transition: transform .35s; transform-style: preserve-3d; }
+  .card.flipped .card-inner, .card.matched .card-inner { transform: rotateY(180deg); }
+  .face { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    border-radius: 10px; backface-visibility: hidden; font-size: 34px; user-select: none; }
+  .front { background: linear-gradient(135deg, #1e88e5, #7b1fa2); color: #fff; font-size: 26px;
+    border: 2px solid rgba(255,255,255,.25); }
+  .back { background: #fff; transform: rotateY(180deg); border: 2px solid #ffd54a; }
+  .card.matched .back { background: #fff8dc; }
+  .card.matched { cursor: default; }
+  #msg { color: #9fb8d8; font-size: 13px; text-align: center; line-height: 1.7; min-height: 20px; }
+  #controls { display: flex; gap: 10px; }
+  button { background: #1e88e5; color: #fff; border: none; border-radius: 8px;
+    padding: 9px 20px; font-size: 14px; font-weight: 700; cursor: pointer; }
+  button:hover { background: #42a5f5; }
+  button.ghost { background: #33475e; }
+  .diff-on { outline: 2px solid #ffd54a; }
+  @media (max-width: 400px) {
+    #board { grid-template-columns: repeat(4, 64px); gap: 8px; }
+    .card { width: 64px; height: 84px; }
+    .face { font-size: 28px; }
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <h1>神経衰弱</h1>
+  <div id="hud"><span>めくった回数 <b id="moves">0</b></span><span>ペア <b id="pairs">0</b>/8</span><span>ベスト <b id="best">-</b></span></div>
+  <div id="board"></div>
+  <div id="msg">同じ絵を2枚めくってペアを作ろう！</div>
+  <div id="controls">
+    <button id="restartBtn">はじめから</button>
+    <button id="diffBtn" class="ghost" title="カードを12枚(6ペア)に減らす">かんたんモード</button>
+  </div>
+</div>
+<script>
+(function () {
+  var EMOJI8 = ['🍎', '🚗', '🐶', '🌸', '⚽', '🎵', '🍕', '🚀'];
+  var EMOJI6 = ['🍎', '🚗', '🐶', '🌸', '⚽', '🎵'];
+  var board = document.getElementById('board'),
+      movesEl = document.getElementById('moves'), pairsEl = document.getElementById('pairs'),
+      bestEl = document.getElementById('best'), msgEl = document.getElementById('msg'),
+      restartBtn = document.getElementById('restartBtn'), diffBtn = document.getElementById('diffBtn');
+  var easy = false, deck = [], first = null, lock = false,
+      moves = 0, pairs = 0, totalPairs = 8;
+
+  function bestKey() { return easy ? 'memory-best-easy' : 'memory-best'; }
+  function showBest() {
+    var b = localStorage.getItem(bestKey());
+    bestEl.textContent = b ? b + '回' : '-';
+  }
+  function shuffle(a) {
+    for (var i = a.length - 1; i > 0; i--) {
+      var j = (Math.random() * (i + 1)) | 0;
+      var t = a[i]; a[i] = a[j]; a[j] = t;
+    }
+    return a;
+  }
+  function build() {
+    var emojis = easy ? EMOJI6 : EMOJI8;
+    totalPairs = emojis.length;
+    deck = shuffle(emojis.concat(emojis));
+    board.style.gridTemplateColumns = easy ? 'repeat(3, 74px)' : 'repeat(4, 74px)';
+    board.innerHTML = '';
+    deck.forEach(function (e, i) {
+      var c = document.createElement('div');
+      c.className = 'card';
+      c.dataset.emoji = e;
+      c.dataset.idx = i;
+      c.innerHTML = '<div class="card-inner">' +
+        '<div class="face front">?</div>' +
+        '<div class="face back">' + e + '</div></div>';
+      c.addEventListener('click', function () { flip(c); });
+      board.appendChild(c);
+    });
+    first = null; lock = false; moves = 0; pairs = 0;
+    movesEl.textContent = '0';
+    pairsEl.textContent = '0/' + totalPairs;
+    msgEl.textContent = '同じ絵を2枚めくってペアを作ろう！';
+    showBest();
+  }
+  function flip(card) {
+    if (lock || card.classList.contains('flipped') || card.classList.contains('matched')) return;
+    card.classList.add('flipped');
+    if (!first) { first = card; return; }
+    moves++;
+    movesEl.textContent = moves;
+    if (first.dataset.emoji === card.dataset.emoji) {
+      first.classList.add('matched');
+      card.classList.add('matched');
+      first = null;
+      pairs++;
+      pairsEl.textContent = pairs + '/' + totalPairs;
+      if (pairs === totalPairs) {
+        var prev = +(localStorage.getItem(bestKey()) || 0);
+        var msg = 'クリア！' + moves + '回で全部そろったよ';
+        if (!prev || moves < prev) {
+          localStorage.setItem(bestKey(), moves);
+          msg += '（新記録！）';
+        }
+        msgEl.textContent = msg;
+        showBest();
+      } else {
+        msgEl.textContent = 'ペア成立！あと' + (totalPairs - pairs) + 'ペア';
+      }
+    } else {
+      lock = true;
+      var a = first, b = card;
+      first = null;
+      setTimeout(function () {
+        a.classList.remove('flipped');
+        b.classList.remove('flipped');
+        lock = false;
+      }, 700);
+    }
+  }
+  restartBtn.addEventListener('click', build);
+  diffBtn.addEventListener('click', function () {
+    easy = !easy;
+    diffBtn.textContent = easy ? 'ふつうモード' : 'かんたんモード';
+    diffBtn.classList.toggle('diff-on', easy);
+    build();
+  });
+  build();
+})();
+</script>
+</body>
+</html>

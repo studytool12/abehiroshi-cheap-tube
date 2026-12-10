@@ -6,6 +6,14 @@ from core import templates
 
 router = APIRouter()
 
+
+# v1.74: /tool 一覧のハンドラ。元は routers/tool/youtube.py にあったが
+# youtube ルーター削除に伴いこちらへ移設（tool/home.html を返すだけ）。
+@router.get("/tool")
+async def tool_index(request: Request):
+    return templates.TemplateResponse(request, "tool/home.html", {"active": "tool"})
+
+
 GAMES = [
     {
         "slug": "2048",
@@ -19,7 +27,7 @@ GAMES = [
     {
         "slug": "backroom",
         "title": "Backrooms",
-        "thumb": "/photo/game/backroom.png",
+        "thumb": "/photo/game/backroom.webp",
         "desc": "バックルームの不気味な迷宮を探索するホラーサバイバルゲーム。",
         "file": "templates/tool/game/fun/backroom.html",
         "genre": "ホラー",
@@ -28,7 +36,7 @@ GAMES = [
     {
         "slug": "battle_star",
         "title": "Battle Star",
-        "thumb": "/photo/game/battle_star.png",
+        "thumb": "/photo/game/battle_star.webp",
         "desc": "星をめぐる宇宙バトルアクション。敵を倒して銀河の覇者を目指せ。",
         "file": "templates/tool/game/fun/battle_star.html",
         "genre": "アクション",
@@ -37,7 +45,7 @@ GAMES = [
     {
         "slug": "block-blast",
         "title": "Block Blast",
-        "thumb": "/photo/game/block-blast.jpg",
+        "thumb": "/photo/game/block-blast.webp",
         "desc": "ブロックを配置してラインを消す爽快パズルゲーム。",
         "file": "templates/tool/game/fun/block-blast.html",
         "genre": "パズル",
@@ -46,7 +54,7 @@ GAMES = [
     {
         "slug": "Count_Master",
         "title": "Count Masters",
-        "thumb": "/photo/game/Count_Masters.png",
+        "thumb": "/photo/game/Count_Masters.webp",
         "desc": "仲間を増やしながら走り、敵を数の力で圧倒するカジュアルバトル。",
         "file": "templates/tool/game/fun/Count_Master.html",
         "genre": "カジュアル",
@@ -55,7 +63,7 @@ GAMES = [
     {
         "slug": "dyping",
         "title": "DyPing",
-        "thumb": "/photo/game/dyping.gif",
+        "thumb": "/photo/game/dyping.webp",
         "desc": "世にも奇妙なtyping~ダイピング~",
         "file": "templates/tool/game/fun/dyping.html",
         "genre": "タイピング",
@@ -73,7 +81,7 @@ GAMES = [
     {
         "slug": "needy-streamer-overload",
         "title": "Needy Streamer Overload",
-        "thumb": "/photo/game/needy-streamer-overload.jpg",
+        "thumb": "/photo/game/needy-streamer-overload.webp",
         "desc": "ストレス限界の配信者「あめちゃん」を支える異色のシミュレーション。",
         "file": "templates/tool/game/fun/needy-streamer-overload.html",
         "genre": "シミュレーション",
@@ -82,7 +90,7 @@ GAMES = [
     {
         "slug": "repo",
         "title": "Repo",
-        "thumb": "/photo/game/repo.png",
+        "thumb": "/photo/game/repo.webp",
         "desc": "リポから物資を回収して帰還するサバイバルシミュレーション。",
         "file": "templates/tool/game/fun/repo.html",
         "genre": "シミュレーション",
@@ -136,7 +144,7 @@ GAMES = [
     {
         "slug": "steal-a-brainrot",
         "title": "Steal a Brainrot",
-        "thumb": "/photo/game/steal-a-brainrot.jpg",
+        "thumb": "/photo/game/steal-a-brainrot.webp",
         "desc": "ブレインロットキャラを盗み合う戦略カジュアルゲーム。素早く動いて相手より多く集めろ。",
         "file": "templates/tool/game/fun/steal-a-brainrot.html",
         "genre": "カジュアル",
@@ -181,11 +189,29 @@ GAMES = [
     {
         "slug": "cobb-can-move",
         "title": "Cobb Can Move",
-        "thumb": "/photo/game/cobb-can-move.png",
+        "thumb": "/photo/game/cobb-can-move.webp",
         "desc": "敵だけがレベルアップし続けるホラーゲーム。果たして生き残れるか？",
         "file": "templates/tool/game/fun/cobb-can-move.html",
         "genre": "ホラー",
         "added": "2025-06-12",
+    },
+    {
+        "slug": "snake",
+        "title": "スネーク",
+        "thumb": "/photo/game/snake.svg",
+        "desc": "エサを食べてどんどん長くなる定番ヘビゲーム。壁と自分の体にぶつからないように！キーボード・スマホ両対応。",
+        "file": "templates/tool/game/fun/snake.html",
+        "genre": "アクション",
+        "added": "2026-12-10",
+    },
+    {
+        "slug": "memory-match",
+        "title": "神経衰弱",
+        "thumb": "/photo/game/memory-match.svg",
+        "desc": "同じ絵を2枚めくってペアを作る記憶ゲーム。かんたんモード（6ペア）もあるよ。",
+        "file": "templates/tool/game/fun/memory-match.html",
+        "genre": "パズル",
+        "added": "2026-12-10",
     },
     {
         "slug": "choco-quiz",

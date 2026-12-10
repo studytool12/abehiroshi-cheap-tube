@@ -1248,6 +1248,34 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
                             return out
     except Exception:
         pass
+    # v1.43: Worker がダメなら Vercel 予備ルートを試す（設定済みのときだけ）。
+    # 検索（routers/videos/search.py の /api/selfsearch）と同じ
+    # Worker → Vercel → GAS／直結 の順。Vercel は Worker と同じ
+    # /api/yt/player 形を返す（vercel-edge/api/yt/player/[videoId].js 参照）。
+    # 環境変数 VERCEL_API_BASE_URL が未設定ならこの経路は動かない。
+    try:
+        vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
+        if vercel_base:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0), follow_redirects=True) as cl:
+                r = await cl.get(f"{vercel_base}/api/yt/player/{video_id}")
+                if r.status_code == 200:
+                    data = r.json()
+                    ps = data.get("playabilityStatus") or {}
+                    status = ps.get("status")
+                    if status in ("OK", None):
+                        sd = data.get("streamingData") or {}
+                        if sd.get("formats") or sd.get("adaptiveFormats"):
+                            out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-vercel")
+                            if out["formatStreams"] or out["adaptiveFormats"]:
+                                out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                                if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
+                                    _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
+                                    _SELF_CACHE.pop(_oldest, None)
+                                _SELF_CACHE[video_id] = (now, out)
+                                _SELF_LAST_REASON = ""
+                                return out
+    except Exception:
+        pass
     if _self_innertube_disabled():
         _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
         return None

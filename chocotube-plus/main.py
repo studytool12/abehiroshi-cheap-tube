@@ -12,10 +12,8 @@ import core
 from routers import browse, health, owner, pages, static, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
-from routers.tool import youtube as tool_youtube
 from routers.tool import game as tool_game
 from routers.tool import programing as tool_programing
-from routers.tool import proxy as tool_proxy
 
 AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
@@ -86,16 +84,12 @@ app.include_router(browse.router)
 app.include_router(vip.router)
 app.include_router(owner.router)
 app.include_router(health.router)
-app.include_router(tool_youtube.router)
 app.include_router(tool_game.router)
 app.include_router(tool_programing.router)
-app.include_router(tool_proxy.router)
 
 app.mount("/static", StaticFiles(directory="templates/static"), name="static")
 app.mount("/photo", StaticFiles(directory="photo"), name="photo")
-# ↓不明なパスは 404 を返す。Wista ツールは /tool/youtube/wista* の
-# 専用ルートで提供されており、このフォールバックに依存していない。
-# （旧仕様: 不明URLにも Wista ページを 200 で返していたため、404 が隠れていた）
+# ↓不明なパスは 404 を返す。（v1.74 で /tool/youtube/wista* は削除済み）
 @app.get("/{full_path:path}")
 async def spa_fallback(full_path: str):
     from fastapi.responses import Response

@@ -87,12 +87,28 @@ function toggleFullscreen() {
   const wrap = document.getElementById('frame-wrap');
   const expand = document.getElementById('fs-expand');
   const shrink = document.getElementById('fs-shrink');
-  const isFs = wrap.classList.toggle('fullscreen');
-  expand.style.display = isFs ? 'none' : '';
-  shrink.style.display = isFs ? '' : 'none';
+  function syncUI(isFs) {
+    expand.style.display = isFs ? 'none' : '';
+    shrink.style.display = isFs ? '' : 'none';
+    wrap.classList.toggle('fullscreen', isFs);
+  }
+  if (document.fullscreenElement) {
+    document.exitFullscreen().catch(() => syncUI(false));
+  } else if (wrap.requestFullscreen) {
+    wrap.requestFullscreen().catch(() => syncUI(true)); // 失敗時はCSS代替
+  } else {
+    syncUI(!wrap.classList.contains('fullscreen'));
+  }
 }
+document.addEventListener('fullscreenchange', function() {
+  const wrap = document.getElementById('frame-wrap');
+  const isFs = !!document.fullscreenElement;
+  document.getElementById('fs-expand').style.display = isFs ? 'none' : '';
+  document.getElementById('fs-shrink').style.display = isFs ? '' : 'none';
+  wrap.classList.toggle('fullscreen', isFs);
+});
 document.addEventListener('keydown', function(e) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !document.fullscreenElement) {
     const wrap = document.getElementById('frame-wrap');
     if (wrap.classList.contains('fullscreen')) toggleFullscreen();
   }

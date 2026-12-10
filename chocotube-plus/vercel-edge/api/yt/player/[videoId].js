@@ -1,0 +1,146 @@
+// Vercel 予備ルート：自作プレイヤー API（Edge Function・v1.43）。
+// Cloudflare Worker（cloudflare-worker/src/index.js の /api/yt/player）と
+// 同じ形を返す。Cloudflare が死んだ／ブロックされたときの予備。
+// KV はまだ無いためキャッシュ・レート制限は無し。Edge の Cache-Control
+// （CDN）に任せる。アプリ側は Worker → Vercel → GAS／直結 の順に
+// フォールバックする（routers/videos/watch.py の _fetch_self_innertube）。
+//
+// 注意：Vercel のファイルシステムルーティングでは :video_id 付きの
+// パスを受けるために [videoId].js という動的ルート名が必要。
+// api/yt/player.js だけでは /api/yt/player/:video_id は 404 になる。
+// 検索（api/yt/search.js）はクエリパラメータ方式のため player.js 相当で
+// 済むが、プレイヤーはパス方式のためこのファイル名になっている。
+
+export const config = { runtime: "edge" };
+
+// 公開の埋め込みキー（yt-dlp も使う公開キー。秘密情報ではない）。
+const YT_PLAYER_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+const YT_PLAYER_HOSTS = [
+  "https://www.youtube.com/youtubei/v1/player",
+  "https://youtubei.googleapis.com/youtubei/v1/player",
+];
+const YT_PLAYER_UA =
+  "com.google.android.youtube/20.10.38 (Linux; U; Android 11; Pixel 5) gzip";
+const UPSTREAM_TIMEOUT_MS = 5000;
+
+// Worker の trimPlayerData と同じ絞り込み。生の Innertube 応答から
+// アプリが使う項目だけを残す。
+function trimPlayerData(d) {
+  const sd = d.streamingData || {};
+  const trimFmt = (f) => ({
+    url: f.url || "",
+    itag: f.itag,
+    mimeType: f.mimeType || "",
+    quality: f.quality || "",
+    qualityLabel: f.qualityLabel || "",
+    fps: f.fps || 0,
+    width: f.width || 0,
+    height: f.height || 0,
+    bitrate: f.bitrate || 0,
+  });
+  return {
+    playabilityStatus: d.playabilityStatus || {},
+    streamingData: {
+      expiresInSeconds: sd.expiresInSeconds,
+      formats: (sd.formats || []).map(trimFmt),
+      adaptiveFormats: (sd.adaptiveFormats || []).map(trimFmt),
+    },
+    videoDetails: { title: (d.videoDetails || {}).title || "" },
+  };
+}
+
+function json(data, status, extraHeaders) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      ...(extraHeaders || {}),
+    },
+  });
+}
+
+// Worker の raceYtHosts と同じ：2ホストを並列レースし、両方失敗したら
+// 1回だけ短めにやり直す。streamingData が無い応答は失敗扱いにする。
+async function fetchPlayer(videoId) {
+  const body = {
+    context: {
+      client: {
+        clientName: "ANDROID",
+        clientVersion: "20.10.38",
+        androidSdkVersion: 30,
+        hl: "ja",
+        gl: "JP",
+      },
+    },
+    videoId,
+    contentCheckOk: true,
+    racyCheckOk: true,
+  };
+  const runRace = (timeoutMs) =>
+    Promise.any(
+      YT_PLAYER_HOSTS.map((host) =>
+        fetch(`${host}?key=${YT_PLAYER_KEY}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": YT_PLAYER_UA,
+            "X-YouTube-Client-Name": "3",
+            "X-YouTube-Client-Version": "20.10.38",
+          },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs),
+        }).then(async (resp) => {
+          if (!resp.ok) throw new Error(`http_${resp.status}`);
+          const d = await resp.json();
+          if (!d || !d.streamingData) throw new Error("no_streaming_data");
+          return d;
+        }),
+      ),
+    );
+  try {
+    return { data: await runRace(UPSTREAM_TIMEOUT_MS), retried: false };
+  } catch (_e1) {
+    // 短い不調をやり過ごすため 2秒待って 1回だけ再試行する。
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    try {
+      return { data: await runRace(3000), retried: true };
+    } catch (e2) {
+      const errs = e2 && e2.errors ? e2.errors : [e2];
+      return {
+        data: null,
+        retried: true,
+        error: errs.map((x) => String((x && x.message) || x)).join("; "),
+      };
+    }
+  }
+}
+
+export default async function handler(request) {
+  const t0 = Date.now();
+  const url = new URL(request.url);
+  // 動的ルート /api/yt/player/[videoId] のパス末尾から videoId を取る。
+  const parts = url.pathname.split("/").filter(Boolean);
+  const videoId = parts[parts.length - 1] || "";
+  if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+    return json({ ok: false, error: "invalid_video_id" }, 400);
+  }
+
+  const { data, retried, error } = await fetchPlayer(videoId);
+  if (!data) {
+    return json(
+      { ok: false, error: "upstream_failed", detail: error || "" },
+      502,
+      { "X-Response-Time": String(Date.now() - t0) },
+    );
+  }
+
+  const slim = trimPlayerData(data);
+  slim._source = "vercel";
+  slim._cache = "MISS";
+  return json(slim, 200, {
+    "X-Cache": "MISS",
+    "X-Response-Time": String(Date.now() - t0),
+    ...(retried ? { "X-Retried": "1" } : {}),
+  });
+}

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
+  <rect width="480" height="270" fill="#16281a"/>
+  <g fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="1">
+    <path d="M60 0V270M120 0V270M180 0V270M240 0V270M300 0V270M360 0V270M420 0V270"/>
+    <path d="M0 45H480M0 90H480M0 135H480M0 180H480M0 225H480"/>
+  </g>
+  <circle cx="360" cy="90" r="16" fill="#ff5252"/>
+  <g fill="#4caf50">
+    <rect x="120" y="120" width="42" height="42" rx="8"/>
+    <rect x="165" y="120" width="42" height="42" rx="8"/>
+    <rect x="210" y="120" width="42" height="42" rx="8"/>
+    <rect x="255" y="120" width="42" height="42" rx="8"/>
+    <rect x="255" y="75" width="42" height="42" rx="8"/>
+  </g>
+  <rect x="300" y="75" width="42" height="42" rx="8" fill="#7CFC00"/>
+  <circle cx="330" cy="90" r="5" fill="#0f1f0f"/>
+  <circle cx="312" cy="90" r="5" fill="#0f1f0f"/>
+  <text x="24" y="248" font-family="sans-serif" font-size="26" font-weight="bold" fill="#d7ffd7">スネーク</text>
+</svg>

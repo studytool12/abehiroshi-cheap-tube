@@ -14,13 +14,21 @@ Cloudflare Worker（`abe.abehiroshi-cheap.workers.dev`）が死んだ／学校�
 
 ## 構成
 
-- `api/yt/search.js` — `GET /api/yt/search?q=&nextpage=&sort=&date=&duration=&type=`
-  を Edge Function で実装。Worker の `/api/yt/search` と同じ形を返す
-  （`{results, nextpage, _source:"vercel"}`）。Innertube へ ANDROID で
-  直結し、絞り込み（sp）・続きトークンにも対応。ローカルで実測済み
-  （「ずんだもん」19件・short 絞り込みは全て4分未満）。
-  キャッシュは Edge の Cache-Control（`public, max-age=300, s-maxage=3600`）
-  に任せる。KV はまだ無い（下記参照）。
+- `api/yt/player/[videoId].js` — `GET /api/yt/player/:video_id`
+  を Edge Function で実装（v1.43）。Worker の `/api/yt/player` と同じ形を返す
+  （`{playabilityStatus, streamingData, videoDetails, _source:"vercel"}`。
+  streamingData は Worker と同じ絞り込み）。Innertube へ ANDROID で直結し、
+  2ホスト並列レース＋1回だけ再試行。キャッシュは Edge の Cache-Control
+  （`public, max-age=300, s-maxage=3600` を付与。ただし Vercel の CDN が
+  応答ヘッダから `s-maxage` を除去する挙動を確認済み。検索も同じ）。
+  KV はまだ無い。注意：Vercel のファイルシステムルーティングでは
+  `:video_id` 付きのパスを受けるために `[videoId].js` という動的ルート名が
+  必要（`api/yt/player.js` だけでは `/api/yt/player/:video_id` は 404）。
+  2026-12-10 確認：`dQw4w9WgXcQ` は 200・streamingData あり。ただし
+  YouTube 側の bot 判定が Vercel の出口 IP に厳しく、他の動画
+  （`GRPxOrTUGDM` 等）は `LOGIN_REQUIRED` で 502 になることが多い。
+  Cloudflare（主）が通る動画でも Vercel では通らない場合がある。
+  Vercel はあくまで予備で、ダメならアプリ側が GAS／直結へ進む。
 
 ## デプロイ手順（ユーザーがやる）
 
@@ -36,9 +44,11 @@ Cloudflare Worker（`abe.abehiroshi-cheap.workers.dev`）が死んだ／学校�
 ## 残り（アカウント取得後）
 
 - プレイヤー（`GET /api/yt/player/:video_id`）の Edge Function 化は
-  まだ。`routers/videos/watch.py` の `_fetch_self_innertube` は現状
-  Worker → GAS／直結の順で、Vercel にはまだ対応していない。
-  検索が動くことを確認してから、同じ要領で作る。
+  v1.43 で完了（`api/yt/player/[videoId].js`、デプロイ済み・動作確認済み）。
+  `routers/videos/watch.py` の `_fetch_self_innertube` も Worker → Vercel →
+  GAS／直結の順に対応済み。残る課題は Vercel の出口 IP に対する
+  YouTube 側の bot 判定が厳しく、通る動画が限られること（上記参照）。
+  改善案（未決定）：別クライアント世代の追加等。勝手に決めず要相談。
 - KV（キャッシュ・レート制限・設定）の代替は未定。候補は Vercel KV
   （Redis）または Edge Config。検索はキャッシュ無しでも動くため、
   まずはキャッシュ無しで予備として成立させる。レート制限は

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 270">
+  <rect width="480" height="270" fill="#101c2e"/>
+  <g font-family="sans-serif" text-anchor="middle">
+    <g>
+      <rect x="70" y="40" width="90" height="120" rx="12" fill="#1e88e5" stroke="rgba(255,255,255,0.3)" stroke-width="2"/>
+      <text x="115" y="120" font-size="48" fill="#fff">?</text>
+    </g>
+    <g>
+      <rect x="195" y="40" width="90" height="120" rx="12" fill="#fff" stroke="#ffd54a" stroke-width="3"/>
+      <text x="240" y="122" font-size="52">🍎</text>
+    </g>
+    <g>
+      <rect x="320" y="40" width="90" height="120" rx="12" fill="#1e88e5" stroke="rgba(255,255,255,0.3)" stroke-width="2"/>
+      <text x="365" y="120" font-size="48" fill="#fff">?</text>
+    </g>
+  </g>
+  <text x="24" y="248" font-family="sans-serif" font-size="26" font-weight="bold" fill="#bcd6ff">神経衰弱</text>
+</svg>
