@@ -831,8 +831,15 @@ async function doSearch(resetPage = false) {
       startShortsAutoFetch(q, filters.region, gen);
     }
   } catch (e) {
+    // v1.68: 全部失敗したときは原因が分かる表示にする。ネットワーク系の
+    // 失敗（接続できない・タイムアウト）は、学校等のフィルタによる
+    // ブロックの可能性を明記する。0件（見つからない）とは別表示。
     const grid = document.getElementById('resultGrid');
-    grid.innerHTML = `<div class="error-state"><div class="error-icon">⚠️</div><p>検索に失敗しました。しばらく経ってから再試行してください。</p></div>`;
+    const isNetErr = e && (e.name === 'TypeError' || e.name === 'TimeoutError');
+    const hint = isNetErr
+      ? 'すべての取得元に接続できませんでした。学校や職場のネットワーク制限（プロキシ・フィルタによるブロック）が原因のことがあります。時間をおいて再試行するか、別のネットワークでお試しください。'
+      : 'しばらく経ってから再試行してください。';
+    grid.innerHTML = `<div class="error-state"><div class="error-icon">⚠️</div><p>検索に失敗しました。${hint}</p></div>`;
     document.getElementById('resultHeader').hidden = true;
     document.getElementById('pagination').hidden = true;
     console.error(e);
@@ -939,6 +946,20 @@ function bindEvents() {
   const pipedFilterSel = document.getElementById('pipedFilterSelect');
   if (pipedFilterSel) {
     pipedFilterSel.addEventListener('change', () => doSearch(true));
+  }
+
+  // v1.66: アニメプリセット。入力が空なら定型クエリで検索し、
+  // 入力があれば「アニメ 公式」を付けて公式動画に絞る。
+  // 海賊版サイトへの誘導はしない（YouTube 公式動画のみ）。
+  const presetAnime = document.getElementById('presetAnime');
+  if (presetAnime) {
+    presetAnime.addEventListener('click', () => {
+      const input = document.getElementById('searchInput');
+      const q = (input.value || '').trim();
+      input.value = q ? `${q} アニメ 公式` : 'アニメフル全話 公式無料';
+      addSearchHistory(input.value);
+      doSearch(true);
+    });
   }
 
   document.getElementById('prevBtn').addEventListener('click', () => {

@@ -849,7 +849,11 @@ def _worker_to_invidious_videoinfo(data: dict, video_id: str) -> dict:
 
 
 async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
-    """Worker API から動画情報を取得する。未設定・失敗時は None を返す。"""
+    """Worker API から動画情報を取得する。未設定・失敗時は None を返す。
+    v1.64 修正：従来は存在しない `/api/v1/videos/:id` を呼んでいたため
+    常に 404 で None になっていた（Worker にそのルートは無い）。
+    実際に動く `/api/cache/videoinfo/:id`（KV キャッシュ・Invidious 互換形）
+    を使うように直す。返すのは Invidious 互換の辞書そのまま。"""
     base = os.environ.get("WORKER_API_BASE_URL", "").strip().rstrip("/")
     if not base:
         return None
@@ -857,11 +861,11 @@ async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(12.0), follow_redirects=True
         ) as cl:
-            r = await cl.get(f"{base}/api/v1/videos/{video_id}")
+            r = await cl.get(f"{base}/api/cache/videoinfo/{video_id}")
             r.raise_for_status()
             data = r.json()
             if isinstance(data, dict) and not data.get("error") and data.get("title"):
-                return _worker_to_invidious_videoinfo(data, video_id)
+                return data
     except Exception:
         pass
     return None

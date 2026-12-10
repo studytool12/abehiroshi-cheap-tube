@@ -4,6 +4,12 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Googlə</title>
+  <!-- v1.67: ホーム画面アイコンの偽装を強化（ラベルは「クラスルーム」） -->
+  <meta name="apple-mobile-web-app-title" content="クラスルーム" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;700&display=swap" rel="stylesheet" />
@@ -12,7 +18,8 @@
     html, body { height: 100%; }
     body {
       font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, Arial, sans-serif;
-      background: radial-gradient(1200px 480px at 50% -8%, rgba(14, 116, 144, 0.07), transparent 62%), #fff;
+      /* v1.60: 現行のサインイン画面風に背景を #f0f4f9 にする */
+      background: radial-gradient(1200px 480px at 50% -8%, rgba(14, 116, 144, 0.05), transparent 62%), #f0f4f9;
       color: #202124;
       min-height: 100vh;
       display: flex;
@@ -282,16 +289,22 @@
     }
     .modal-overlay.open { display: flex; }
     .modal-card {
-      width: min(450px, 100%);
+      width: min(840px, 100%);
       border: 1px solid #dadce0;
       background: #fff;
-      padding: 36px 40px 30px;
+      padding: 44px 48px 36px;
       /* Google の現行サインイン画面風：角丸28pxのカード＋薄い境界線 */
       border-radius: 28px;
       box-shadow: 0 1px 3px rgba(60,64,67,.3), 0 4px 12px rgba(60,64,67,.15);
       position: relative;
-      text-align: center;
+      text-align: left;
+      /* v1.60: 2カラムカード（左＝ロゴ・タイトル、右＝フォーム）。フッターは全幅 */
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px 48px;
     }
+    .modal-card-left { flex: 1 1 240px; min-width: 0; }
+    .modal-card-right { flex: 1 1 300px; min-width: 0; }
     .modal-close {
       position: absolute;
       top: 8px;
@@ -306,9 +319,9 @@
     }
     /* G風マーク：パッと見は Google の G、よく見ると横棒が Googla 色（ティール）で
        先に小さな点があるオリジナル。Google の G マークそのものは使わない。 */
-    .g-mark { display: block; margin: 0 auto 16px; }
+    .g-mark { display: block; margin: 0 0 16px; }
     .login-title {
-      font-size: 24px;
+      font-size: 28px;
       font-weight: 400;
       color: #202124;
       margin-bottom: 8px;
@@ -343,7 +356,7 @@
       text-align: left;
       transition: border-color .15s ease, box-shadow .15s ease;
     }
-    .field-input:focus { outline: none; border: 2px solid #1a73e8; padding: 12px 14px; box-shadow: 0 0 0 4px rgba(26, 115, 232, 0.12); }
+    .field-input:focus { outline: none; border: 2px solid #0b57d0; padding: 12px 14px; box-shadow: 0 0 0 4px rgba(11, 87, 208, 0.12); }
     .field-label {
       position: absolute;
       left: 15px;
@@ -360,7 +373,7 @@
     .field-input:not(:placeholder-shown) + .field-label {
       top: 0;
       font-size: 12px;
-      color: #1a73e8;
+      color: #0b57d0;
     }
     .login-showpw {
       display: flex;
@@ -372,8 +385,9 @@
       cursor: pointer;
       text-align: left;
     }
-    .login-showpw input { width: 16px; height: 16px; accent-color: #1a73e8; cursor: pointer; }
+    .login-showpw input { width: 16px; height: 16px; accent-color: #0b57d0; cursor: pointer; }
     .login-modal-footer {
+      flex: 1 1 100%;
       display: flex;
       justify-content: space-between;
       align-items: center;
@@ -389,7 +403,7 @@
       display: block;
       text-align: left;
       font-size: 14px;
-      color: #1a73e8;
+      color: #0b57d0;
       font-weight: 500;
       margin: 4px 0 32px;
       cursor: pointer;
@@ -401,7 +415,7 @@
       gap: 24px;
     }
     .login-create {
-      color: #1a73e8;
+      color: #0b57d0;
       font-size: 14px;
       font-weight: 500;
       cursor: pointer;
@@ -411,7 +425,7 @@
     }
     .login-btn {
       padding: 10px 24px;
-      background: #1a73e8;
+      background: #0b57d0;
       color: #fff;
       border: none;
       border-radius: 999px;
@@ -421,13 +435,15 @@
       cursor: pointer;
       transition: background .15s ease, box-shadow .15s ease, transform .15s ease;
     }
-    .login-btn:hover { background: #1765cc; box-shadow: 0 2px 8px rgba(26, 115, 232, 0.35); }
+    .login-btn:hover { background: #0842a0; box-shadow: 0 2px 8px rgba(11, 87, 208, 0.35); }
     .login-btn:disabled { background: #8ab4e0; cursor: default; }
 
     @media (max-width: 600px) {
       .topbar-left { display: none; }
       .portal { padding-top: 8vh; }
-      .modal-card { padding: 28px 24px 24px; border-radius: 28px; }
+      .modal-card { padding: 28px 24px 24px; border-radius: 28px; flex-direction: column; gap: 4px; }
+      .modal-card-left, .modal-card-right { flex: none; }
+      .login-subtitle { margin-bottom: 20px; }
       .googla-logo { margin-bottom: 26px; }
     }
   </style>
@@ -494,10 +510,12 @@
     </div>
   </footer>
 
-  <!-- ログインモーダル（Google のサインイン画面風。「ログイン」ボタンを押したときだけ表示） -->
+  <!-- ログインモーダル（Google のサインイン画面風。「ログイン」ボタンを押したときだけ表示）
+       v1.60: 2カラムカード（左＝G風マーク・タイトル、右＝フォーム）。フッターは全幅 -->
   <div class="modal-overlay" id="loginModal" role="dialog" aria-modal="true" aria-label="ログイン">
     <div class="modal-card">
       <button type="button" class="modal-close" id="loginModalClose" aria-label="閉じる">&times;</button>
+      <div class="modal-card-left">
       <!-- G風マーク：パッと見は Google の G。よく見ると横棒がティールで先に点がある -->
       <svg class="g-mark" width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
         <path fill="#4285f4" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
@@ -509,7 +527,8 @@
       </svg>
       <div class="login-title">ログイン</div>
       <div class="login-subtitle">Googlə アカウントで続ける</div>
-
+      </div>
+      <div class="modal-card-right">
       <div class="login-error" id="loginError"><span id="loginErrorText">パスワードが正しくありません</span></div>
 
       <form id="loginForm" autocomplete="off">
@@ -524,6 +543,7 @@
           <button type="submit" class="login-btn" id="loginBtn">次へ</button>
         </div>
       </form>
+      </div>
       <div class="login-modal-footer">
         <span>日本語</span>
         <span>

@@ -49,6 +49,15 @@ function initHeaderSearch(options) {
     for (const s of [...invSugg, ...pipedSugg]) {
       if (typeof s === 'string' && !seen.has(s)) { seen.add(s); merged.push(s); }
     }
+    // v1.61: サーバー側の候補が取れないとき（学校のi-Filter等でブロック
+    // された環境）は、端末の検索履歴から候補を出す。履歴がなければ静かに終わる。
+    if (!merged.length) {
+      try {
+        const hist = (typeof getSearchHistory === 'function' ? getSearchHistory() : []);
+        const lower = q.toLowerCase();
+        return hist.filter(t => typeof t === 'string' && t.toLowerCase().includes(lower)).slice(0, 8);
+      } catch (e) { return []; }
+    }
     return merged;
   }
 

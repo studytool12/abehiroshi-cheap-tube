@@ -9,9 +9,9 @@ function instanceHostname(invInstance) {
   try { return new URL(invInstance).hostname; } catch { return invInstance; }
 }
 
-async function fetchZernioStreamData(videoId) {
+async function fetchZernioStreamData(videoId, extraSignal) {
   const res = await fetch(`/api/zerniostream/${encodeURIComponent(videoId)}?formatId=2`, {
-    signal: AbortSignal.timeout(15000)
+    signal: combineAbortSignals(extraSignal, 15000)
   });
   if (!res.ok) throw new Error(`Zernio HTTP ${res.status}`);
   const url = (await res.text()).trim();
@@ -25,11 +25,11 @@ async function fetchZernioStreamData(videoId) {
   };
 }
 
-async function fetchAltStream(videoId) {
+async function fetchAltStream(videoId, extraSignal) {
   // v1.6: Piped 2件 → Invidious 1件の代替ストリーム取得（サーバー側で
   // 順に試す。各10秒タイムアウトで最悪約30秒のため前端は35秒で切る）
   const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}`, {
-    signal: AbortSignal.timeout(35000)
+    signal: combineAbortSignals(extraSignal, 35000)
   });
   if (!res.ok) throw new Error(`AltStream HTTP ${res.status}`);
   const data = await res.json();
@@ -40,11 +40,11 @@ async function fetchAltStream(videoId) {
   return { data, instanceUrl: inst };
 }
 
-async function fetchYtdlpStream(videoId) {
+async function fetchYtdlpStream(videoId, extraSignal) {
   const res = await fetch(`/api/ytdlpstream/${encodeURIComponent(videoId)}`, {
     // v1.4 (#6): サーバー側は最悪約15秒で切り上がるようになったため、
     // 前端の待ち時間も 60秒→25秒に短縮する
-    signal: AbortSignal.timeout(25000)
+    signal: combineAbortSignals(extraSignal, 25000)
   });
   if (!res.ok) throw new Error(`yt-dlp HTTP ${res.status}`);
   const data = await res.json();
@@ -53,12 +53,12 @@ async function fetchYtdlpStream(videoId) {
   return { data, instanceUrl: 'ytdlp' };
 }
 
-async function fetchCompanionStream(videoId) {
+async function fetchCompanionStream(videoId, extraSignal) {
   // v1.49: PCオフ時は即座にフォールバックするため 60秒→8秒に短縮する。
   // サーバー側も接続3秒・読み取り10秒で早く見切るため、8秒で十分に
   // 生きている companion からの応答が返る（PCオン時の再生は変わらない）。
   const res = await fetch(`/api/companionstream/${encodeURIComponent(videoId)}`, {
-    signal: AbortSignal.timeout(8000)
+    signal: combineAbortSignals(extraSignal, 8000)
   });
   if (!res.ok) throw new Error(`Companion HTTP ${res.status}`);
   const data = await res.json();
@@ -81,19 +81,79 @@ async function fetchBestStream(videoId, excludeParam) {
   return fetchAutoRace(videoId, invPath);
 }
 
+// v1.59: ティア制並列レース＋負け経路中断＋成功結果キャッシュ＋single-flight。
+// 成功結果は10分キャッシュ（ストリームURLの有効期限は約6時間のため安全）。
+// キャッシュの鍵は videoId＋invPath（doStreamAlt の ?exclude= が変わると別鍵
+// になり、「別の取得元で試す」が同じ勝者を返してしまうのを防ぐ）。
+// 取得元ごと4秒・全体6秒の打ち切りは入れない。altstream はサーバー側で
+// 最長約30秒かかる正規の経路で、4秒／6秒で切ると今まで再生できていた
+// 遅い経路が死ぬため、安定感優先（安定感＞高速化＞帯域節約）の方針で見送る。
+const _autoRaceCache = new Map(); // key -> { at, result }
+const _autoRaceInflight = new Map(); // key -> Promise
+const AUTO_RACE_CACHE_MS = 10 * 60 * 1000;
+const AUTO_RACE_HEDGE_MS = 600; // 下位ティア（altstream）の起動ヘッジ
+
 async function fetchAutoRace(videoId, invPath) {
+  const key = `${videoId}|${invPath || ''}`;
+  const cached = _autoRaceCache.get(key);
+  if (cached && Date.now() - cached.at < AUTO_RACE_CACHE_MS) return cached.result;
+  if (Date.now() - (cached?.at || 0) >= AUTO_RACE_CACHE_MS) _autoRaceCache.delete(key);
+  const inflight = _autoRaceInflight.get(key);
+  if (inflight) return inflight;
+  const p = _runAutoRace(videoId, invPath).then(result => {
+    _autoRaceCache.set(key, { at: Date.now(), result });
+    return result;
+  }).finally(() => { _autoRaceInflight.delete(key); });
+  _autoRaceInflight.set(key, p);
+  return p;
+}
+
+async function _runAutoRace(videoId, invPath) {
   // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前)・Companion・
-  // 代替インスタンス(Piped→Invidious) を並列で競争させ最速を使う
-  const invPromise    = fetchStream(invPath);
-  const rapidPromise  = fetchRapidStream(videoId);
-  const zernioPromise = fetchZernioStreamData(videoId);
-  const siaPromise    = fetchSiaStream(videoId);
-  const ydlPromise    = fetchYtdlpStream(videoId);
-  const compPromise   = fetchCompanionStream(videoId);
-  const altPromise    = fetchAltStream(videoId);
+  // 代替インスタンス(Piped→Invidious) を並列で競争させ最速を使う。
+  // 上位ティア（直接 googlevideo URL を返す取得元）は即時全スタート、
+  // 下位ティア（altstream＝サーバー側で順に試す遅い経路）は600msヘッジで
+  // 起動し、勝者が決まる前に600msが経たなければ起動しない。
+  const controllers = new Map(); // name -> AbortController
+  const start = (name, fn) => {
+    const c = new AbortController();
+    controllers.set(name, c);
+    return fn(c.signal);
+  };
+
+  const invPromise    = start('inv',    sig => fetchStream(invPath, sig));
+  const rapidPromise  = start('rapid',  sig => fetchRapidStream(videoId, sig));
+  const zernioPromise = start('zernio', sig => fetchZernioStreamData(videoId, sig));
+  const siaPromise    = start('sia',    sig => fetchSiaStream(videoId, sig));
+  const ydlPromise    = start('ydl',    sig => fetchYtdlpStream(videoId, sig));
+  const compPromise   = start('comp',   sig => fetchCompanionStream(videoId, sig));
+
+  let settled = false;
+  let altTimer = null;
+  const altPromise = new Promise((resolve, reject) => {
+    altTimer = setTimeout(() => {
+      if (settled) return; // 勝者が決まっていたら起動しない
+      start('alt', sig => fetchAltStream(videoId, sig)).then(resolve, reject);
+    }, AUTO_RACE_HEDGE_MS);
+  });
 
   const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise, ydlPromise, compPromise, altPromise])
     .catch(() => fetchStream(invPath));
+
+  // 勝者が決まったら負けた経路を即中断する（帯域節約）。
+  // ただし Zernio が勝った場合は HQ・音声のみ用に Inv／Rapid の結果を
+  // バックグラウンドで待つため、その2つだけは中断しない。
+  // 勝者自身のコントローラーも中断しない（既に解決済みで実害はないが、
+  // 意味のない中断を避ける）。
+  settled = true;
+  if (altTimer) clearTimeout(altTimer);
+  const WINNER_CTRL = { zernio: 'zernio', rapidapi: 'rapid', sia: 'sia', ytdlp: 'ydl', companion: 'comp' };
+  const winnerCtrl = WINNER_CTRL[winner.instanceUrl];
+  for (const [name, c] of controllers) {
+    if (name === winnerCtrl) continue;
+    if (winner.instanceUrl === 'zernio' && (name === 'inv' || name === 'rapid')) continue;
+    c.abort();
+  }
 
   // Zernio が勝った場合：HQ・音声のみ用に Inv/Rapid の結果をバックグラウンドで待つ
   // （HQ再生はZernioを一切使わない / 音声のみもZernioは使わない）
@@ -1272,6 +1332,10 @@ async function initWatch(videoId) {
     return fetch(`/api/videoinfo/${encodeURIComponent(id)}`, { signal: AbortSignal.timeout(20000) });
   };
   const _infoPromise = (async () => {
+    // v1.64: サーバー側で先取りした動画情報があればそれを使い、
+    // クライアント側の取得（最大10回リトライ）を省く。
+    const serverInfo = (typeof window !== 'undefined' && window.__SERVER_VIDEOINFO__) || null;
+    if (serverInfo && serverInfo.title) return serverInfo;
     const maxRetries = 10;
     for (let i = 0; i < maxRetries; i++) {
       if (!_genOk()) return null;

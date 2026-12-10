@@ -546,6 +546,35 @@ async def api_self_search(
                 raw = data
     except Exception:
         raw = None
+    # 1.5. Worker が死んだときは Vercel 予備ルート（設定済みのときだけ）。
+    # Vercel は Cloudflare と同じ /api/yt/search 形を返す（vercel-edge/ 参照）。
+    # 絞り込みにも対応しているため、絞り込み付きでも使える。
+    # 環境変数 VERCEL_API_BASE_URL が未設定の間はこの経路は動かない。
+    if raw is None:
+        vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
+        if vercel_base:
+            try:
+                params = {"q": q}
+                if nextpage:
+                    params["nextpage"] = nextpage
+                if sort_v:
+                    params["sort"] = sort_v
+                if date_v:
+                    params["date"] = date_v
+                if duration_v:
+                    params["duration"] = duration_v
+                if type_v:
+                    params["type"] = type_v
+                resp = await client.get(
+                    f"{vercel_base}/api/yt/search",
+                    params=params, timeout=httpx.Timeout(15.0),
+                )
+                if resp.is_success:
+                    data = resp.json()
+                    if not data.get("error"):
+                        raw = data
+            except Exception:
+                raw = None
     # 2. Worker が死んだときは GAS 中継（設定済みのときだけ）。
     # GAS は sp 非対応のため、絞り込み付きのときは使わない。
     if raw is None and not has_filter:

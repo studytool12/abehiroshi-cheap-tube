@@ -4,6 +4,8 @@ function createVideoCard(video, { forceShorts = false } = {}) {
   const duration = formatDuration(video.lengthSeconds);
   const views = formatViews(video.viewCount);
   const channelIcon = getChannelIconUrl(video.authorThumbnails);
+  // v1.62: 検索結果に含まれるアイコンを記憶しておく（後で使い回すため）。
+  if (video.authorId && video.authorThumbnails) rememberChannelIcon(video.authorId, video.authorThumbnails);
 
   const isShort = forceShorts || isShortVideo(video);
 
@@ -26,7 +28,7 @@ function createVideoCard(video, { forceShorts = false } = {}) {
   el.innerHTML = `
     <div class="thumb-wrap">
       ${thumb
-        ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(video.title)}" loading="lazy" onload="this.classList.add('loaded')" />`
+        ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(video.title)}" loading="lazy" onload="this.classList.add('loaded')" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg'" />`
         : `<div class="thumb-img thumb-placeholder"><span class="thumb-placeholder-icon">▶</span></div>`
       }
       ${duration ? `<span class="duration-badge">${duration}</span>` : ''}
@@ -70,6 +72,8 @@ function createVideoCard(video, { forceShorts = false } = {}) {
 
 function createChannelCard(item) {
   const icon = getChannelIconUrl(item.authorThumbnails);
+  // v1.62: チャンネル検索結果のアイコンも記憶しておく。
+  if (item.authorId && item.authorThumbnails) rememberChannelIcon(item.authorId, item.authorThumbnails);
   const subs = formatSubs(item.subCount);
 
   const a = document.createElement('a');
@@ -99,6 +103,11 @@ function createPlaylistCard(item) {
   const thumb = item.playlistThumbnail
     ? wsrv(item.playlistThumbnail, 480)
     : (item.videos && item.videos[0]?.videoId ? getThumbnailUrl(item.videos[0].videoId) : '');
+  // v1.68: サムネイル取得に失敗したときの予備（先頭動画の直接URL）。
+  const firstVid = (item.videos && item.videos[0]?.videoId) || '';
+  const thumbFallback = firstVid
+    ? ` onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${firstVid}/hqdefault.jpg'"`
+    : '';
 
   const isMix = item.playlistId && item.playlistId.startsWith('RD');
   const a = document.createElement('a');
@@ -109,7 +118,7 @@ function createPlaylistCard(item) {
 
   a.innerHTML = `
     <div class="thumb-wrap playlist-thumb-wrap">
-      ${thumb ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(item.title)}" loading="lazy" onload="this.classList.add('loaded')" />` : ''}
+      ${thumb ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(item.title)}" loading="lazy" onload="this.classList.add('loaded')"${thumbFallback} />` : ''}
       <div class="playlist-count-badge">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         ${item.videoCount != null ? item.videoCount + '本' : '再生リスト'}
@@ -240,12 +249,58 @@ function createSkeletonCard() {
 const channelAvatarCache = new Map();
 const playlistAuthorCache = new Map();
 
+// v1.62: 取得済みのチャンネルアイコンURLを端末に記憶し、ブロック時や
+// 従来経路でも使い回す。生のURL（ggpht等）をそのまま覚え、Worker 経由の
+// wsrv URLにはしない（Worker がブロックされても表示できるように）。
+// 上限200件・古いものから消す・30日で失効。
+const CH_ICON_MEM_KEY = 'chocotube_channel_icons';
+const CH_ICON_MEM_MAX = 200;
+const CH_ICON_MEM_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+function _loadChannelIconMemory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CH_ICON_MEM_KEY) || '{}');
+    return (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  } catch { return {}; }
+}
+
+function rememberChannelIcon(channelId, thumbs) {
+  if (!channelId || !thumbs || !thumbs.length) return;
+  const small = thumbs.find(t => t.width <= 48) || thumbs[0];
+  const url = small && small.url;
+  if (!url) return;
+  try {
+    const mem = _loadChannelIconMemory();
+    mem[channelId] = { url, t: Date.now() };
+    const keys = Object.keys(mem);
+    if (keys.length > CH_ICON_MEM_MAX) {
+      keys.sort((a, b) => (mem[a].t || 0) - (mem[b].t || 0));
+      for (const k of keys.slice(0, keys.length - CH_ICON_MEM_MAX)) delete mem[k];
+    }
+    localStorage.setItem(CH_ICON_MEM_KEY, JSON.stringify(mem));
+  } catch {}
+}
+
+function getRememberedChannelIcon(channelId) {
+  if (!channelId) return '';
+  try {
+    const mem = _loadChannelIconMemory();
+    const e = mem[channelId];
+    if (!e || !e.url) return '';
+    if (Date.now() - (e.t || 0) > CH_ICON_MEM_TTL_MS) return '';
+    return e.url;
+  } catch { return ''; }
+}
+
 async function fetchChannelAvatar(channelId) {
   if (channelAvatarCache.has(channelId)) return channelAvatarCache.get(channelId);
   try {
     const data = await fetchMain(`/api/channels/${encodeURIComponent(channelId)}`);
     const thumbs = data.authorThumbnails || null;
-    if (thumbs) channelAvatarCache.set(channelId, thumbs);
+    if (thumbs) {
+      channelAvatarCache.set(channelId, thumbs);
+      rememberChannelIcon(channelId, thumbs);
+    }
     return thumbs;
   } catch {
     return null;
@@ -264,8 +319,9 @@ async function fetchPlaylistAuthorThumbs(playlistId) {
   }
 }
 
-function applyIconToPlaceholder(placeholder, thumbs, authorId) {
-  const iconUrl = getChannelIconUrl(thumbs);
+function applyIconToPlaceholder(placeholder, thumbs, authorId, directUrl) {
+  // v1.62: directUrl があれば生URLをそのまま使う（Worker 経由にしない）。
+  const iconUrl = directUrl || getChannelIconUrl(thumbs);
   if (!iconUrl || !placeholder.isConnected) return;
   const img = document.createElement('img');
   img.className = 'channel-icon';
@@ -295,7 +351,15 @@ async function fillMissingIcons(items) {
     const thumbMap = new Map(results);
     channelItems.forEach(({ card, authorId }) => {
       const placeholder = card.querySelector('.channel-icon-placeholder');
-      if (placeholder) applyIconToPlaceholder(placeholder, thumbMap.get(authorId), authorId);
+      if (!placeholder) return;
+      const thumbs = thumbMap.get(authorId);
+      if (thumbs) {
+        applyIconToPlaceholder(placeholder, thumbs, authorId);
+      } else {
+        // v1.62: 取得に失敗したら記憶しておいたアイコンを使い回す。
+        const remembered = getRememberedChannelIcon(authorId);
+        if (remembered) applyIconToPlaceholder(placeholder, null, authorId, remembered);
+      }
     });
   }
 
@@ -439,12 +503,21 @@ function createCommentItem(c) {
   return div;
 }
 
-async function fetchStream(apiPath) {
+function combineAbortSignals(extraSignal, timeoutMs) {
+  // v1.59: 外部の中断信号（レースの負け経路中断用）と自前のタイムアウトを
+  // 合わせる。AbortSignal.any がない古いブラウザではタイムアウトのみ。
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!extraSignal) return timeoutSignal;
+  if (typeof AbortSignal.any === 'function') return AbortSignal.any([extraSignal, timeoutSignal]);
+  return timeoutSignal;
+}
+
+async function fetchStream(apiPath, extraSignal) {
   const url = '/proxy/stream' + apiPath;
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(20000) });
+      const res = await fetch(url, { signal: combineAbortSignals(extraSignal, 20000) });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `HTTP ${res.status}`);
@@ -461,12 +534,12 @@ async function fetchStream(apiPath) {
   throw lastErr;
 }
 
-async function fetchRapidStream(videoId) {
+async function fetchRapidStream(videoId, extraSignal) {
   const url = `/api/rapidstream/${encodeURIComponent(videoId)}`;
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(18000) });
+      const res = await fetch(url, { signal: combineAbortSignals(extraSignal, 18000) });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `HTTP ${res.status}`);
@@ -483,12 +556,12 @@ async function fetchRapidStream(videoId) {
   throw lastErr;
 }
 
-async function fetchSiaStream(videoId) {
+async function fetchSiaStream(videoId, extraSignal) {
   const url = `/api/siastream/${encodeURIComponent(videoId)}`;
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(url, { signal: AbortSignal.timeout(18000) });
+      const res = await fetch(url, { signal: combineAbortSignals(extraSignal, 18000) });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `HTTP ${res.status}`);

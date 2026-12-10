@@ -1,0 +1,54 @@
+# Vercel 予備ルート（Cloudflare Worker の予備）
+
+Cloudflare Worker（`abe.abehiroshi-cheap.workers.dev`）が死んだ／学校で
+ブロックされたときの予備として、同じ自作 API を Vercel Edge Functions
+でも動かすための準備。Cloudflare が主、Vercel は予備の位置づけは変えない。
+
+## 無料枠の条件（2026-12-10 再確認）
+
+- Hobby（$0）：個人・非商用のみ。クレカ不要。
+- 毎月 100GB 転送・Edge/CDN リクエスト 100万回・Function 100万回・
+  Active CPU 4時間・Provisioned Memory 360GB時間。
+- `*.vercel.app` ドメインが使える。Edge Functions は無料枠に含まれる。
+- 上限超過時は課金されずデプロイが一時停止する（30日待ちの場合あり）。
+
+## 構成
+
+- `api/yt/search.js` — `GET /api/yt/search?q=&nextpage=&sort=&date=&duration=&type=`
+  を Edge Function で実装。Worker の `/api/yt/search` と同じ形を返す
+  （`{results, nextpage, _source:"vercel"}`）。Innertube へ ANDROID で
+  直結し、絞り込み（sp）・続きトークンにも対応。ローカルで実測済み
+  （「ずんだもん」19件・short 絞り込みは全て4分未満）。
+  キャッシュは Edge の Cache-Control（`public, max-age=300, s-maxage=3600`）
+  に任せる。KV はまだ無い（下記参照）。
+
+## デプロイ手順（ユーザーがやる）
+
+1. Vercel のアカウントを作る（ちゃまるは勝手にアカウントを作れない）。
+2. Vercel で新規プロジェクトを作り、この `vercel-edge/` フォルダを
+   デプロイする（ルートディレクトリを `vercel-edge` にする）。
+3. 発行された `https://<プロジェクト名>.vercel.app` を確認する。
+4. Render の環境変数 `VERCEL_API_BASE_URL` にその URL を設定する。
+5. アプリ側は Worker → Vercel → GAS の順にフォールバックする
+   （`routers/videos/search.py` の `/api/selfsearch` に配線済み。
+   環境変数が未設定の間は動作は変わらない）。
+
+## 残り（アカウント取得後）
+
+- プレイヤー（`GET /api/yt/player/:video_id`）の Edge Function 化は
+  まだ。`routers/videos/watch.py` の `_fetch_self_innertube` は現状
+  Worker → GAS／直結の順で、Vercel にはまだ対応していない。
+  検索が動くことを確認してから、同じ要領で作る。
+- KV（キャッシュ・レート制限・設定）の代替は未定。候補は Vercel KV
+  （Redis）または Edge Config。検索はキャッシュ無しでも動くため、
+  まずはキャッシュ無しで予備として成立させる。レート制限は
+  Vercel 側の Edge Config／KV が使えるようになってから検討する。
+- 動作確認：デプロイ後に `https://<プロジェクト名>.vercel.app/api/yt/search?q=ずんだもん`
+  が 200・20件前後を返すこと、Render の `/api/selfsearch` が Worker 停止時に
+  Vercel 経由で結果を返すことを確認する。
+
+## 注意
+
+- ルートの `vercel.json`（Python アプリ全体のデプロイ設定）とは別物。
+  このフォルダは Worker 予備ルート専用の独立プロジェクトとして扱う。
+- Hobby は個人・非商用のみ（abehiroshi-cheap は個人の非商用プロジェクトのため問題なし）。

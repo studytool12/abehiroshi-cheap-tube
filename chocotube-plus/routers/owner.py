@@ -19,6 +19,7 @@
 """
 
 import hashlib
+import os
 import time
 
 import httpx
@@ -303,6 +304,51 @@ async def api_owner_bandwidth(request: Request):
         "percent_of_free_limit": round(total / limit * 100, 2) if limit else None,
         "by_path": [{"path": path, "bytes": int(v.get("bytes") or 0), "requests": int(v.get("requests") or 0)} for path, v in top],
         "note": "このサーバーが起動から送った量（圧縮前）。動画の本体は供給元へ直接飛ばすため数えていません。正確な月合計は Render の管理画面で確認してください。",
+    }
+
+
+# ---- 診断情報（v1.63・owner 専用＋環境変数ゲート） ----
+# 環境変数 YT_META_DEBUG=1 のときだけ応答する診断エンドポイント。
+# 既定（未設定）では 404 を返し、存在自体を見せない。owner でない場合は 403。
+# キャッシュの中身・visitorId・URL・トークン等の内部情報は出さない。
+# 出すのは件数・合計・設定の有無だけ（キャッシュ統計・フォールバック状態）。
+
+@router.get("/api/owner/meta-stats")
+async def api_owner_meta_stats(request: Request):
+    if os.environ.get("YT_META_DEBUG") != "1":
+        return JSONResponse({"ok": False, "message": "not found"}, status_code=404)
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    settings = await core.get_site_settings()
+    bw = core.BANDWIDTH
+    worker_stats = {}
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if token:
+        status, result = await _worker_get("/api/stats/cache", {"token": token})
+        if status == 200 and result.get("ok"):
+            worker_stats = result.get("stats") or {}
+    return {
+        "ok": True,
+        "version": core.APP_VERSION,
+        "since": core.BANDWIDTH_STARTED_ISO,
+        "bandwidth": {
+            "bytes": int(bw.get("bytes") or 0),
+            "requests": int(bw.get("requests") or 0),
+            "free_limit_bytes": int(core.BANDWIDTH_FREE_LIMIT_BYTES),
+        },
+        "worker_cache_stats": worker_stats,
+        "memory_caches": {
+            "innertube_continuations": len(getattr(core, "_innertube_cont_cache", {}) or {}),
+        },
+        "fallback": {
+            "companion_configured": bool(os.environ.get("COMPANION_BASE_URL")),
+            "companion2_configured": bool(os.environ.get("COMPANION_BASE_URL2")),
+            "gas_configured": bool(os.environ.get("GAS_INNERTUBE_URL")),
+        },
+        "site": {
+            "emergency": bool(settings.get("emergency")),
+            "bandwidth_mode": settings.get("bandwidth_mode"),
+        },
     }
 
 

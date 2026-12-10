@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import time
 
 from fastapi import APIRouter, Request
@@ -108,7 +109,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.41"
+CURRENT_VERSION = "1.42"
 
 router = APIRouter()
 
@@ -169,7 +170,7 @@ async def _free_view_allowed(request: Request) -> bool:
 
 
 @router.get("/watch")
-async def watch_page(request: Request, url: str = ""):
+async def watch_page(request: Request, url: str = "", v: str = ""):
     # v1.39：外部URL一発再生。YouTube の URL なら動画IDを抜いて
     # /watch?v=<id> へ飛ばす（視聴回数の消費は飛び先で1回だけ）。
     if url:
@@ -180,7 +181,67 @@ async def watch_page(request: Request, url: str = ""):
         from fastapi.responses import HTMLResponse
 
         return HTMLResponse(_VIEW_LIMIT_HTML, status_code=403)
-    return templates.TemplateResponse(request, "watch.html")
+    # v1.64: サーバー側で動画情報を先取りし、タイトル等を HTML に埋め込む。
+    # 取れなければクライアント側の取得（従来通り）に任せる。
+    server_videoinfo = None
+    if v and re.fullmatch(r"[A-Za-z0-9_-]{11}", v):
+        server_videoinfo = await _server_videoinfo(v)
+    server_videoinfo_json = (
+        json.dumps(server_videoinfo, ensure_ascii=False)
+        .replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+        if server_videoinfo else "null"
+    )
+    return templates.TemplateResponse(request, "watch.html", {
+        "server_videoinfo": server_videoinfo,
+        "server_videoinfo_json": server_videoinfo_json,
+    })
+
+
+_SERVER_VIDEOINFO_TIMEOUT = 2.0
+
+
+async def _server_videoinfo(video_id: str) -> dict | None:
+    """v1.64: 視聴ページの初回表示用に動画情報をサーバー側で先取りする。
+    サーバー側キャッシュか Worker KV の当たれば速い。2秒で取れなければ
+    諦めてクライアント側の取得（従来通り）に任せる。ストリームURLは
+    含まない（動画メタデータだけ）。表示に必要な項目だけに絞る。"""
+    from routers.videos.watch import (
+        _VIDEOINFO_CACHE,
+        _VIDEOINFO_TTL,
+        _fetch_worker_videoinfo,
+    )
+
+    now = time.time()
+    cached = _VIDEOINFO_CACHE.get(video_id)
+    if cached and now - cached["time"] < _VIDEOINFO_TTL:
+        data = cached["data"]
+    else:
+        try:
+            data = await asyncio.wait_for(
+                _fetch_worker_videoinfo(video_id), timeout=_SERVER_VIDEOINFO_TIMEOUT
+            )
+        except Exception:
+            return None
+        # 取れた結果はサーバー側キャッシュにも入れておく（同じ動画の
+        # 2回目以降は待たずに描画できる）。
+        if isinstance(data, dict) and data.get("title"):
+            if len(_VIDEOINFO_CACHE) >= 300:
+                _oldest = min(_VIDEOINFO_CACHE, key=lambda k: _VIDEOINFO_CACHE[k]["time"])
+                _VIDEOINFO_CACHE.pop(_oldest, None)
+            _VIDEOINFO_CACHE[video_id] = {"data": data, "time": time.time()}
+    if not isinstance(data, dict) or not data.get("title"):
+        return None
+    allowed = (
+        "videoId", "title", "description", "descriptionHtml", "viewCount",
+        "likeCount", "publishedText", "lengthSeconds", "author", "authorId",
+        "authorUrl", "authorThumbnails", "subCountText", "subCount",
+        "videoThumbnails", "recommendedVideos",
+    )
+    out = {k: data.get(k) for k in allowed if k in data}
+    out["_source"] = "server"
+    if isinstance(out.get("recommendedVideos"), list):
+        out["recommendedVideos"] = out["recommendedVideos"][:8]
+    return out
 
 
 @router.get("/shorts/{video_id}")

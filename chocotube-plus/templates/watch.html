@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}視聴中 - abehiroshi-cheap{% endblock %}
+{% block title %}{% if server_videoinfo %}{{ server_videoinfo.title }} - abehiroshi-cheap{% else %}視聴中 - abehiroshi-cheap{% endif %}{% endblock %}
 {% block body_class %}page-watch{% endblock %}
 {% block content %}
 <main class="watch-main" id="watchMain">
@@ -368,7 +368,7 @@
 
         <!-- Video info -->
         <div class="video-info" id="videoInfo" hidden>
-          <h1 class="watch-title" id="watchTitle"></h1>
+          <h1 class="watch-title" id="watchTitle">{% if server_videoinfo %}{{ server_videoinfo.title }}{% endif %}</h1>
           <div class="watch-meta" id="watchMeta"></div>
           <span class="info-source-tag" id="infoSourceTag" hidden></span>
 
@@ -704,6 +704,8 @@
 {% endblock %}
 
 {% block scripts %}
+<!-- v1.64: サーバー側で先取りした動画情報（取れなければ null）。 -->
+<script>window.__SERVER_VIDEOINFO__ = {{ server_videoinfo_json | safe }};</script>
 <script>
 (function () {
   const CHAT_MAIN_URL = '/chat?embed=1';

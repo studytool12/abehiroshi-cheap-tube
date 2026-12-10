@@ -177,3 +177,10 @@ async def health_page(request: Request):
     from routers.pages import templates
 
     return templates.TemplateResponse(request, "health.html", {})
+
+
+# v1.65: 外部APIに依存しない軽量なヘルスチェック。Render のヘルスチェック用。
+# 外部（Worker・Invidious等）が死んでいても常に 200 を返す。
+@router.get("/healthz")
+async def healthz():
+    return {"ok": True}
