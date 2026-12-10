@@ -64,6 +64,15 @@ function buildSelfApiPath(filters) {
   const p = new URLSearchParams();
   if (filters.q) p.set('q', filters.q);
   if (filters.nextpage) p.set('nextpage', filters.nextpage);
+  // v1.56 検索絞り込み：sort_by の値を Worker の sort に変換する
+  // （upload_date→date・view_count→views・rating→rating）。
+  // type の show は Worker 側に対応値がないため付けない。
+  if (filters.sort_by === 'upload_date') p.set('sort', 'date');
+  else if (filters.sort_by === 'view_count') p.set('sort', 'views');
+  else if (filters.sort_by === 'rating') p.set('sort', 'rating');
+  if (filters.date) p.set('date', filters.date);
+  if (filters.duration) p.set('duration', filters.duration);
+  if (filters.type && filters.type !== 'all' && filters.type !== 'show') p.set('type', filters.type);
   return `/api/selfsearch?${p.toString()}`;
 }
 
@@ -646,14 +655,18 @@ async function doSearch(resetPage = false) {
     const priorityOrder = searchPriority.length ? searchPriority : ['self', 'worker', 'piped'];
     let pipedTried = false;
     for (const backend of priorityOrder) {
-      if (raw || !filtersAreDefault) break;
+      if (raw) break;
+      // v1.56: 自作APIは features（Invidious専用）以外ならフィルター付きでも試す。
+      // Worker・Piped・ytapi は従来通りフィルター既定のときだけ。
+      if (backend !== 'self' && !filtersAreDefault) continue;
       if (backend === 'self') {
         // 自作検索 API（v1.16・Cloudflare 優先）: Worker から YouTube へ直結する
         // 自前ルート。search-config に self が無くても試す（古いキャッシュ対策で、
-        // 明示的に false のときだけ止める）。
+        // 明示的に false のときだけ止める）。features 付きは Invidious 専用のため試さない。
+        if (filters.features) continue;
         if (searchCfg.self !== false && (currentPage === 1 || currentSource === 'self')) {
           try {
-            const selfFilters = { q, nextpage: currentPage > 1 ? (selfNextpages[currentPage] || null) : null };
+            const selfFilters = { q, nextpage: currentPage > 1 ? (selfNextpages[currentPage] || null) : null, sort_by: filters.sort_by, date: filters.date, duration: filters.duration, type: filters.type };
             const resp = await fetch(buildSelfApiPath(selfFilters), { signal: AbortSignal.timeout(12000) });
             if (!resp.ok) throw new Error(`Self HTTP ${resp.status}`);
             const selfData = await resp.json();

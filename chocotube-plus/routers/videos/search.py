@@ -494,11 +494,28 @@ def _normalize_self_item(item: dict) -> dict | None:
 async def api_self_search(
     q: str = Query(...),
     nextpage: str | None = Query(default=None),
+    sort: str | None = Query(default=None),
+    date: str | None = Query(default=None),
+    duration: str | None = Query(default=None),
+    type: str | None = Query(default=None),
 ):
     if not q or len(q) > 200:
         return JSONResponse({"error": "invalid query"}, status_code=400)
 
-    cache_key = f"self:{q}:{nextpage or ''}"
+    # v1.56 検索絞り込み：許可値だけ Worker へ転送する（無効な値は無視）。
+    # sort は date（投稿日順）/ views（再生回数順）/ rating（評価順）。
+    # type の show は Worker 側に対応値がないため付けない。
+    _SORTS = {"date", "views", "rating"}
+    _DATES = {"hour", "today", "week", "month", "year"}
+    _DURATIONS = {"short", "medium", "long"}
+    _TYPES = {"video", "channel", "playlist", "movie"}
+    sort_v = sort if sort in _SORTS else None
+    date_v = date if date in _DATES else None
+    duration_v = duration if duration in _DURATIONS else None
+    type_v = type if type in _TYPES else None
+    has_filter = bool(sort_v or date_v or duration_v or type_v)
+
+    cache_key = f"self:{q}:{nextpage or ''}:{sort_v or ''}:{date_v or ''}:{duration_v or ''}:{type_v or ''}"
     now = time.time()
     cached = _SELFSEARCH_CACHE.get(cache_key)
     if cached and now - cached["time"] < _SELFSEARCH_TTL:
@@ -506,11 +523,19 @@ async def api_self_search(
 
     client = await get_client()
     raw = None
-    # 1. 自前 Worker（Cloudflare）へ聞く。
+    # 1. 自前 Worker（Cloudflare）へ聞く。絞り込み付きで送る。
     try:
         params: dict = {"q": q}
         if nextpage:
             params["nextpage"] = nextpage
+        if sort_v:
+            params["sort"] = sort_v
+        if date_v:
+            params["date"] = date_v
+        if duration_v:
+            params["duration"] = duration_v
+        if type_v:
+            params["type"] = type_v
         resp = await client.get(
             f"{_self_worker_base_url()}/api/yt/search",
             params=params, timeout=httpx.Timeout(15.0),
@@ -522,7 +547,8 @@ async def api_self_search(
     except Exception:
         raw = None
     # 2. Worker が死んだときは GAS 中継（設定済みのときだけ）。
-    if raw is None:
+    # GAS は sp 非対応のため、絞り込み付きのときは使わない。
+    if raw is None and not has_filter:
         gas_url = os.environ.get("GAS_INNERTUBE_URL", "").strip().rstrip("/")
         if gas_url:
             try:

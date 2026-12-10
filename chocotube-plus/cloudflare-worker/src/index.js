@@ -1419,6 +1419,181 @@ const YT_SEARCH_HOSTS = [
 ];
 const YT_SEARCH_UA =
   "com.google.android.youtube/20.10.38 (Linux; U; Android 11; Pixel 5) gzip";
+// v1.57：WEB クライアントでヘッジするときの識別子。
+const YT_WEB_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const YT_WEB_CLIENT_VERSION = "2.20241201.00.00";
+
+/**
+ * v1.56：検索の絞り込み（並び順／投稿時期／長さ／種類）を YouTube の
+ * search params（sp）に protobuf varint で自前エンコードする。
+ * 構造：sort = field 1 varint、filter = field 2（length-delim）。
+ * filter の内側：date = field 1 varint、type = field 2 varint、
+ * duration = field 3 varint。値は全て 128 未満なので varint は1バイト。
+ * sort: date=1, views=2（view_count も 2 として受ける）, rating=3。
+ * relevance=0 は省略。date: hour=1, today=2, week=3, month=4, year=5。
+ * type: video=1, channel=2, playlist=3, movie=4。
+ * duration: short=1, medium=2, long=3。無効値は無視し、
+ * 絞り込みが無ければ null を返す。結果は標準 base64（パディング付き）。
+ */
+function buildSearchParams(sort, date, duration, type) {
+  const sortMap = { date: 1, views: 2, view_count: 2, rating: 3 };
+  const dateMap = { hour: 1, today: 2, week: 3, month: 4, year: 5 };
+  const typeMap = { video: 1, channel: 2, playlist: 3, movie: 4 };
+  const durationMap = { short: 1, medium: 2, long: 3 };
+  const sortVal = sortMap[sort] || 0;
+  const dateVal = dateMap[date] || 0;
+  const typeVal = typeMap[type] || 0;
+  const durationVal = durationMap[duration] || 0;
+  // field 2（filter）の内側を組み立てる。
+  const filter = [];
+  if (dateVal) filter.push(0x08, dateVal); // field 1, varint
+  if (typeVal) filter.push(0x10, typeVal); // field 2, varint
+  if (durationVal) filter.push(0x18, durationVal); // field 3, varint
+  const outer = [];
+  if (sortVal) outer.push(0x08, sortVal); // field 1, varint
+  if (filter.length) outer.push(0x12, filter.length, ...filter); // field 2, length-delim
+  if (!outer.length) return null;
+  let binary = "";
+  for (const b of outer) binary += String.fromCharCode(b);
+  return btoa(binary);
+}
+
+/**
+ * v1.57：続きページのトークンを正規化する。
+ * 二重エンコード（%25 を含む）だけ1回 decodeURIComponent する。
+ * 通常トークン・空・null は不変。1回だけのエンコードはそのままにする。
+ */
+function normalizeContinuationToken(token) {
+  if (!token) return "";
+  if (token.indexOf("%25") === -1) return token;
+  try {
+    return decodeURIComponent(token);
+  } catch (_e) {
+    return token;
+  }
+}
+
+// v1.57：応答が検索結果の形をしているかの最低限の検査。
+// ANDROID（sectionListRenderer）、WEB（twoColumnSearchResultsRenderer）、
+// 続きページ（sectionListContinuation／appendContinuationItemsAction）の
+// いずれかを持てば有効とする。
+function hasSearchShape(d) {
+  if (!d || typeof d !== "object") return false;
+  const contents = d.contents || {};
+  if (contents.sectionListRenderer) return true;
+  if (contents.twoColumnSearchResultsRenderer) return true;
+  if ((d.continuationContents || {}).sectionListContinuation) return true;
+  const cmds = d.onResponseReceivedCommands || [];
+  for (const c of cmds) {
+    if (c && c.appendContinuationItemsAction) return true;
+  }
+  return false;
+}
+
+// v1.57：1クライアント分の Innertube search 取得（2ホストを並列レース）。
+// raceYtHosts は ANDROID 専用ヘッダー固定のため流用せず、
+// クライアントごとのヘッダーで自前で叩く。1回あたり 5秒で切る。
+// 返すのは { data, controller }。data が null ならそのクライアントは失敗。
+async function fetchYtSearchClient(clientName, body, controller) {
+  const isWeb = clientName === "WEB";
+  const clientBody = JSON.parse(JSON.stringify(body));
+  clientBody.context = clientBody.context || {};
+  clientBody.context.client = {
+    clientName,
+    clientVersion: isWeb ? YT_WEB_CLIENT_VERSION : "20.10.38",
+    hl: "ja",
+    gl: "JP",
+  };
+  if (!isWeb) clientBody.context.client.androidSdkVersion = 30;
+  const headers = {
+    "Content-Type": "application/json",
+    "User-Agent": isWeb ? YT_WEB_UA : YT_SEARCH_UA,
+    "X-YouTube-Client-Name": isWeb ? "1" : "3",
+    "X-YouTube-Client-Version": isWeb ? YT_WEB_CLIENT_VERSION : "20.10.38",
+  };
+  const runRace = () =>
+    Promise.any(
+      YT_SEARCH_HOSTS.map((host) =>
+        fetch(`${host}?key=${YT_SEARCH_KEY}`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(clientBody),
+          signal: AbortSignal.any
+            ? AbortSignal.any([AbortSignal.timeout(YT_UPSTREAM_TIMEOUT_MS), controller.signal])
+            : AbortSignal.timeout(YT_UPSTREAM_TIMEOUT_MS),
+        }).then(async (resp) => {
+          if (!resp.ok) throw new Error(`http_${resp.status}`);
+          const d = await resp.json();
+          if (!hasSearchShape(d)) throw new Error("no_search_shape");
+          return d;
+        })
+      )
+    );
+  try {
+    return { data: await runRace(), controller };
+  } catch (_e) {
+    return { data: null, controller };
+  }
+}
+
+/**
+ * v1.57：ANDROID／WEB の並列ヘッジで Innertube search を取る。
+ * preferred を先行させ、猶予（ANDROID先行なら400ms、WEB先行なら600ms）
+ * を過ぎても返らなければもう一方をヘッジ開始する。最初に有効な検索形
+ * （hasSearchShape）を返した方を採用し、負けた方は中断する。
+ * 両方失敗時は2秒待って1回だけ再試行する。visitorData は最初から
+ * 使わず、待つこともしない（Innertube は visitorData なしで動く）。
+ * 返すのは { data, retried, error }。data が null なら上流失敗。
+ */
+async function hedgedYtSearch(body, preferred) {
+  const first = preferred === "WEB" ? "WEB" : "ANDROID";
+  const second = first === "WEB" ? "ANDROID" : "WEB";
+  const hedgeDelayMs = first === "WEB" ? 600 : 400;
+  const runHedge = async () => {
+    const ctrlFirst = new AbortController();
+    const ctrlSecond = new AbortController();
+    const firstP = fetchYtSearchClient(first, body, ctrlFirst);
+    // 猶予を過ぎたらヘッジ開始。先行が先に返ればヘッジは中断される。
+    let hedgeTimer = null;
+    const secondP = new Promise((resolve) => {
+      hedgeTimer = setTimeout(() => {
+        fetchYtSearchClient(second, body, ctrlSecond).then(resolve);
+      }, hedgeDelayMs);
+    });
+    const raced = await Promise.race([
+      firstP.then((r) => ({ ...r, winner: first })),
+      secondP.then((r) => ({ ...r, winner: second })),
+    ]);
+    if (hedgeTimer) clearTimeout(hedgeTimer);
+    // 負けた方を中断する（まだ走っていれば）。
+    if (raced.winner === first) ctrlSecond.abort();
+    else ctrlFirst.abort();
+    if (raced.data) return { data: raced.data, error: "" };
+    // 勝った方が失敗していたら、もう一方の結果を待つ。
+    const other =
+      raced.winner === first
+        ? await fetchYtSearchClient(second, body, ctrlSecond).catch(() => ({ data: null }))
+        : await firstP.catch(() => ({ data: null }));
+    if (other && other.data) return { data: other.data, error: "" };
+    return { data: null, error: "both_clients_failed" };
+  };
+  try {
+    const r = await runHedge();
+    if (r.data) return { data: r.data, retried: false, error: "" };
+  } catch (_e1) {
+    // 下の再試行へ。
+  }
+  // 両方失敗時は2秒待って1回だけ再試行する。
+  await new Promise((resolve) => setTimeout(resolve, 2000));
+  try {
+    const r2 = await runHedge();
+    if (r2.data) return { data: r2.data, retried: true, error: "" };
+    return { data: null, retried: true, error: r2.error || "both_clients_failed" };
+  } catch (e2) {
+    return { data: null, retried: true, error: String((e2 && e2.message) || e2) };
+  }
+}
 
 /**
  * GET /api/yt/player/:video_id（v1.22 自作APIの安定化）
@@ -1604,7 +1779,15 @@ async function handleYtSearch(request, env, ctx) {
   const t0 = Date.now();
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") || "").trim();
-  const nextpage = url.searchParams.get("nextpage") || "";
+  // v1.57：続きトークンは正規化してから使う（二重エンコードを1回戻す）。
+  const nextpage = normalizeContinuationToken(url.searchParams.get("nextpage") || "");
+  // v1.56：絞り込み（sort/date/duration/type）から sp を作る。無効値は無視。
+  const sp = buildSearchParams(
+    url.searchParams.get("sort") || "",
+    url.searchParams.get("date") || "",
+    url.searchParams.get("duration") || "",
+    url.searchParams.get("type") || "",
+  );
   if (!q || q.length > 200) {
     return jsonResponse({ ok: false, error: "invalid_query" }, 400, workerMsHeaders(t0));
   }
@@ -1616,7 +1799,11 @@ async function handleYtSearch(request, env, ctx) {
   // 続きページもキャッシュする（トークンのハッシュをキーにする）。
   // これまで続きページは毎回上流へ行って約1.5秒かかっていた。
   const contHash = nextpage ? (await sha256Hex(nextpage)).slice(0, 16) : "";
-  const searchCacheKey = nextpage ? `ytsearch:cont:${contHash}` : `ytsearch:${q.toLowerCase()}`;
+  // v1.56：絞り込みがあるときだけ sp をキャッシュキーに含める。
+  // 絞り込み無しのキーは従来通り（ytsearch:<q> / ytsearch:cont:<hash>）。
+  const searchCacheKey = nextpage
+    ? `ytsearch:cont:${contHash}${sp ? ":" + sp : ""}`
+    : `ytsearch:${q.toLowerCase()}${sp ? ":" + sp : ""}`;
   const [rate, cfg, cacheRaw] = await Promise.all([
     readRateCounter(env, rateKey),
     readSiteConfig(env),
@@ -1659,15 +1846,16 @@ async function handleYtSearch(request, env, ctx) {
     },
     query: q,
   };
+  // v1.56：sp は ANDROID／WEB 両方の body に付ける（hedgedYtSearch 内で複製される）。
+  if (sp) body.params = sp;
   if (nextpage) body.continuation = nextpage;
 
   // v1.22 安定化：2つのホストを同時に叩き、先に返ってきた方を使う。
   // 順番に待つと片方が遅いだけで全体が遅くなり、失敗も増えるため。
   // v1.24：タイムアウトを 8秒→5秒に短縮し、遅いホストを早く見切る。
-  // 安定化：両ホスト失敗時は1回だけ再試行する（raceYtHosts 内）。
-  const { data, retried, error: lastError } = await raceYtHosts(YT_SEARCH_HOSTS, body, (d) => {
-    if (!d) throw new Error("empty");
-  });
+  // v1.57：ANDROID先行・400msでWEBヘッジする hedgedYtSearch に置き換え。
+  // 安定化：両方失敗時は1回だけ再試行する（hedgedYtSearch 内）。
+  const { data, retried, error: lastError } = await hedgedYtSearch(body, "ANDROID");
   if (!data) {
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
@@ -1689,10 +1877,18 @@ async function handleYtSearch(request, env, ctx) {
     const items = sections.contents || [];
     const conts = sections.continuations || [];
     for (const c of conts) {
-      const tok =
-        (((c || {}).nextContinuationData || {}).continuation) ||
-        (((((c || {}).reloadContinuationData || {}).continuation) || ""));
+      // v1.57：nextContinuationData を優先する。reloadContinuationData は
+      // 同じページを返し直す再読み込み用トークンのため、ページ送りには
+      // 使わない（従来は後勝ちで reload が選ばれ、続きが1ページ目を
+      // 返していた）。reload は next が他に無いときだけの予備とする。
+      const tok = (((c || {}).nextContinuationData || {}).continuation) || "";
       if (tok) next = tok;
+    }
+    if (!next) {
+      for (const c of conts) {
+        const tok = (((c || {}).reloadContinuationData || {}).continuation) || "";
+        if (tok) { next = tok; break; }
+      }
     }
     for (const sec of items) {
       if (sec.continuationItemRenderer) {
@@ -1708,10 +1904,30 @@ async function handleYtSearch(request, env, ctx) {
         if (norm) results.push(norm);
       }
     }
+    // v1.57（追加のみ）：WEB の続きページ応答は
+    // onResponseReceivedCommands[].appendContinuationItemsAction.continuationItems
+    // に入る。既存のパース結果に追加する形で拾う。
+    const cmds = data.onResponseReceivedCommands || [];
+    for (const cmd of cmds) {
+      const action = (cmd || {}).appendContinuationItemsAction;
+      if (!action) continue;
+      for (const item of action.continuationItems || []) {
+        if (item.continuationItemRenderer) {
+          const tok =
+            ((((item.continuationItemRenderer || {}).continuationEndpoint || {})
+              .continuationCommand || {}).token) || "";
+          if (tok && !next) next = tok;
+          continue;
+        }
+        const norm = normalizeYtSearchItem(item);
+        if (norm) results.push(norm);
+      }
+    }
   } catch (_e) {
     return jsonResponse({ ok: false, error: "parse_failed" }, 502, workerMsHeaders(t0));
   }
-  const payload = { results, nextpage: next, _source: "self", _cache: "MISS" };
+  // v1.57：返す続きトークンも正規化する（二重エンコードを1回戻す）。
+  const payload = { results, nextpage: next ? normalizeContinuationToken(next) : null, _source: "self", _cache: "MISS" };
   // v1.28：取得は MISS として数える（続きページも含む）。
   if (ctx && Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "search", "miss"));
   // v1.24：結果を KV に保存する。保存を await せず裏側に回し、
