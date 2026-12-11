@@ -4,11 +4,18 @@ Cloudflare Worker（`abe.abehiroshi-cheap.workers.dev`）が死んだ／学校�
 ブロックされたときの予備として、同じ自作 API を Vercel Edge Functions
 でも動かすための準備。Cloudflare が主、Vercel は予備の位置づけは変えない。
 
-## 現状（v1.46 時点・2026-12-11 確認）
+## 現状（v1.48 時点・2026-12-11 確認）
 
-- **再生チェーンからは v1.46 で除外済み**（Vercel の player は YouTube の
-  bot 判定でほぼ使えないため）。下記の「Worker → Vercel → GAS」の
-  フォールバック記述は再生については旧仕様。
+- **再生チェーンに v1.48 で復帰**（ユーザー指示）。auto の直列
+  フェイルオーバー「自前Innertube（直結）→ Vercel → Cloudflare →
+  GAS」の2番目として、アプリ側 `_fetch_via_vercel` が
+  `/api/yt/player/:video_id` を使う。2026-12-11 に実測：
+  `dQw4w9WgXcQ` は 200・streamingData あり（formats 1件＋
+  adaptive 29件）、`GRPxOrTUGDM` は 502（bot 判定）で、動画に
+  よって通る・通らないが混在する。通らなければ次の Cloudflare
+  へ進むだけなので、2番目に置いても害はない。
+  （v1.46 で一度除外したのは、1番目相当で使っていた当時は
+  bot 判定の失敗が目立ったため。）
 - **検索の予備ルートとしては現役**：`/api/selfsearch` の
   Worker → Vercel → GAS の2番手として配線されたまま。
   2026-12-11 に `abehiroshi-search.vercel.app/api/yt/search` を実測し、

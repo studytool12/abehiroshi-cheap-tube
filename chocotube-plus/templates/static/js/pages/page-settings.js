@@ -585,6 +585,9 @@ function initVip() {
         showMessage(data.personal
           ? `${(data.user && data.user.name) || ''} さん、${data.plan || 'VIP'}になりました`
           : (data.role === 'owner' ? 'ownerになりました' : 'VIPになりました'));
+        // v1.48: 役割キャッシュを捨て直さないと、経路の単一選択
+        // などの限定機能が古いプランのまま無効になっていた。
+        if (typeof invalidateCachedRole === 'function') invalidateCachedRole();
         await refreshStatus();
       } else {
         showMessage(data.message || '合言葉が正しくありません');
@@ -606,6 +609,7 @@ function initVip() {
         await fetch('/api/vip/downgrade', { method: 'POST', credentials: 'same-origin' });
       } catch (_e) { /* Cookie 削除はベストエフォート */ }
       showMessage('一般に戻りました');
+      if (typeof invalidateCachedRole === 'function') invalidateCachedRole();
       await refreshStatus();
     });
   }

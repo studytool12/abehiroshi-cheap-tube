@@ -145,9 +145,9 @@ function canSelectSelfRoute() {
   const plan = getCachedPlan();
   return plan === 'プレミアム' || plan === 'owner';
 }
-function refreshCachedRole() {
+function refreshCachedRole(force) {
   try {
-    if (getCachedRole() && getCachedPlan()) return;
+    if (!force && getCachedRole() && getCachedPlan()) return;
     fetch('/api/vip/status', { credentials: 'same-origin' })
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
@@ -155,6 +155,15 @@ function refreshCachedRole() {
       })
       .catch(() => {});
   } catch {}
+}
+// 役割が変わった直後（合言葉での昇格・降格）に呼ぶ（v1.48）。
+// 古いプランのキャッシュが sessionStorage に残っていると、経路の
+// 単一選択などのプレミアム限定機能が実際のレベルと食い違って
+// 無効のままになっていた（owner で昇格してもラジオが押せない
+// 不具合の原因）。キャッシュを捨てて取り直す。
+function invalidateCachedRole() {
+  try { sessionStorage.removeItem('choco_role'); } catch {}
+  refreshCachedRole(true);
 }
 document.addEventListener('DOMContentLoaded', refreshCachedRole);
 

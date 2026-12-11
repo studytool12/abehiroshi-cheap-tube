@@ -69,6 +69,25 @@ function setupPlayer(streamData, videoId, instanceUrl) {
     const adaptive = streamData.adaptiveFormats || [];
     const hasAdaptive = adaptive.some(f => f.url && f.type && f.type.startsWith('video/'))
                      && adaptive.some(f => f.url && f.type && f.type.startsWith('audio/'));
+    // v1.48: ストリームが取れなかったときは終端エラーで止めず、
+    // 自動リカバリ（別取得元 → 全体リロード）へ進める。次の取得を
+    // 試している間は読み込み表示にし、エラー表示はリカバリが上限に
+    // 達したときに watch-recovery.js が出す。リカバリが使えない
+    // 状況（対象モードでない等）では従来通りエラー表示で止める。
+    const _noStreamsFallback = () => {
+      const recoveryUsable = typeof handlePlaybackFailure === 'function'
+        && (typeof isStreamModeActive !== 'function' || isStreamModeActive()
+          || (typeof hqActive !== 'undefined' && hqActive));
+      if (recoveryUsable) {
+        skeleton.hidden = false;
+        errorEl.hidden = true;
+        handlePlaybackFailure('no-streams');
+      } else {
+        skeleton.hidden = true;
+        errorEl.hidden = false;
+        errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+      }
+    };
     if (hasAdaptive) {
       // muxed(統合)ストリームは無いが adaptive(映像/音声分離)がある場合は
       // HQモードで再生できるので、エラーにせず自動で切り替える。
@@ -78,18 +97,13 @@ function setupPlayer(streamData, videoId, instanceUrl) {
         if (hqBtn && !hqBtn.disabled && isStreamModeActive()) {
           hqBtn.click();
         } else {
-          // HQにも切り替えられない = この動画はストリーム再生不可。
-          // v1.46: 埋め込みモードは削除したため、エラー表示で止める。
-          skeleton.hidden = true;
-          errorEl.hidden = false;
-          errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+          // HQにも切り替えられない場合は、別取得元での再取得へ進める。
+          _noStreamsFallback();
         }
       }, 0);
     } else {
-      // ストリームが1本も無い場合はエラー表示する。
-      skeleton.hidden = true;
-      errorEl.hidden = false;
-      errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+      // ストリームが1本も無い場合は、別取得元での再取得へ進める。
+      _noStreamsFallback();
     }
     const qualityLoading = document.getElementById('qualityLoading');
     if (qualityLoading) qualityLoading.hidden = true;
@@ -100,6 +114,7 @@ function setupPlayer(streamData, videoId, instanceUrl) {
     lastNormalStreamSrc = bestFormat.url;
     applyVideoSrc(player, bestFormat.url);
     skeleton.hidden = true;
+    errorEl.hidden = true; // v1.48: 成功したら前の失敗表示を確実に消す
 
     const vcQualBtn = document.getElementById('vcQualBtn');
     if (vcQualBtn) {

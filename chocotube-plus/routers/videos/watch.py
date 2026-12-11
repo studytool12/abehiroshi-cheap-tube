@@ -515,7 +515,8 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
     ダウンロードページは companion 専用設計だったため、自宅PCが落ちて
     いると形式一覧が一切出なかった（要望「なんかダウンロードできない」
     の主因）。ここでは既存の取得経路だけを再利用して形式一覧を組む：
-      1) 自前 Innertube チェーン（abe Worker player → GAS → 直結）。
+      1) 自前 Innertube チェーン（auto の順序は _fetch_self_innertube
+         側で管理。v1.48 では 直結 → Vercel → Cloudflare → GAS）。
          _fetch_self_innertube が _ny 正規化済みの googlevideo URL を返す。
       2) abe Worker の videoinfo KV キャッシュ（Invidious 互換形）。
          _fetch_worker_videoinfo。形式一覧とメタデータの両方が入っている。
@@ -882,8 +883,8 @@ async def api_video_info(video_id: str, nocache: bool = False):
 # v1.46 経路再設計：Piped を削除したため、順番は
 # 自前 Innertube → Invidious 1件。各10秒タイムアウト。
 # - 自前 Innertube: 選択された単一経路（Cloudflare / GAS / 直結）。
-#   自動時は Cloudflare → GAS → 直結の直列フェイルオーバー
-#   （/api/selfstream も参照）
+#   自動時は 直結 → Vercel → Cloudflare → GAS の直列フェイルオーバー
+#   （v1.48 で順序変更。/api/selfstream も参照）
 # - Invidious: yt.chocolatemoo53.com（API・CORS 公開あり。formatStreams は
 #   空で adaptiveFormats のみ返すため、前端は HQ モードで再生する）
 # Worker API（ねむ）は /api/v1/videos で動画情報は返せるが
@@ -961,6 +962,20 @@ def _self_cache_put(cache_key: str, out: dict) -> None:
     _SELF_CACHE[cache_key] = (time.time(), out)
 
 
+def _has_stream_url(out: dict | None) -> bool:
+    """正規化済みの取得結果に、URL 入りの形式が1本でもあるか。
+
+    v1.48: 上流が signatureCipher のみの形式（url が空）を返すと、
+    従来は「形式リストが空でない」だけで成功扱いになり、チェーンが
+    その経路で止まって前端が『ストリームURLなし』の終端エラーを
+    出していた。成功判定は URL の有無まで見るようにし、URL が
+    無ければ次の経路へ進める。"""
+    if not out:
+        return False
+    formats = (out.get("formatStreams") or []) + (out.get("adaptiveFormats") or [])
+    return any((f or {}).get("url") for f in formats)
+
+
 async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
     """Cloudflare Worker 経由の自作プレイヤー API で取得する（v1.22）。"""
     global _SELF_LAST_REASON
@@ -985,11 +1000,54 @@ async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
                 sd = data.get("streamingData") or {}
                 if sd.get("formats") or sd.get("adaptiveFormats"):
                     out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-worker")
-                    if out["formatStreams"] or out["adaptiveFormats"]:
+                    if _has_stream_url(out):
                         out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
                         _self_cache_put(cache_key, out)
                         _SELF_LAST_REASON = ""
                         return out
+                    # v1.48: 形式はあるが URL が無い（cipher のみ）場合は
+                    # 成功扱いにせず、次の経路へ進める。
+                    _SELF_LAST_REASON = "worker_no_stream_url"
+    except Exception:
+        pass
+    return None
+
+
+async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
+    """Vercel Edge 経由の自作プレイヤー API で取得する。
+
+    v1.46 で再生チェーンから外したが、v1.48 でユーザーの指示により
+    auto の2番目として復活。エッジ側（vercel-edge/api/yt/player）は
+    Worker の /api/yt/player と同じ形を返し、環境変数
+    VERCEL_API_BASE_URL が未設定の間はこの経路は動かない。
+    Vercel の出口 IP は bot 判定が厳しく通らない動画も多いが、
+    失敗したら次の経路へ進むだけなので害はない。"""
+    global _SELF_LAST_REASON
+    vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
+    if not vercel_base:
+        _SELF_LAST_REASON = "vercel_not_configured"
+        return None
+    try:
+        cl = await get_client()
+        r = await cl.get(f"{vercel_base}/api/yt/player/{video_id}", timeout=httpx.Timeout(16.0))
+        if r.status_code == 200:
+            data = r.json()
+            ps = data.get("playabilityStatus") or {}
+            status = ps.get("status")
+            if status in ("OK", None):
+                sd = data.get("streamingData") or {}
+                if sd.get("formats") or sd.get("adaptiveFormats"):
+                    out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-vercel")
+                    if _has_stream_url(out):
+                        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                        _self_cache_put(cache_key, out)
+                        _SELF_LAST_REASON = ""
+                        return out
+                    _SELF_LAST_REASON = "vercel_no_stream_url"
+                    return None
+            _SELF_LAST_REASON = f"vercel_playability_{str(status).lower()}"
+            return None
+        _SELF_LAST_REASON = f"vercel_http_{r.status_code}"
     except Exception:
         pass
     return None
@@ -1002,10 +1060,17 @@ async def _fetch_self_innertube(video_id: str, route: str = "auto") -> dict | No
     v1.46 経路再設計：
     - 経路は単一選択（cloudflare／gas／self）。再生ページのラジオで
       選んだ経路だけを使う（旧 v1.71 の「選択経路→旧順フォールバック」
-      は廃止）。route="auto"（API の既定・未指定時）は
-      Cloudflare → 直結 → GAS の直列フェイルオーバー。
+      は廃止）。
     - Vercel 経由は削除した（2026-12-11 実測で 4本中3本が恒常的に
       no_streaming_data。出口 IP が bot 判定されている疑い）。
+
+    v1.48 優先順位変更（ユーザー指示）：
+    - route="auto"（API の既定・未指定時）の直列フェイルオーバーは
+      自前Innertube（直結）→ Vercel → Cloudflare → GAS の順にした。
+      Vercel は2番目として復活（失敗したら次へ進むだけ）。
+    - あわせて各経路の成功判定を「URL 入りの形式があること」までに
+      厳しくした（_has_stream_url）。cipher のみの応答でチェーンが
+      止まり、前端が終端エラーを出す問題への対処。
     - GAS は動画依存の not playable があるため最終フォールバック位置。
     - v1.45 の Cloudflare／Vercel 並列レースは廃止（並列は bot認証と
       並列のみ、というユーザー方針）。代わりに、全経路が全滅したら
@@ -1033,11 +1098,15 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto") -> dict
         return await _fetch_via_gas(video_id, cache_key)
     if route == "self":
         return await _fetch_via_direct(video_id, cache_key)
-    # auto: Cloudflare → 直結（自前） → GAS の直列フェイルオーバー。
-    out = await _fetch_via_worker(video_id, cache_key)
+    # auto: 自前Innertube（直結） → Vercel → Cloudflare → GAS の
+    # 直列フェイルオーバー（v1.48 でユーザー指示により順序変更）。
+    out = await _fetch_via_direct(video_id, cache_key)
     if out:
         return out
-    out = await _fetch_via_direct(video_id, cache_key)
+    out = await _fetch_via_vercel(video_id, cache_key)
+    if out:
+        return out
+    out = await _fetch_via_worker(video_id, cache_key)
     if out:
         return out
     return await _fetch_via_gas(video_id, cache_key)
@@ -1069,6 +1138,10 @@ async def _fetch_via_gas(video_id: str, cache_key: str) -> dict | None:
             af = data.get("adaptiveFormats") or []
             if not fs and not af:
                 _SELF_LAST_REASON = "gas_no_streams"
+                return None
+            if not any((f or {}).get("url") for f in fs + af):
+                # v1.48: URL の無い形式だけでは成功扱いにしない。
+                _SELF_LAST_REASON = "gas_no_stream_url"
                 return None
             out = {"formatStreams": fs, "adaptiveFormats": af, "_source": "gas-innertube",
                    "title": data.get("title") or ""}
@@ -1144,8 +1217,8 @@ async def _fetch_via_direct(video_id: str, cache_key: str) -> dict | None:
                 last_reason = "no_streaming_data"
                 continue
             out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self")
-            if not out["formatStreams"] and not out["adaptiveFormats"]:
-                last_reason = "no_playable_formats_after_normalize"
+            if not _has_stream_url(out):
+                last_reason = "no_stream_url_after_normalize"
                 continue
             out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
             _self_cache_put(cache_key, out)
@@ -1170,9 +1243,10 @@ async def _fetch_via_direct(video_id: str, cache_key: str) -> dict | None:
 
 async def _effective_route(request: Request, route: str) -> str:
     """経路の単一選択はプレミアム限定機能（v1.46 レベル確定仕様）。
-    プレミアム／owner 以外が route を指定しても auto（Cloudflare → 直結
-    → GAS の自動フェイルオーバー）に倒す。UI 側でも無効表示にするが、
-    最終的な担保はここ（サーバー側）で行う。"""
+    プレミアム／owner 以外が route を指定しても auto（自前Innertube →
+    Vercel → Cloudflare → GAS の自動フェイルオーバー。v1.48 で順序
+    変更）に倒す。UI 側でも無効表示にするが、最終的な担保はここ
+    （サーバー側）で行う。"""
     if route == "auto":
         return "auto"
     from routers.vip import _tier_of

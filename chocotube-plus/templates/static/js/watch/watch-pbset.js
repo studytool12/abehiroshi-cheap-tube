@@ -139,15 +139,27 @@ function initPlaybackSettingsPanel() {
       if (_routeRow) _routeRow.classList.toggle('route-locked', !allowed);
       if (_routeNote) _routeNote.hidden = allowed;
     };
-    if (typeof getCachedPlan === 'function' && getCachedPlan()) {
-      _applyRouteLock(getCachedPlan());
+    const _cachedPlan = (typeof getCachedPlan === 'function') ? getCachedPlan() : null;
+    if (_cachedPlan === 'プレミアム' || _cachedPlan === 'owner') {
+      _applyRouteLock(_cachedPlan);
     } else {
       // プランがまだ分からない間は誤って開放しないようロックしておき、
       // /api/vip/status で確定したら（プレミアム／owner なら）解除する。
+      // v1.48: キャッシュが「使えない」側（一般／VIP）のときも信用
+      // しない。昇格前に作られた古いキャッシュが残っていると、
+      // owner でもラジオが無効のままになっていたため、必ずサーバー
+      // で確定させる。取得したプランはキャッシュにも書き戻し、
+      // canSelectSelfRoute 側の判定も揃える。
       _applyRouteLock(null);
       fetch('/api/vip/status', { credentials: 'same-origin' })
         .then(r => (r.ok ? r.json() : null))
-        .then(d => { if (d) _applyRouteLock(d.plan || null); })
+        .then(d => {
+          if (!d) return;
+          try {
+            if (d.role) sessionStorage.setItem('choco_role', JSON.stringify({ role: d.role, plan: d.plan || null, at: Date.now() }));
+          } catch {}
+          _applyRouteLock(d.plan || null);
+        })
         .catch(() => {});
     }
   }

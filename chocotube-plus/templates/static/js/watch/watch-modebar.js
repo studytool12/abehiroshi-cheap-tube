@@ -146,8 +146,24 @@ function initModeBar(videoId) {
       player.removeAttribute('hidden');
       player.play().catch(() => {});
     } else {
-      errorEl.hidden = false;
-      errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+      // v1.48: ストリーム未取得のままこのモードへ入った場合は、
+      // 終端エラーを出さず、別取得元での取得を開始する。取得を
+      // 試みても駄目だったときだけ従来のエラーを出す。
+      const _vid = (typeof currentVideoId !== 'undefined' && currentVideoId)
+        || (typeof params !== 'undefined' ? params.get('v') : '')
+        || '';
+      const _skel = document.getElementById('playerSkeleton');
+      if (_vid && typeof doStreamAlt === 'function') {
+        if (_skel) _skel.hidden = false;
+        doStreamAlt(_vid).catch(() => {
+          if (_skel) _skel.hidden = true;
+          errorEl.hidden = false;
+          errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+        });
+      } else {
+        errorEl.hidden = false;
+        errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+      }
     }
   });
 

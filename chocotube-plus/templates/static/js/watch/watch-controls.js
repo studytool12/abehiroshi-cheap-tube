@@ -1,6 +1,7 @@
 function instanceHostname(invInstance) {
   if (!invInstance) return '';
   if (invInstance === 'innertube-self-worker') return 'Cloudflare';
+  if (invInstance === 'innertube-self-vercel') return 'Vercel';
   if (invInstance === 'innertube-self') return '自前Innertube';
   if (invInstance === 'gas-innertube') return 'GAS中継';
   if (invInstance === 'rapidapi') return 'RapidAPI';
@@ -35,9 +36,10 @@ async function fetchAltStream(videoId, extraSignal) {
   // されるため、通常再生の体感は変わらない。
   // 再生設定で選んだ自前Innertubeの経路（単一選択）をサーバーへ伝える。
   // 経路の単一選択はプレミアム限定機能（v1.46）：一般・VIP は auto
-  // （Cloudflare → 直結 → GAS の自動フェイルオーバー）固定で、サーバー
-  // 側でもそれ以外は auto に倒される。プレミアム／owner で旧設定に
-  // 無効な値（vercel 等）が残っていたら既定の cloudflare に倒す。
+  // （自前Innertube → Vercel → Cloudflare → GAS の自動フェイルオーバー。
+  // v1.48 で順序変更）固定で、サーバー側でもそれ以外は auto に倒される。
+  // プレミアム／owner で旧設定に無効な値が残っていたら既定の
+  // cloudflare に倒す。
   const _savedRoute = (typeof getSettings === 'function')
     ? (getSettings().selfRoute || '') : '';
   const _routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
@@ -49,8 +51,10 @@ async function fetchAltStream(videoId, extraSignal) {
   });
   if (!res.ok) throw new Error(`AltStream HTTP ${res.status}`);
   const data = await res.json();
-  const has = (data.formatStreams || []).some(f => f.url) || (data.adaptiveFormats || []).some(f => f.url);
-  if (!has) throw new Error('AltStream: no playable formats');
+  // v1.48: 再生できる形（統合形式の URL、または adaptive の映像+音声
+  // ペア）でなければ失敗として扱い、次の取得元へ進める。URL の無い
+  // 形式だけの応答を成功にすると終端エラーで止まってしまう。
+  if (!isPlayableStreamData(data)) throw new Error('AltStream: no playable formats');
   const inst = res.headers.get('X-Instance-Used') || data._invidious_instance || 'innertube-self';
   data._invidious_instance = inst;
   return { data, instanceUrl: inst };
@@ -64,8 +68,7 @@ async function fetchYtdlpStream(videoId, extraSignal) {
   });
   if (!res.ok) throw new Error(`yt-dlp HTTP ${res.status}`);
   const data = await res.json();
-  const has = (data.formatStreams || []).some(f => f.url) || (data.adaptiveFormats || []).some(f => f.url);
-  if (!has) throw new Error('yt-dlp: no playable formats');
+  if (!isPlayableStreamData(data)) throw new Error('yt-dlp: no playable formats');
   return { data, instanceUrl: 'ytdlp' };
 }
 
@@ -78,9 +81,15 @@ async function fetchCompanionStream(videoId, extraSignal) {
   });
   if (!res.ok) throw new Error(`Companion HTTP ${res.status}`);
   const data = await res.json();
-  const has = (data.formatStreams || []).some(f => f.url) || (data.adaptiveFormats || []).some(f => f.url);
-  if (!has) throw new Error('Companion: no playable formats');
+  if (!isPlayableStreamData(data)) throw new Error('Companion: no playable formats');
   return { data, instanceUrl: 'companion' };
+}
+
+// 取得結果が再生できる形でなければ失敗として扱う（v1.48）。
+// fetchStream 等、取得元側で中身を検証していない経路の受け口。
+function _requirePlayable(result) {
+  if (!result || !isPlayableStreamData(result.data)) throw new Error('no playable streams');
+  return result;
 }
 
 async function fetchBestStream(videoId, excludeParam) {
@@ -90,7 +99,7 @@ async function fetchBestStream(videoId, excludeParam) {
   // （POトークン）を通したストリームを返す。PCが落ちている等で失敗
   // したら、並列レース（auto）に自動でフォールバックする。
   if (src === 'companion') return fetchCompanionStream(videoId).catch(() => fetchAutoRace(videoId, invPath));
-  if (src === 'invidious') return fetchStream(invPath).catch(() => fetchCompanionStream(videoId)).catch(() => fetchYtdlpStream(videoId));
+  if (src === 'invidious') return fetchStream(invPath).then(_requirePlayable).catch(() => fetchCompanionStream(videoId)).catch(() => fetchYtdlpStream(videoId));
   if (src === 'rapidapi')  return fetchRapidStream(videoId);
   if (src === 'zernio')    return fetchZernioStreamData(videoId);
   if (src === 'sia')       return fetchSiaStream(videoId);
@@ -153,7 +162,11 @@ async function _runAutoRace(videoId, invPath) {
     }, AUTO_RACE_HEDGE_MS);
   });
 
-  const winner = await Promise.any([zernioPromise, siaPromise, invPromise, rapidPromise, ydlPromise, compPromise, altPromise])
+  // v1.48: レースの勝者は「再生できる形」の結果だけにする。URL の
+  // 無い形式だけを返した取得元が先に解決しても勝者にはせず、残りの
+  // 取得元（経路レベルのフェイルオーバーを含む altstream）を待つ。
+  const playable = (p) => p.then(_requirePlayable);
+  const winner = await Promise.any([playable(zernioPromise), playable(siaPromise), playable(invPromise), playable(rapidPromise), playable(ydlPromise), playable(compPromise), playable(altPromise)])
     .catch(() => fetchStream(invPath));
 
   // 勝者が決まったら負けた経路を即中断する（帯域節約）。
@@ -241,6 +254,10 @@ async function doStreamAlt(videoId, restoreTime = 0) {
 
   if (btn) btn.disabled = true;
   if (status && shouldShowStatus()) { status.textContent = '読み込み中...'; status.className = 'pc-alt-status'; }
+  // v1.48: 別の取得元を試している間は、前の経路の失敗メッセージを
+  // 画面に残さない（成功したら消えたまま、失敗したら状態表示で知らせる）。
+  const _prevErrorEl = document.getElementById('playerError');
+  if (_prevErrorEl && shouldShowStatus()) _prevErrorEl.hidden = true;
 
   try {
     const excludeParam = streamExcludeList.length
@@ -271,13 +288,23 @@ async function doStreamAlt(videoId, restoreTime = 0) {
     // v1.54：取得元と成功／失敗を記録する（0件＝失敗）。
     recordFallbackHistory(newInvInstance, formats.length > 0, videoId);
     if (formats.length === 0) {
-      if (isStreamModeActive()) {
-        // v1.46: 埋め込みモードは削除したため、ストリーム0件はそのまま
-        // エラー表示する。
-        errorEl.hidden = false;
-        document.getElementById('playerErrorMsg').textContent = 'このAPIではストリームURLが取得できませんでした。';
-        if (status) { status.textContent = 'ストリームURLなし'; status.className = 'pc-alt-status stream-alt-fail'; }
+      // v1.48: 統合形式が無くても adaptive の映像+音声ペアがあれば
+      // HQ モードで再生できる（setupPlayer と同じ扱い）。どちらも
+      // 無ければ終端エラーで止めず例外にし、呼び出し側（自動リカバリ
+      // の次段）へ進める。
+      const adaptive = newStreamData.adaptiveFormats || [];
+      const hasAdaptivePair = adaptive.some(f => f.url && f.type && f.type.startsWith('video/'))
+        && adaptive.some(f => f.url && f.type && f.type.startsWith('audio/'));
+      if (hasAdaptivePair && isStreamModeActive()) {
+        const hqBtn = document.getElementById('modeHQ');
+        if (hqBtn && !hqBtn.disabled) {
+          if (status) { status.textContent = 'HQモードで再生します'; status.className = 'pc-alt-status'; }
+          hqBtn.click();
+          return;
+        }
       }
+      if (status && isStreamModeActive()) { status.textContent = 'ストリームURLなし'; status.className = 'pc-alt-status stream-alt-fail'; }
+      throw new Error('StreamAlt: no playable formats');
     } else {
       setInstanceLabel(newInvInstance);
       streamOnlyMode = 'normal';
@@ -323,7 +350,8 @@ async function doStreamAlt(videoId, restoreTime = 0) {
       }
     }
   } catch (e) {
-    if (status && shouldShowStatus()) { status.textContent = '取得に失敗しました'; status.className = 'pc-alt-status stream-alt-fail'; }
+    // 「ストリームURLなし」を表示済みの場合は、その文言を残す。
+    if (status && shouldShowStatus() && !(e && e.message === 'StreamAlt: no playable formats')) { status.textContent = '取得に失敗しました'; status.className = 'pc-alt-status stream-alt-fail'; }
     // v1.54：取得自体が失敗したときも記録する（要求した取得元で失敗）。
     recordFallbackHistory((typeof streamSourcePref !== 'undefined' ? streamSourcePref : 'auto'), false, videoId);
     throw e;
@@ -335,7 +363,7 @@ async function doStreamAlt(videoId, restoreTime = 0) {
 function initStreamAltBtn(videoId) {
   const btn = document.getElementById('streamAltBtn');
   if (!btn) return;
-  btn.addEventListener('click', () => doStreamAlt(videoId));
+  btn.addEventListener('click', () => { doStreamAlt(videoId).catch(() => {}); });
 }
 
 function fmtTime(s) {

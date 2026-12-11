@@ -509,6 +509,22 @@ function combineAbortSignals(extraSignal, timeoutMs) {
   return timeoutSignal;
 }
 
+// ストリームデータが実際に再生できる形かどうか（v1.48）。
+// 統合形式（formatStreams）に URL があるか、映像/音声の adaptive が
+// 両方 URL 付きで揃っていれば再生可能（後者は HQ モードで再生する）。
+// URL の無い形式だけのデータをレースの「勝者」にすると、プレイヤーが
+// 『ストリームURLなし』の終端エラーを出して止まってしまうため、
+// 取得元の成功判定はこの関数で統一する。
+function isPlayableStreamData(data) {
+  if (!data) return false;
+  const fs = data.formatStreams || [];
+  if (fs.some(f => f && f.url)) return true;
+  const af = data.adaptiveFormats || [];
+  const hasVideo = af.some(f => f && f.url && f.type && f.type.startsWith('video/'));
+  const hasAudio = af.some(f => f && f.url && f.type && f.type.startsWith('audio/'));
+  return hasVideo && hasAudio;
+}
+
 async function fetchStream(apiPath, extraSignal) {
   const url = '/proxy/stream' + apiPath;
   let lastErr;
