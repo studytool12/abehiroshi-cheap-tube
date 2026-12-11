@@ -9,7 +9,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import RedirectResponse
 
 import core
-from routers import browse, health, owner, pages, static, vip
+from routers import browse, chatroom, health, owner, pages, static, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
 from routers.tool import game as tool_game
@@ -80,6 +80,7 @@ app.include_router(search.router)
 app.include_router(download.router)
 app.include_router(static.router)
 app.include_router(pages.router)
+app.include_router(chatroom.router)
 app.include_router(browse.router)
 app.include_router(vip.router)
 app.include_router(owner.router)
