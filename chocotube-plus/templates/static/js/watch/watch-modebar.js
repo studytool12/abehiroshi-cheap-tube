@@ -172,7 +172,14 @@ function initModeBar(videoId) {
     savePreferredMode('hq');
     const ct = getEstimatedCurrentTime();
     stopIframeTracking();
-    lastStreamSrc = (streamOnlyMode === 'audio' && lastNormalStreamSrc) ? lastNormalStreamSrc : (getVideoSrc() || player.src);
+    // v1.49: adaptive ペア再生中（通常モードのまま分離形式を再生中）
+    // は getVideoSrc() が映像のみの URL を指し、通常モードへの
+    // 戻り先に使えない。その場合はペア開始時点の統合形式を戻り先
+    // にする。ユーザーが明示的に HQ へ入ったのでペア再生扱いは解く。
+    lastStreamSrc = window._pairPlayback
+      ? (window._pairReturnSrc || lastStreamSrc)
+      : ((streamOnlyMode === 'audio' && lastNormalStreamSrc) ? lastNormalStreamSrc : (getVideoSrc() || player.src));
+    window._pairPlayback = false;
     if (streamOnlyMode !== 'normal') {
       streamOnlyMode = 'normal';
       const _pw = document.getElementById('playerWrap');
@@ -206,16 +213,14 @@ function initModeBar(videoId) {
     }
   });
 
-  const modeParam = params.get('mode');
-  const _savedMode = (() => { try { return localStorage.getItem('chocotube_preferred_mode') || ''; } catch { return ''; } })();
-  const _targetMode = modeParam || _savedMode;
-
-  // v1.46 経路再設計：nocookie / edu / piped モードは削除した。
-  // 保存済みの旧モード指定は無視し、通常（ストリーム）で開始する。
-  if (_targetMode === 'hq') {
-    // HQ ボタンはデータ読み込み後に有効化されるため、initHQMode() 側で処理する
-    window._pendingHQMode = true;
-  }
+  // v1.49: HQ（高画質・高音質）モードへは自動で入らない。以前は
+  // 保存済みの優先モード（localStorage の chocotube_preferred_mode）
+  // や URL の mode 指定が残っていると、開いただけで HQ に入って
+  // しまい、「勝手に HQ になる」という不満があったため廃止した。
+  // 開始時は常に通常（ストリーム）モードで、HQ はユーザーが
+  // ボタンを押したときだけ有効になる。
+  // v1.46 経路再設計：nocookie / edu / piped モードも削除済みで、
+  // 旧モード指定は無視する。
 
   initZernioBar(videoId);
 }

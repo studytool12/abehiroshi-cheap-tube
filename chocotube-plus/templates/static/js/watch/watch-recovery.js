@@ -11,6 +11,16 @@
 //   3. reload-all    : 全体を読み直す（既存の reloadAll）
 //   上限到達          : 諦めてエラー表示（playerError＋再読み込みボタン）
 //
+// HQ モード中は取得元の切替が使えないため、別の段階で代替する（v1.49）:
+//   1. 映像の別形式への切替（手元の adaptive 形式から未試行のものへ。
+//      音声版と同じ考え方。再取得はしない）
+//   2. 統合形式（通常モード）への格下げ（再生の成立を優先する。
+//      格下げしたら通常モード側の段階を最初から使う）
+//   どちらもできない場合のみ、従来通り同じ URL の張り直しで粘る。
+//   実測では、取得元（Cloudflare Worker）が返した adaptive の webm
+//   形式（VP9/Opus）の URL がブラウザ側で 403 になる一方、mp4 系や
+//   統合形式は通るケースがあり、同じ URL の張り直しでは直らなかった。
+//
 // 上限仕様（暴走防止）:
 //   - 試行は1サイクル最大 RECOVERY_MAX_ATTEMPTS 回まで
 //   - サイクル開始から RECOVERY_WINDOW_MS を超えたら打ち切る
@@ -73,6 +83,10 @@ const _playbackRecovery = new PlaybackRecovery();
 let _recoveryGen = -1;
 let _recoveryWaitTimer = null;
 let _recoveryStallTimer = null;
+// v1.49: HQ 格下げまわりの状態。どちらも世代（_reloadGen）ごとに
+// リセットされ、格下げは1つの動画読み込みにつき1回だけ。
+let _hqDowngradedGen = -1;
+let _hqVideoTriedUrls = new Set();
 
 function _recoveryToast() {
   if (_playbackRecovery.notified) return;
@@ -109,6 +123,102 @@ function _recoveryRetrySame(player, savedTime) {
   }, { once: true });
 }
 
+// HQ 映像の別形式への切替（v1.49、音声版 _initHQAudioRecovery と
+// 同じ考え方）。取得し直さず、手元の adaptive 映像形式から未試行の
+// ものを選ぶ。実測で webm（VP9）が 403 で死に mp4（H.264）が通る
+// ケースがあったため、現在とコンテナが違う形式を優先する。
+function _recoverySwitchHQVideoFormat(player, savedTime) {
+  const currentUrl = (typeof getVideoSrc === 'function') ? getVideoSrc() : '';
+  if (!currentUrl) return false;
+  const formats = (typeof streamVideoFormats !== 'undefined' ? streamVideoFormats : []) || [];
+  const candidates = formats.filter(f => f && f.url && f.url !== currentUrl && !_hqVideoTriedUrls.has(f.url));
+  if (!candidates.length) return false;
+  const cur = formats.find(f => f && f.url === currentUrl);
+  const curContainer = cur ? (cur.container || '') : '';
+  const next = candidates.find(f => (f.container || '') !== '' && (f.container || '') !== curContainer) || candidates[0];
+  _hqVideoTriedUrls.add(currentUrl);
+  _hqVideoTriedUrls.add(next.url);
+  const select = document.getElementById('hqVideoSelect');
+  if (select) { try { select.value = next.url; } catch (_) {} }
+  const wasPlaying = !player.paused;
+  applyVideoSrc(player, next.url);
+  player.removeAttribute('hidden');
+  player.addEventListener('loadedmetadata', () => {
+    if (savedTime > 0) { try { player.currentTime = savedTime; } catch (_) {} }
+    if (wasPlaying) player.play().catch(() => {});
+  }, { once: true });
+  const st = document.getElementById('hqStatus');
+  if (st) { st.textContent = '映像を別の形式で再接続しました'; st.className = 'hq-status'; }
+  return true;
+}
+
+// 格下げ先の統合形式 URL を、手元のデータから選ぶ（v1.49）。
+// 候補はサーバーから既に届いている formatStreams のみ。レベル制限
+// （画質上限など）はサーバー側で適用済みのリストなので、ここで
+// 選んでも制限の迂回にはならない。画質の優先順は setupQualities と
+// 同じ（高い方から）。再生の成立が目的なので、データセーバー時の
+// 最低画質への寄せはここでは行わない。
+function _muxedCandidateUrl() {
+  const sd = (typeof currentStreamData !== 'undefined') ? currentStreamData : null;
+  const formats = (sd && sd.formatStreams) || [];
+  const usable = formats.filter(f => f && f.url);
+  if (usable.length) {
+    const preferred = ['1080p60', '1080p', '720p60', '720p', '480p', '360p', '240p', '144p'];
+    usable.sort((a, b) => {
+      const ai = preferred.indexOf(a.qualityLabel);
+      const bi = preferred.indexOf(b.qualityLabel);
+      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    });
+    return usable[0].url;
+  }
+  if (typeof lastNormalStreamSrc !== 'undefined' && lastNormalStreamSrc) return lastNormalStreamSrc;
+  return '';
+}
+
+function _showHQDowngradeNotice() {
+  const msg = '高画質で再生できなかったため、通常画質に切り替えました';
+  if (typeof _gestureToast === 'function') _gestureToast(msg);
+  const st = document.getElementById('streamAltStatus');
+  if (st) {
+    st.textContent = msg;
+    st.className = 'pc-alt-status';
+    setTimeout(() => {
+      if (st.textContent === msg) { st.textContent = ''; st.className = 'pc-alt-status'; }
+    }, 5000);
+  }
+}
+
+// HQ → 統合形式（通常モード）への格下げ（v1.49）。再生モードの切替
+// 自体は既存の modeStream ボタンのハンドラに任せ（HQ の後片付け・
+// UI 同期を一括で行う）、こちらは「手元の統合形式を lastStreamSrc に
+// 指してからクリックする」ことで再取得なしの即時格下げにする。
+// 統合形式が手元に無い場合は格下げできない（false）。その場合は
+// 従来の張り直しに任せる（モードだけ通常に倒すと、adaptive のみの
+// データでは再び HQ へ戻され、無駄な往復になるため）。
+function _recoveryDowngradeHQ(gen) {
+  const modeStreamBtn = document.getElementById('modeStream');
+  if (!modeStreamBtn) return false;
+  if (modeStreamBtn.classList && modeStreamBtn.classList.contains('active')) return false;
+  const muxedUrl = _muxedCandidateUrl();
+  if (!muxedUrl) return false;
+  _hqDowngradedGen = gen;
+  lastStreamSrc = muxedUrl;
+  // modeStream のハンドラは優先モードを 'stream' に保存するが、自動
+  // 格下げでユーザーの HQ 選好まで変えないよう、元の値を復元する。
+  let prevPref = null;
+  try { prevPref = localStorage.getItem('chocotube_preferred_mode'); } catch (_) {}
+  modeStreamBtn.click();
+  if (prevPref && prevPref !== 'stream') {
+    try { localStorage.setItem('chocotube_preferred_mode', prevPref); } catch (_) {}
+  }
+  _showHQDowngradeNotice();
+  // 格下げ後は通常モード側のリカバリ段階（別取得元→全体リロード）を
+  // 最初から使えるようサイクルをリセットする。格下げは世代ごとに
+  // 1回だけなので、このリセットが無限ループにつながることはない。
+  _playbackRecovery.reset();
+  return true;
+}
+
 // 再生の失敗（メディアエラー / HLS 致命的エラー / ストール / HQ 音声）を
 // 受け取り、段階に応じて自動リカバリする。setupPlayer の
 // playerErrorHandler と HLS リスナー、ストール監視から呼ばれる。
@@ -119,7 +229,11 @@ function handlePlaybackFailure(reason) {
   const inHQ = (typeof hqActive !== 'undefined' && hqActive);
   if (typeof isStreamModeActive === 'function' && !isStreamModeActive() && !inHQ) return;
   const gen = (typeof _reloadGen !== 'undefined') ? _reloadGen : 0;
-  if (gen !== _recoveryGen) { _playbackRecovery.reset(); _recoveryGen = gen; }
+  if (gen !== _recoveryGen) {
+    _playbackRecovery.reset();
+    _recoveryGen = gen;
+    _hqVideoTriedUrls = new Set();
+  }
 
   const action = _playbackRecovery.onFailure();
   if (action === 'wait') {
@@ -143,10 +257,21 @@ function handlePlaybackFailure(reason) {
   const savedTime = player.currentTime || 0;
   const myGen = gen;
 
-  if (action === 'retry-same' || inHQ) {
-    // HQ モードでは取得元の切替（doStreamAlt / reloadAll）がストリーム
-    // モード専用の仕組みのため、上限までは映像 URL の張り直しで代替
-    // する（試行回数は通常通り消費し、上限でエラー表示に進む）。
+  if (inHQ) {
+    // v1.49: HQ モードでは取得元の切替（doStreamAlt / reloadAll）が
+    // ストリームモード専用のため、従来は上限まで同じ URL の張り直し
+    // しかできず、URL 自体が死んでいる場合は復旧できなかった。
+    // 再生の成立を優先し、早い段階で (1) 映像の別形式への切替、
+    // (2) 統合形式への格下げ、を試す。それもできない場合のみ
+    // 張り直しで粘る（試行回数は通常通り消費し、上限でエラー表示）。
+    if (action === 'retry-same' && _recoverySwitchHQVideoFormat(player, savedTime)) {
+      return;
+    }
+    if (_hqDowngradedGen !== gen && _recoveryDowngradeHQ(gen)) {
+      return;
+    }
+    _recoveryRetrySame(player, savedTime);
+  } else if (action === 'retry-same') {
     _recoveryRetrySame(player, savedTime);
   } else if (action === 'switch-source') {
     // 既存の別取得元フォールバック（位置保持・exclude 付き）。

@@ -11,6 +11,8 @@
  * - reloadAllInProgress 中は何もしないこと
  * - HQ 音声エラーで別の音声形式へ切り替わり、候補が尽きたら
  *   全体のリカバリへ進むこと
+ * - v1.49: HQ 映像の失敗で (1) 映像の別形式への切替、(2) 統合形式
+ *   （通常モード）への格下げ、が働き、格下げ時は表示が出ること
  *
  * 実行: node test/test_playback_recovery.mjs
  */
@@ -96,17 +98,28 @@ function makeEl(extra = {}) {
 async function makeAdapterCtx({ doStreamAltImpl } = {}) {
   const player = makeEl();
   const audio = makeEl();
+  const modeState = { stream: true };
+  const modeStreamEl = makeEl();
+  modeStreamEl.classList = {
+    _set: new Set(),
+    contains(c) { return this._set.has(c); },
+    add(c) { this._set.add(c); },
+    remove(c) { this._set.delete(c); },
+  };
   const els = {
     videoPlayer: player,
     hqAudio: audio,
     hqAudioSelect: makeEl(),
+    hqVideoSelect: makeEl(),
     hqStatus: makeEl(),
     playerSkeleton: makeEl(),
     playerError: makeEl({ hidden: true }),
     playerErrorMsg: makeEl(),
     reloadBtn: makeEl({ hidden: true }),
+    modeStream: modeStreamEl,
+    streamAltStatus: makeEl(),
   };
-  const calls = { applyVideoSrc: [], doStreamAlt: 0, reloadAll: 0, toast: 0 };
+  const calls = { applyVideoSrc: [], doStreamAlt: 0, reloadAll: 0, toast: 0, toastMsgs: [], modeStreamClicks: 0 };
   let currentSrc = 'https://example.invalid/stream1';
   const sandbox = {
     setTimeout, clearTimeout, console,
@@ -116,18 +129,31 @@ async function makeAdapterCtx({ doStreamAltImpl } = {}) {
     currentVideoId: 'dQw4w9WgXcQ',
     hqActive: false,
     streamAudioFormats: [],
-    isStreamModeActive: () => true,
+    streamVideoFormats: [],
+    currentStreamData: null,
+    lastStreamSrc: '',
+    lastNormalStreamSrc: '',
+    isStreamModeActive: () => modeState.stream,
     getVideoSrc: () => currentSrc,
     applyVideoSrc: (p, url) => { calls.applyVideoSrc.push(url); currentSrc = url; },
     doStreamAlt: () => { calls.doStreamAlt++; return doStreamAltImpl ? doStreamAltImpl() : Promise.resolve(); },
     reloadAll: () => { calls.reloadAll++; },
-    _gestureToast: () => { calls.toast++; },
+    _gestureToast: (m) => { calls.toast++; calls.toastMsgs.push(m); },
     recordFallbackHistory: () => {},
   };
   const ctx = vm.createContext(sandbox);
   vm.runInContext(src, ctx);
   vm.runInContext('_playbackRecovery.minIntervalMs = 0', ctx);
-  return { ctx, els, player, audio, calls };
+  // modeStream ボタンのクリックは、本物（watch-modebar.js）の要点だけを
+  // 模す: HQ を畳んでストリームモードにし、lastStreamSrc を再生する。
+  modeStreamEl.click = () => {
+    calls.modeStreamClicks++;
+    modeState.stream = true;
+    modeStreamEl.classList.add('active');
+    vm.runInContext('hqActive = false', ctx);
+    if (sandbox.lastStreamSrc) sandbox.applyVideoSrc(player, sandbox.lastStreamSrc);
+  };
+  return { ctx, els, player, audio, calls, modeState };
 }
 
 const tick = () => new Promise(r => setTimeout(r, 0));
@@ -213,8 +239,9 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   ok(calls.applyVideoSrc.length === 1, 'E: 候補が尽きたら全体のリカバリへ進む');
 }
 
-// シナリオF: HQ モード中の映像エラーは張り直しで代替し、
-// doStreamAlt / reloadAll（ストリームモード専用）は呼ばない
+// シナリオF: HQ モード中で、映像の別形式も統合形式も手元に無い
+// 場合は、従来通り張り直しで代替し、doStreamAlt / reloadAll
+// （ストリームモード専用）は呼ばない
 {
   const { ctx, player, els, calls } = await makeAdapterCtx();
   const handle = vm.runInContext('handlePlaybackFailure', ctx);
@@ -229,6 +256,63 @@ const tick = () => new Promise(r => setTimeout(r, 0));
   ok(calls.doStreamAlt === 0 && calls.reloadAll === 0, 'F: HQ 中は取得元切替を使わない');
   handle('media-error');
   ok(els.playerError.hidden === false, 'F: HQ 中でも上限でエラー表示になる');
+}
+
+// シナリオG（v1.49）: HQ 映像の失敗 → 統合形式へ格下げ → 通常
+// モードで再生開始 → 格下げの表示が出る。格下げは1回だけで、
+// その後はリセットされたサイクルで通常モードの段階が使える。
+{
+  const { ctx, player, els, calls, modeState } = await makeAdapterCtx();
+  const handle = vm.runInContext('handlePlaybackFailure', ctx);
+  vm.runInContext('initPlaybackRecovery', ctx)(player, 'dQw4w9WgXcQ');
+  vm.runInContext('hqActive = true', ctx);
+  modeState.stream = false;
+  vm.runInContext(`currentStreamData = {
+    formatStreams: [
+      { url: 'https://example.invalid/muxed360', qualityLabel: '360p' },
+      { url: 'https://example.invalid/muxed720', qualityLabel: '720p' },
+    ],
+    adaptiveFormats: [],
+  }`, ctx);
+
+  handle('media-error');
+  ok(calls.modeStreamClicks === 1, 'G: HQ の失敗で通常モードへ切り替わる');
+  ok(calls.applyVideoSrc[calls.applyVideoSrc.length - 1] === 'https://example.invalid/muxed720',
+     'G: 統合形式（最良画質）で再生が始まる');
+  ok(calls.toastMsgs.some(m => m.includes('通常画質に切り替えました')), 'G: 格下げの表示（トースト）が出る');
+  ok(els.streamAltStatus.textContent.includes('通常画質に切り替えました'), 'G: 状態欄にも格下げが表示される');
+  ok(vm.runInContext('hqActive', ctx) === false, 'G: HQ が解除される');
+
+  handle('media-error');
+  ok(calls.applyVideoSrc.filter(u => u === 'https://example.invalid/muxed720').length === 2,
+     'G: 格下げ後の失敗はリセットされたサイクルの retry-same で立て直す');
+  ok(calls.modeStreamClicks === 1, 'G: 格下げは1回だけ');
+}
+
+// シナリオH（v1.49）: HQ 映像の失敗 → 別形式（webm→mp4）へ切替。
+// 候補が尽き、統合形式も無ければ張り直しになる。
+{
+  const { ctx, player, els, calls, modeState } = await makeAdapterCtx();
+  const handle = vm.runInContext('handlePlaybackFailure', ctx);
+  vm.runInContext('initPlaybackRecovery', ctx)(player, 'dQw4w9WgXcQ');
+  vm.runInContext('hqActive = true', ctx);
+  modeState.stream = false;
+  vm.runInContext(`streamVideoFormats = [
+    { url: 'https://example.invalid/v720-webm', container: 'webm', qualityLabel: '720p' },
+    { url: 'https://example.invalid/v720-mp4', container: 'mp4', qualityLabel: '720p' },
+  ]`, ctx);
+  vm.runInContext(`applyVideoSrc(document.getElementById('videoPlayer'), 'https://example.invalid/v720-webm')`, ctx);
+  calls.applyVideoSrc.length = 0;
+
+  handle('media-error');
+  ok(calls.applyVideoSrc.length === 1 && calls.applyVideoSrc[0] === 'https://example.invalid/v720-mp4',
+     'H: 映像が別形式（webm→mp4）へ切り替わる');
+  ok(els.hqStatus.textContent.includes('映像を別の形式で再接続'), 'H: 映像切替の表示が出る');
+  ok(calls.modeStreamClicks === 0, 'H: 別形式で粘れるうちは格下げしない');
+
+  handle('media-error');
+  ok(calls.applyVideoSrc.length === 2 && calls.applyVideoSrc[1] === 'https://example.invalid/v720-mp4',
+     'H: 候補が尽きたら張り直しになる');
 }
 
 console.log(`test_playback_recovery: ${passed} passed`);

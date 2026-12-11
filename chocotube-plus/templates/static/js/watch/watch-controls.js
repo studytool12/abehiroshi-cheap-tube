@@ -274,6 +274,11 @@ async function doStreamAlt(videoId, restoreTime = 0) {
 
     if (!isStreamModeActive()) return;
 
+    // v1.49: adaptive ペア再生中だった場合は、新しい形式の適用前に
+    // ペア再生（HQ 機構の音声）を止める。モードは通常モードのまま
+    // なので、モード切替は伴わない。
+    if (window._pairPlayback && typeof teardownHQ === 'function') teardownHQ();
+
     const player = document.getElementById('videoPlayer');
     const skeleton = document.getElementById('playerSkeleton');
     const errorEl = document.getElementById('playerError');
@@ -288,19 +293,34 @@ async function doStreamAlt(videoId, restoreTime = 0) {
     // v1.54：取得元と成功／失敗を記録する（0件＝失敗）。
     recordFallbackHistory(newInvInstance, formats.length > 0, videoId);
     if (formats.length === 0) {
-      // v1.48: 統合形式が無くても adaptive の映像+音声ペアがあれば
-      // HQ モードで再生できる（setupPlayer と同じ扱い）。どちらも
-      // 無ければ終端エラーで止めず例外にし、呼び出し側（自動リカバリ
-      // の次段）へ進める。
+      // 統合形式が無くても adaptive の映像+音声ペアがあれば、通常
+      // モードのままペアで再生できる（setupPlayer と同じ扱い。
+      // v1.48 で入れた HQ モードへの自動切替は v1.49 で廃止）。
+      // どちらも無ければ終端エラーで止めず例外にし、呼び出し側
+      // （自動リカバリの次段）へ進める。
       const adaptive = newStreamData.adaptiveFormats || [];
       const hasAdaptivePair = adaptive.some(f => f.url && f.type && f.type.startsWith('video/'))
         && adaptive.some(f => f.url && f.type && f.type.startsWith('audio/'));
       if (hasAdaptivePair && isStreamModeActive()) {
-        const hqBtn = document.getElementById('modeHQ');
-        if (hqBtn && !hqBtn.disabled) {
-          if (status) { status.textContent = 'HQモードで再生します'; status.className = 'pc-alt-status'; }
-          hqBtn.click();
-          return;
+        // v1.49: 以前（v1.48）はここで HQ モードへ自動で切り替えて
+        // いたが、「勝手に HQ になる」という不満を受けて廃止した。
+        // HQ はボタンを押したときだけ。通常モードのまま adaptive
+        // ペア（映像＋音声）で再生する。
+        if (typeof initHQMode === 'function' && typeof startAdaptivePairPlayback === 'function') {
+          initHQMode(newStreamData);
+          const hqBtn = document.getElementById('modeHQ');
+          if (hqBtn && !hqBtn.disabled) {
+            setInstanceLabel(newInvInstance);
+            if (typeof setHQInstanceLabel === 'function') setHQInstanceLabel(newInvInstance);
+            startAdaptivePairPlayback(restoreTime);
+            if (typeof setupStreamOnlyBtns === 'function') setupStreamOnlyBtns();
+            if (status) {
+              status.textContent = '読み込み完了';
+              status.className = 'pc-alt-status stream-alt-ok';
+              setTimeout(() => { status.textContent = ''; status.className = 'pc-alt-status'; }, 2500);
+            }
+            return;
+          }
         }
       }
       if (status && isStreamModeActive()) { status.textContent = 'ストリームURLなし'; status.className = 'pc-alt-status stream-alt-fail'; }

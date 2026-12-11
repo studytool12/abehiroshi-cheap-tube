@@ -22,8 +22,39 @@ function teardownHQ() {
   if (audio) { audio.pause(); audio.src = ''; }
   if (player) player.muted = false;
   hqActive = false;
+  window._pairPlayback = false;
   const hqBar = document.getElementById('hqBar');
   if (hqBar) hqBar.setAttribute('hidden', '');
+}
+
+// v1.49: 統合形式が無い動画を、通常モードのまま adaptive ペア
+// （映像＋音声の分離形式）で再生する。以前は HQ モードへ自動で
+// 切り替えていたが、「勝手に HQ になる」という不満を受けて廃止
+// した。HQ モードはユーザーがボタンを押したときだけ入る。
+// 再生機構（映像・音声の同期、形式切替のリカバリ）は HQ と共通の
+// ため hqActive は立てるが、モードボタンの active 状態・バーの
+// 表示は通常モードのままにし、モードが勝手に変わらないようにする。
+function startAdaptivePairPlayback(restoreTime) {
+  const videoSelect = document.getElementById('hqVideoSelect');
+  const audioSelect = document.getElementById('hqAudioSelect');
+  const player = document.getElementById('videoPlayer');
+  if (!videoSelect || !audioSelect || !player || !videoSelect.value || !audioSelect.value) {
+    // 使えるペアが無ければ、別取得元での再取得（自動リカバリ）へ。
+    if (typeof handlePlaybackFailure === 'function') handlePlaybackFailure('no-streams');
+    return;
+  }
+  hqActive = true;
+  window._pairPlayback = true;
+  // ユーザーが後から HQ ボタンを押して通常モードへ戻るとき用に、
+  // 統合形式の戻り先を覚えておく（ペア再生中は getVideoSrc() が
+  // 映像のみの URL を指し、戻り先に使えないため）。
+  window._pairReturnSrc = (typeof lastNormalStreamSrc !== 'undefined' ? lastNormalStreamSrc : '') || '';
+  const skeleton = document.getElementById('playerSkeleton');
+  if (skeleton) skeleton.hidden = true;
+  const errorEl = document.getElementById('playerError');
+  if (errorEl) errorEl.hidden = true;
+  player.removeAttribute('hidden');
+  applyHQStream(restoreTime ?? null, true);
 }
 
 function setupHQSync(player, audio) {
@@ -254,9 +285,11 @@ function initHQMode(streamData) {
     const hqStatusEl = document.getElementById('hqStatus');
     if (hqStatusEl) { hqStatusEl.textContent = ''; hqStatusEl.className = 'hq-status'; }
     applyHQStream(null, true);
-  } else if (window._pendingHQMode) {
-    window._pendingHQMode = false;
-    setTimeout(() => { if (modeHQBtn) modeHQBtn.click(); }, 0);
+  } else if (window._pendingPairPlayback) {
+    // v1.49: 統合形式が無い動画は、HQ モードへ自動で切り替えず、
+    // 通常モードのまま adaptive ペアで再生する。
+    window._pendingPairPlayback = false;
+    startAdaptivePairPlayback();
   }
 }
 

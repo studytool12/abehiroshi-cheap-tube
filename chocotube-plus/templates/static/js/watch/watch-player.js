@@ -89,18 +89,12 @@ function setupPlayer(streamData, videoId, instanceUrl) {
       }
     };
     if (hasAdaptive) {
-      // muxed(統合)ストリームは無いが adaptive(映像/音声分離)がある場合は
-      // HQモードで再生できるので、エラーにせず自動で切り替える。
-      // initHQMode() は setupPlayer の末尾で呼ばれるため、判定は次タスクで行う。
-      setTimeout(() => {
-        const hqBtn = document.getElementById('modeHQ');
-        if (hqBtn && !hqBtn.disabled && isStreamModeActive()) {
-          hqBtn.click();
-        } else {
-          // HQにも切り替えられない場合は、別取得元での再取得へ進める。
-          _noStreamsFallback();
-        }
-      }, 0);
+      // v1.49: muxed(統合)ストリームは無いが adaptive(映像/音声分離)が
+      // ある場合。以前は HQ モードへ自動で切り替えていたが、「勝手に
+      // HQ になる」という不満を受けて廃止した。モード表示は通常
+      // モードのまま、adaptive ペアで再生する（開始は initHQMode() の
+      // 末尾。setupPlayer の後段で呼ばれる）。
+      window._pendingPairPlayback = true;
     } else {
       // ストリームが1本も無い場合は、別取得元での再取得へ進める。
       _noStreamsFallback();
