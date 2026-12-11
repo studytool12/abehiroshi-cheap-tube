@@ -45,38 +45,27 @@ function setupPlayer(streamData, videoId, instanceUrl) {
     const adaptive = streamData.adaptiveFormats || [];
     const hasAdaptive = adaptive.some(f => f.url && f.type && f.type.startsWith('video/'))
                      && adaptive.some(f => f.url && f.type && f.type.startsWith('audio/'));
-    if (hasAdaptive && !isExternalEmbedModeActive()) {
+    if (hasAdaptive) {
       // muxed(統合)ストリームは無いが adaptive(映像/音声分離)がある場合は
       // HQモードで再生できるので、エラーにせず自動で切り替える。
       // initHQMode() は setupPlayer の末尾で呼ばれるため、判定は次タスクで行う。
       setTimeout(() => {
         const hqBtn = document.getElementById('modeHQ');
-        if (hqBtn && !hqBtn.disabled && !isExternalEmbedModeActive() && isStreamModeActive()) {
+        if (hqBtn && !hqBtn.disabled && isStreamModeActive()) {
           hqBtn.click();
-        } else if (!isExternalEmbedModeActive()) {
-          // v1.4 (#2): HQにも切り替えられない = この動画はストリーム再生不可。
-          // エラー表示で止めず、埋め込み（Edu / nocookie）へ自動で切り替える。
-          if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) return;
+        } else {
+          // HQにも切り替えられない = この動画はストリーム再生不可。
+          // v1.46: 埋め込みモードは削除したため、エラー表示で止める。
           skeleton.hidden = true;
           errorEl.hidden = false;
           errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
         }
       }, 0);
-    } else if (isExternalEmbedModeActive()) {
-      skeleton.hidden = true;
-      errorEl.hidden = true;
-      reloadBtn.hidden = true;
     } else {
-      // v1.4 (#2): ストリームが1本も無い場合は即座に埋め込みへ自動切替する。
-      // 切り替え先が無い場合のみエラー表示する。
-      if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) {
-        skeleton.hidden = true;
-        errorEl.hidden = true;
-      } else {
-        skeleton.hidden = true;
-        errorEl.hidden = false;
-        errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
-      }
+      // ストリームが1本も無い場合はエラー表示する。
+      skeleton.hidden = true;
+      errorEl.hidden = false;
+      errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
     }
     const qualityLoading = document.getElementById('qualityLoading');
     if (qualityLoading) qualityLoading.hidden = true;
@@ -100,24 +89,20 @@ function setupPlayer(streamData, videoId, instanceUrl) {
     const setOvMode = document.getElementById('vcQualWrap');
     if (setOvMode) setOvMode.removeAttribute('hidden');
 
-    if (!isExternalEmbedModeActive()) {
-      player.removeAttribute('hidden');
-      if (getSettings().autoplay) {
-        tryAutoplay(player, null);
-      }
+    player.removeAttribute('hidden');
+    if (getSettings().autoplay) {
+      tryAutoplay(player, null);
     }
 
     if (playerErrorHandler) {
       player.removeEventListener('error', playerErrorHandler);
     }
     playerErrorHandler = () => {
-      if (!isExternalEmbedModeActive() && !reloadAllInProgress) {
+      if (!reloadAllInProgress) {
         const savedTime = player.currentTime;
         player.setAttribute('hidden', '');
         doStreamAlt(videoId, savedTime).catch(() => {
-          // v1.4 (#2): 代替ストリームも全滅したら、再読み込みを繰り返さず
-          // 埋め込みへ自動切替する。切り替え先が無い場合のみ再読み込みする。
-          if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) return;
+          // 代替ストリームも全滅したら再読み込みする。
           reloadAll(videoId);
         });
       }
@@ -521,7 +506,7 @@ function initDownloadBtn(videoId, meta) {
       } else {
         box.innerHTML = `
           <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
-          <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日20回まで、プレミアムなら1日50回までダウンロードできます。</div>
+          <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は144pまでで、視聴は1日5回までです。VIPになると1日10回まで、プレミアムなら1日30回までダウンロードできます。</div>
           <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
       }
       body.appendChild(box);
@@ -530,7 +515,7 @@ function initDownloadBtn(videoId, meta) {
     if (dlStatus && dlStatus.role === 'vip') {
       const banner = document.createElement('div');
       banner.className = 'dl-limit-banner';
-      banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 3}回まで）`;
+      banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 10}回まで）`;
       body.appendChild(banner);
     } else if (dlStatus && dlStatus.role === 'owner') {
       const banner = document.createElement('div');

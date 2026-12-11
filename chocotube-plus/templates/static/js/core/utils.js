@@ -117,8 +117,10 @@ function getThumbMode() {
   } catch { return 'proxy'; }
 }
 
-// 役割（free / vip / owner）を sessionStorage に 1時間キャッシュする。
-// サムネイル画質の free 固定やプリフェッチの判定で使う。
+// 役割（free / vip / owner）とプラン名（一般 / VIP / プレミアム / owner）を
+// sessionStorage に 1時間キャッシュする。
+// サムネイル画質の free 固定やプリフェッチの判定、プレミアム限定機能
+// （経路の単一選択）の可否判定で使う。
 function getCachedRole() {
   try {
     const raw = sessionStorage.getItem('choco_role');
@@ -128,13 +130,28 @@ function getCachedRole() {
     return d.role || null;
   } catch { return null; }
 }
+function getCachedPlan() {
+  try {
+    const raw = sessionStorage.getItem('choco_role');
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    if (Date.now() - d.at > 3600 * 1000) return null;
+    return d.plan || null;
+  } catch { return null; }
+}
+// 経路の単一選択（プレミアム限定機能）が使えるプランかどうか。
+// プラン不明のときは false（auto 固定）に倒す。最終的な担保はサーバー側。
+function canSelectSelfRoute() {
+  const plan = getCachedPlan();
+  return plan === 'プレミアム' || plan === 'owner';
+}
 function refreshCachedRole() {
   try {
-    if (getCachedRole()) return;
+    if (getCachedRole() && getCachedPlan()) return;
     fetch('/api/vip/status', { credentials: 'same-origin' })
       .then(r => (r.ok ? r.json() : null))
       .then(d => {
-        if (d && d.role) sessionStorage.setItem('choco_role', JSON.stringify({ role: d.role, at: Date.now() }));
+        if (d && d.role) sessionStorage.setItem('choco_role', JSON.stringify({ role: d.role, plan: d.plan || null, at: Date.now() }));
       })
       .catch(() => {});
   } catch {}

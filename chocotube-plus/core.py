@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.45"
+APP_VERSION = "1.46"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -75,6 +75,49 @@ CACHE_TTL = 5 * 60
 # 外部サービスへの定期 ping は行わない（本家依存の解除＋帯域削減）。
 # _periodic_keepalive は自サービス（/whats）だけを叩く。
 KEEPALIVE_TARGETS = []
+
+# ── Cloudflare Turnstile（ログイン画面の bot 対策）──────────────────────────
+# ログインフォームに Turnstile ウィジェットを置き、送信時に siteverify で
+# 検証してからログイン処理へ進む。サイトキーは公開前提の値なのでコード側の
+# 設定に切り出す（ウィジェット発行後にここへ入れる。環境変数
+# TURNSTILE_SITE_KEY でも上書き可）。シークレットは絶対にコードに書かず、
+# 環境変数 TURNSTILE_SECRET からだけ読む。
+# シークレット（またはサイトキー）未設定の環境では Turnstile を無効化し、
+# 従来通りログインできるフォールバックにする（デプロイ順やローカル確認で
+# ログインが詰まらないようにするため）。
+TURNSTILE_SITE_KEY = os.environ.get("TURNSTILE_SITE_KEY", "")
+TURNSTILE_SECRET = os.environ.get("TURNSTILE_SECRET", "")
+TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
+
+
+def turnstile_enabled() -> bool:
+    """Turnstile 検証が有効か（サイトキーとシークレットの両方が必要）。"""
+    return bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET)
+
+
+async def verify_turnstile(token: str, remote_ip: str | None = None) -> bool:
+    """Turnstile トークンを Cloudflare の siteverify で検証する。
+    無効化されている環境では常に True（従来動作）。有効な環境では、
+    トークン欠落・検証失敗・通信失敗のいずれでも False（fail closed）。"""
+    if not turnstile_enabled():
+        return True
+    if not token:
+        return False
+    try:
+        client = await get_client()
+        form = {"secret": TURNSTILE_SECRET, "response": token}
+        if remote_ip:
+            form["remoteip"] = remote_ip
+        resp = await client.post(
+            TURNSTILE_VERIFY_URL,
+            data=form,
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            return bool(resp.json().get("success"))
+    except Exception:
+        pass
+    return False
 
 # ── HTTP client ───────────────────────────────────────────────────────────────
 
@@ -157,8 +200,9 @@ def _clean_announcement(raw) -> dict:
     return {"text": text[:200], "enabled": raw.get("enabled") is True}
 
 
-_SEARCH_BACKENDS = ("self", "worker", "piped")
-_DEFAULT_SEARCH_PRIORITY = ["self", "worker", "piped"]
+# v1.46 経路再設計：Piped を削除し、検索バックエンドは self / worker の2つ。
+_SEARCH_BACKENDS = ("self", "worker")
+_DEFAULT_SEARCH_PRIORITY = ["self", "worker"]
 
 
 def _clean_search_priority(raw) -> list:
@@ -175,6 +219,31 @@ def _clean_search_priority(raw) -> list:
 
 # v1.30 APIごとのTTL設定（仕様 8.2）：動画情報・検索・サムネイルのキャッシュ保持時間。
 _DEFAULT_TTL = {"videoinfo_hours": 24, "search_hours": 1, "thumb_max_age": 86400}
+
+# v1.46 自動帯域ガード：このプロセスが送った量のペースから月間使用量を
+# 推定し、owner が決めた月間予算を超えそうになったら帯域モードを自動で
+# 「節約（limited）」に倒す。既定はオフ（オンにするのは owner の判断）。
+# 予算は MB 単位（無料枠 5GB に対して既定 4608MB＝約4.5GB を上限の目安）。
+_DEFAULT_BANDWIDTH_GUARD = {"enabled": False, "monthly_budget_mb": 4608}
+_BANDWIDTH_GUARD_BUDGET_MIN_MB = 256
+_BANDWIDTH_GUARD_BUDGET_MAX_MB = 5120
+
+
+def _clean_bandwidth_guard(raw) -> dict:
+    """Worker から来た自動帯域ガード設定を {enabled, monthly_budget_mb} に整える。"""
+    out = dict(_DEFAULT_BANDWIDTH_GUARD)
+    if not isinstance(raw, dict):
+        return out
+    if raw.get("enabled") is True:
+        out["enabled"] = True
+    mb = raw.get("monthly_budget_mb")
+    if (
+        isinstance(mb, int)
+        and not isinstance(mb, bool)
+        and _BANDWIDTH_GUARD_BUDGET_MIN_MB <= mb <= _BANDWIDTH_GUARD_BUDGET_MAX_MB
+    ):
+        out["monthly_budget_mb"] = mb
+    return out
 
 
 def _clean_ttl(raw) -> dict:
@@ -196,7 +265,7 @@ def _clean_ttl(raw) -> dict:
 
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
-    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL)}
+    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD)}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -219,6 +288,8 @@ async def get_site_settings() -> dict:
                 "emergency": data.get("emergency") is True,
                 # v1.30 APIごとのTTL設定：動画情報・検索・サムネイルのキャッシュ保持時間。
                 "ttl": _clean_ttl(data.get("ttl")),
+                # v1.46 自動帯域ガード：月間ペース推定で帯域モードを自動で節約に倒す。
+                "bandwidth_guard": _clean_bandwidth_guard(data.get("bandwidth_guard")),
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"
@@ -247,6 +318,69 @@ async def get_bandwidth_mode() -> str:
     settings = await get_site_settings()
     mode = settings.get("bandwidth_mode") or "normal"
     return mode if mode in ("normal", "limited", "relaxed") else "normal"
+
+
+# ── 自動帯域ガード（v1.46） ────────────────────────────────────────────────
+# BANDWIDTH カウンタはプロセス内だけの記録で、再起動すると 0 に戻る。
+# そのため月間の正確な合計は取れない（Render の API キーもない）。
+# ここでは「起動してからの送信ペース」を月間に換算した推定値を使い、
+# 予算を超えるペースのときだけ実効モードを節約に倒す。起動直後は
+# サンプルが少なく推定が暴れるため、最低 6 時間たつまでは判定しない。
+_BANDWIDTH_PACE_MIN_SAMPLE_SECONDS = 6 * 60 * 60
+_SECONDS_PER_MONTH = 30 * 24 * 60 * 60
+
+
+def estimate_bandwidth_pace(now: float | None = None) -> dict:
+    """起動からの送信ペースと、月間に換算した推定使用量を返す。
+    sample_ready が False の間は projected_monthly_bytes は None。"""
+    if now is None:
+        now = time.time()
+    elapsed = max(0.0, now - BANDWIDTH_STARTED_AT)
+    total = int(BANDWIDTH.get("bytes") or 0)
+    sample_ready = elapsed >= _BANDWIDTH_PACE_MIN_SAMPLE_SECONDS and total > 0
+    projected = None
+    if sample_ready:
+        projected = int(total * (_SECONDS_PER_MONTH / elapsed))
+    return {
+        "bytes": total,
+        "requests": int(BANDWIDTH.get("requests") or 0),
+        "elapsed_seconds": int(elapsed),
+        "sample_ready": sample_ready,
+        "projected_monthly_bytes": projected,
+    }
+
+
+def guard_wants_limited(settings: dict, pace: dict | None = None) -> bool:
+    """自動帯域ガードが「節約に倒すべき」と判断するかどうか（同期・純粋関数）。"""
+    guard = _clean_bandwidth_guard((settings or {}).get("bandwidth_guard"))
+    if not guard["enabled"]:
+        return False
+    if pace is None:
+        pace = estimate_bandwidth_pace()
+    projected = pace.get("projected_monthly_bytes")
+    if projected is None:
+        return False
+    return projected > guard["monthly_budget_mb"] * 1024 * 1024
+
+
+def effective_bandwidth_mode(manual_mode: str, settings: dict, pace: dict | None = None) -> str:
+    """手動の帯域モードと自動ガードを合成した実効モード（同期・純粋関数）。
+    手動で節約なら常に節約。ガード発動時は通常／緩和のどちらでも節約に倒す。
+    ガードが発動していなければ手動モードをそのまま尊重する。"""
+    if manual_mode not in ("normal", "limited", "relaxed"):
+        manual_mode = "normal"
+    if manual_mode == "limited":
+        return "limited"
+    if guard_wants_limited(settings, pace):
+        return "limited"
+    return manual_mode
+
+
+async def get_effective_bandwidth_mode() -> str:
+    """実効帯域モード。制限を課す側（中継の可否など）はこちらを見る。"""
+    settings = await get_site_settings()
+    manual = settings.get("bandwidth_mode") or "normal"
+    return effective_bandwidth_mode(manual, settings)
 
 
 async def record_access() -> None:
@@ -694,48 +828,37 @@ async def proxy_parallel(
         if not instances:
             raise Exception(f'No working instances for category "{category}" after exclusions')
 
-        task_to_base = {
-            asyncio.create_task(_try_instance(base, invidious_path)): base
-            for base in instances
-        }
-        tasks = list(task_to_base)
+        # v1.46 経路再設計：インスタンスは並列レースではなく自動切替
+        # （フェイルオーバー）にする。優先順の一覧を先頭から1件ずつ試し、
+        # 最初に成功したものを採用する。prefer_valid_* のときは「有効な
+        # 応答」を返した最初のものを採用し、有効でない成功応答は
+        # フォールバックとして保持する（旧レース方式の採用基準を
+        # 直列で再現する）。失敗したら次の候補へ切り替える。
         errors = []
-        pending = set(tasks)
         winner = None
         fallback = None
-        try:
-            while pending:
-                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    exc = task.exception()
-                    if exc is None:
-                        result = task.result()
-                        if prefer_valid_videos:
-                            if _has_valid_videos(result["data"]):
-                                if winner is None:
-                                    winner = result
-                            else:
-                                if fallback is None:
-                                    fallback = result
-                        elif prefer_valid_stream:
-                            if _has_valid_stream(result["data"]):
-                                if winner is None:
-                                    winner = result
-                            else:
-                                if fallback is None:
-                                    fallback = result
-                        elif winner is None:
-                            winner = result
-                    else:
-                        msg = str(exc) or type(exc).__name__
-                        errors.append(f"{task_to_base.get(task, '?')}:{msg}")
-                if winner is not None:
+        for base in instances:
+            try:
+                result = await _try_instance(base, invidious_path)
+            except Exception as exc:
+                msg = str(exc) or type(exc).__name__
+                errors.append(f"{base}:{msg}")
+                continue
+            if prefer_valid_videos:
+                if _has_valid_videos(result["data"]):
+                    winner = result
                     break
-        finally:
-            for t in pending:
-                t.cancel()
-            if pending:
-                await asyncio.gather(*pending, return_exceptions=True)
+                if fallback is None:
+                    fallback = result
+            elif prefer_valid_stream:
+                if _has_valid_stream(result["data"]):
+                    winner = result
+                    break
+                if fallback is None:
+                    fallback = result
+            else:
+                winner = result
+                break
 
         best = winner or fallback
         if best is None:

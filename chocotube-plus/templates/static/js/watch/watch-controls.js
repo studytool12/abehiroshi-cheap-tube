@@ -1,13 +1,11 @@
 function instanceHostname(invInstance) {
   if (!invInstance) return '';
   if (invInstance === 'innertube-self-worker') return 'Cloudflare';
-  if (invInstance === 'innertube-self-vercel') return 'Vercel';
   if (invInstance === 'innertube-self') return '自前Innertube';
   if (invInstance === 'gas-innertube') return 'GAS中継';
   if (invInstance === 'rapidapi') return 'RapidAPI';
   if (invInstance === 'zernio') return 'Zernio';
   if (invInstance === 'sia') return 'Sia';
-  if (invInstance === 'piped') return 'Piped';
   if (invInstance === 'ytdlp') return 'yt-dlp';
   if (invInstance === 'companion') return 'Companion';
   try { return new URL(invInstance).hostname; } catch { return invInstance; }
@@ -30,24 +28,30 @@ async function fetchZernioStreamData(videoId, extraSignal) {
 }
 
 async function fetchAltStream(videoId, extraSignal) {
-  // v1.6: Piped 2件 → Invidious 1件の代替ストリーム取得
-  // v1.45: サーバー側は 自前Innertube（Cloudflare／Vercel並列→GAS／直結）
-  // → Piped並列 → Invidious の順で、最悪約45秒（各段のタイムアウト合計
-  // ＋free の遅延）。前端の打ち切りを 35秒→50秒 に広げ、最遅の正規
-  // 経路が「あと少しで成功」を前端都合で捨てないようにする。auto
-  // レースでは勝者が決まり次第こちらは中断されるため、通常再生の
-  // 体感は変わらない。
-  // v1.71: 再生設定で選んだ自前Innertubeの優先経路をサーバーへ伝える
-  const _selfRoute = (typeof getSettings === 'function')
+  // 代替ストリーム取得。v1.46 経路再設計：サーバー側は
+  // 自前Innertube（選択した単一経路）→ Invidious の直列フェイルオーバー
+  // で、最悪約45秒（各段のタイムアウト合計＋free の遅延）。前端の
+  // 打ち切りは 50秒。auto レースでは勝者が決まり次第こちらは中断
+  // されるため、通常再生の体感は変わらない。
+  // 再生設定で選んだ自前Innertubeの経路（単一選択）をサーバーへ伝える。
+  // 経路の単一選択はプレミアム限定機能（v1.46）：一般・VIP は auto
+  // （Cloudflare → 直結 → GAS の自動フェイルオーバー）固定で、サーバー
+  // 側でもそれ以外は auto に倒される。プレミアム／owner で旧設定に
+  // 無効な値（vercel 等）が残っていたら既定の cloudflare に倒す。
+  const _savedRoute = (typeof getSettings === 'function')
     ? (getSettings().selfRoute || '') : '';
-  const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}${_selfRoute ? `?route=${encodeURIComponent(_selfRoute)}` : ''}`, {
+  const _routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
+  const _selfRoute = !_routeAllowed
+    ? 'auto'
+    : (['cloudflare', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'cloudflare');
+  const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}`, {
     signal: combineAbortSignals(extraSignal, 50000)
   });
   if (!res.ok) throw new Error(`AltStream HTTP ${res.status}`);
   const data = await res.json();
   const has = (data.formatStreams || []).some(f => f.url) || (data.adaptiveFormats || []).some(f => f.url);
   if (!has) throw new Error('AltStream: no playable formats');
-  const inst = res.headers.get('X-Instance-Used') || data._invidious_instance || 'piped';
+  const inst = res.headers.get('X-Instance-Used') || data._invidious_instance || 'innertube-self';
   data._invidious_instance = inst;
   return { data, instanceUrl: inst };
 }
@@ -122,7 +126,7 @@ async function fetchAutoRace(videoId, invPath) {
 
 async function _runAutoRace(videoId, invPath) {
   // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前)・Companion・
-  // 代替インスタンス(Piped→Invidious) を並列で競争させ最速を使う。
+  // 代替経路（altstream＝サーバー側で自前Innertube→Invidious）も競争に加える。
   // 上位ティア（直接 googlevideo URL を返す取得元）は即時全スタート、
   // 下位ティア（altstream＝サーバー側で順に試す遅い経路）は600msヘッジで
   // 起動し、勝者が決まる前に600msが経たなければ起動しない。
@@ -217,7 +221,7 @@ function setHQInstanceLabel(invInstance) {
 const FALLBACK_HISTORY_KEY = 'choco_fallback_history';
 const FALLBACK_HISTORY_MAX = 50;
 function recordFallbackHistory(source, ok, videoId) {
-  // v1.54: 再生のたびに取得元（自宅PC／自作API／Piped 等）と成功／失敗・
+  // v1.54: 再生のたびに取得元（自宅PC／自作API 等）と成功／失敗・
   // 日時・動画IDをこの端末だけに記録する（サーバーには送らない）。
   // 設定の owner 欄で一覧表示する。owner 欄自体が owner 専用のため、
   // free／VIP には見えない。
@@ -268,13 +272,10 @@ async function doStreamAlt(videoId, restoreTime = 0) {
     recordFallbackHistory(newInvInstance, formats.length > 0, videoId);
     if (formats.length === 0) {
       if (isStreamModeActive()) {
-        // v1.4 (#2): 代替取得でもストリーム0件なら埋め込みへ自動切替する
-        if (typeof fallbackToEmbedOnStreamError === 'function' && fallbackToEmbedOnStreamError()) {
-          errorEl.hidden = true;
-        } else {
-          errorEl.hidden = false;
-          document.getElementById('playerErrorMsg').textContent = 'このAPIではストリームURLが取得できませんでした。';
-        }
+        // v1.46: 埋め込みモードは削除したため、ストリーム0件はそのまま
+        // エラー表示する。
+        errorEl.hidden = false;
+        document.getElementById('playerErrorMsg').textContent = 'このAPIではストリームURLが取得できませんでした。';
         if (status) { status.textContent = 'ストリームURLなし'; status.className = 'pc-alt-status stream-alt-fail'; }
       }
     } else {
@@ -398,14 +399,7 @@ function initCustomControls() {
   let hideTimer;
   let playerHovered = false;
 
-  function isIframeMode() {
-    const nc = document.getElementById('modeNocookie');
-    const ed = document.getElementById('modeEdu');
-    return (nc && nc.classList.contains('active')) || (ed && ed.classList.contains('active'));
-  }
-
   function showCtrls() {
-    if (isIframeMode()) return;
     vctrls.classList.add('vctrls-show');
     clearTimeout(hideTimer);
     if (!player.paused) {
@@ -418,7 +412,6 @@ function initCustomControls() {
     }
   }
   function keepCtrls() {
-    if (isIframeMode()) return;
     vctrls.classList.add('vctrls-show');
     playerWrap.classList.remove('ctrls-playing-hidden');
     clearTimeout(hideTimer);
@@ -445,7 +438,7 @@ function initCustomControls() {
     vcCenterIcon.innerHTML = player.paused ? IC.play_lg : IC.pause_lg;
   }
   function updateCenterShow() {
-    if (isIframeMode() || !playerHovered || !player.paused) {
+    if (!playerHovered || !player.paused) {
       vcCenterPlay.classList.remove('vctrls-center-show');
     } else {
       updateCenterIcon();
@@ -453,7 +446,6 @@ function initCustomControls() {
     }
   }
   vcCenterIcon.addEventListener('click', () => {
-    if (isIframeMode()) return;
     if (player.paused) player.play().catch(() => {});
     else player.pause();
   });
@@ -568,7 +560,6 @@ function initCustomControls() {
   player.addEventListener('loadedmetadata', () => {
     vcSeek.max = 1000;
     updateSeek();
-    if (isIframeMode()) return;
     vctrls.classList.add('vctrls-show');
     showCtrls();
   });
@@ -707,10 +698,6 @@ function initCustomControls() {
       } else {
         _pbPersist({ loop: false });
       }
-      // nocookie / edu モードは URL パラメータでループ制御するため iframe を再読み込み
-      if (typeof window._reloadEmbedForLoop === 'function' && isExternalEmbedModeActive()) {
-        window._reloadEmbedForLoop(next);
-      }
     });
 
     // 自動再生トグル
@@ -793,10 +780,7 @@ function initCustomControls() {
       _clipEndSec   = clipEndInput   ? parseTimeSec(clipEndInput.value)   : -1;
       const seekSec = _clipStartSec >= 0 ? _clipStartSec : 0;
 
-      if (isExternalEmbedModeActive()) {
-        // iframe モード: seekTo postMessage
-        _sendIframeCmd('seekTo', [seekSec, true]);
-      } else if (!player.hidden) {
+      if (!player.hidden) {
         // ネイティブプレイヤー
         player.currentTime = seekSec;
         if (getSettings().autoplay) player.play().catch(() => {});
@@ -846,22 +830,12 @@ function initCustomControls() {
   }
 
   // ── Fullscreen ──
-  // v1.41: どの再生モードでも全画面ボタンが効くようにする。
-  // 原因：(1) iPhone Safari には Element.requestFullscreen が無く、
+  // v1.41: 全画面ボタンが効くようにする。
+  // 原因：iPhone Safari には Element.requestFullscreen が無く、
   // 従来の `playerWrap.requestFullscreen().catch(...)` は同期で
-  // TypeError を投げて何も起きなかった。(2) nocookie/edu の埋め込み
-  // モードでは自前の操作バーごと隠れるため全画面ボタン自体が無かった。
+  // TypeError を投げて何も起きなかった。
   // 対策：requestFullscreen（ベンダ接頭辞つきも）があればそれを使い、
   // 無ければ video 要素の webkitEnterFullscreen（iOS）を使う。
-  // それも無ければ埋め込みプレイヤー内の全画面ボタンを案内する。
-  let fsHintTimer = null;
-  function showFsHint() {
-    const hint = document.getElementById('fsHint');
-    if (!hint) return;
-    hint.hidden = false;
-    clearTimeout(fsHintTimer);
-    fsHintTimer = setTimeout(() => { hint.hidden = true; }, 4000);
-  }
   function requestPlayerFullscreen() {
     if (document.fullscreenElement) {
       try {
@@ -886,16 +860,11 @@ function initCustomControls() {
       try { player.webkitEnterFullscreen(); } catch (_) {}
       return;
     }
-    showFsHint();
   }
   function updateFsBtn() {
     vcFs.innerHTML = document.fullscreenElement ? IC.fsOff : IC.fsOn;
-    const ifs = document.getElementById('iframeFsBtn');
-    if (ifs) ifs.innerHTML = document.fullscreenElement ? IC.fsOff : IC.fsOn;
   }
   vcFs.addEventListener('click', requestPlayerFullscreen);
-  const iframeFsBtn = document.getElementById('iframeFsBtn');
-  if (iframeFsBtn) iframeFsBtn.addEventListener('click', requestPlayerFullscreen);
   document.addEventListener('fullscreenchange', () => {
     updateFsBtn();
     if (document.fullscreenElement) showCtrls();
@@ -946,30 +915,24 @@ function initCustomControls() {
     if (!panel) return;
     panel.innerHTML = '';
     const streamActive = !player.hidden;
-    const isIframe = isExternalEmbedModeActive();
     const sections = [
       {
         heading: '再生',
         items: [
           { keys: 'Space / K', label: '再生 / 一時停止', stream: false, fn: () => {
-            if (isIframe) { if (_iframePlayerState === 1) _sendIframeCmd('pauseVideo', []); else _sendIframeCmd('playVideo', []); }
-            else vcPlay.click();
+            vcPlay.click();
           }},
           { keys: '← / J',     label: '5秒戻る',  stream: false, fn: () => {
-            if (isIframe) _sendIframeCmd('seekTo', [Math.max(0, getIframeCurrentTime() - 5), true]);
-            else doSkip(-5);
+            doSkip(-5);
           }},
           { keys: '→ / L',     label: '5秒進む',  stream: false, fn: () => {
-            if (isIframe) _sendIframeCmd('seekTo', [getIframeCurrentTime() + 5, true]);
-            else doSkip(5);
+            doSkip(5);
           }},
           { keys: 'Shift+←/J', label: '10秒戻る', stream: false, fn: () => {
-            if (isIframe) _sendIframeCmd('seekTo', [Math.max(0, getIframeCurrentTime() - 10), true]);
-            else doSkip(-10);
+            doSkip(-10);
           }},
           { keys: 'Shift+→/L', label: '10秒進む', stream: false, fn: () => {
-            if (isIframe) _sendIframeCmd('seekTo', [getIframeCurrentTime() + 10, true]);
-            else doSkip(10);
+            doSkip(10);
           }},
         ],
       },
@@ -977,16 +940,13 @@ function initCustomControls() {
         heading: '音量',
         items: [
           { keys: '↑', label: '音量を上げる', stream: false, fn: () => {
-            if (isIframe) { _iframeVolume = Math.min(100, _iframeVolume + 10); _sendIframeCmd('setVolume', [_iframeVolume]); }
-            else { vcVol.value = Math.min(1, parseFloat(vcVol.value) + 0.1).toFixed(2); vcVol.dispatchEvent(new Event('input')); showCtrls(); }
+            vcVol.value = Math.min(1, parseFloat(vcVol.value) + 0.1).toFixed(2); vcVol.dispatchEvent(new Event('input')); showCtrls();
           }},
           { keys: '↓', label: '音量を下げる', stream: false, fn: () => {
-            if (isIframe) { _iframeVolume = Math.max(0, _iframeVolume - 10); _sendIframeCmd('setVolume', [_iframeVolume]); }
-            else { vcVol.value = Math.max(0, parseFloat(vcVol.value) - 0.1).toFixed(2); vcVol.dispatchEvent(new Event('input')); showCtrls(); }
+            vcVol.value = Math.max(0, parseFloat(vcVol.value) - 0.1).toFixed(2); vcVol.dispatchEvent(new Event('input')); showCtrls();
           }},
           { keys: 'M', label: 'ミュート切替', stream: false, fn: () => {
-            if (isIframe) { _iframeMuted = !_iframeMuted; _sendIframeCmd(_iframeMuted ? 'mute' : 'unMute', []); }
-            else vcMute.click();
+            vcMute.click();
           }},
         ],
       },
@@ -1004,12 +964,10 @@ function initCustomControls() {
           { keys: ',', label: '1フレーム戻る',   stream: true,  fn: () => { player.pause(); player.currentTime = Math.max(0, player.currentTime - FPS); } },
           { keys: '.', label: '1フレーム進む',   stream: true,  fn: () => { player.pause(); player.currentTime = Math.min(player.duration || 0, player.currentTime + FPS); } },
           { keys: '<', label: '再生速度を下げる', stream: false, fn: () => {
-            if (isIframe) { const ii = SPEEDS.indexOf(_iframeRate); const ni = ii > 0 ? ii - 1 : 0; _iframeRate = SPEEDS[ni]; _sendIframeCmd('setPlaybackRate', [_iframeRate]); }
-            else { const i2 = SPEEDS.indexOf(currentSpeed); if (i2 > 0) setSpeed(SPEEDS[i2 - 1]); }
+            const i2 = SPEEDS.indexOf(currentSpeed); if (i2 > 0) setSpeed(SPEEDS[i2 - 1]);
           }},
           { keys: '>', label: '再生速度を上げる', stream: false, fn: () => {
-            if (isIframe) { const ii = SPEEDS.indexOf(_iframeRate); const ni = ii < SPEEDS.length - 1 ? ii + 1 : ii; _iframeRate = SPEEDS[ni]; _sendIframeCmd('setPlaybackRate', [_iframeRate]); }
-            else { const i2 = SPEEDS.indexOf(currentSpeed); if (i2 < SPEEDS.length - 1) setSpeed(SPEEDS[i2 + 1]); }
+            const i2 = SPEEDS.indexOf(currentSpeed); if (i2 < SPEEDS.length - 1) setSpeed(SPEEDS[i2 + 1]);
           }},
         ],
       },
@@ -1021,8 +979,7 @@ function initCustomControls() {
           label: `${n * 10}%`,
           stream: false,
           fn: () => {
-            if (isIframe) { if (_iframeDuration > 0) _sendIframeCmd('seekTo', [_iframeDuration * (n / 10), true]); }
-            else { if (player.duration) { player.currentTime = player.duration * (n / 10); showCtrls(); } }
+            if (player.duration) { player.currentTime = player.duration * (n / 10); showCtrls(); }
           },
         })),
       },
@@ -1098,56 +1055,6 @@ function initCustomControls() {
       return;
     }
     if (e.key === 't' || e.key === 'T') { toggleTheater(); return; }
-
-    // ── iframeモード: postMessage 経由で制御 ──
-    if (isExternalEmbedModeActive()) {
-      switch (e.key) {
-        case ' ': case 'k': case 'K':
-          e.preventDefault();
-          if (_iframePlayerState === 1) _sendIframeCmd('pauseVideo', []); else _sendIframeCmd('playVideo', []);
-          break;
-        case 'ArrowLeft': case 'j': case 'J':
-          e.preventDefault();
-          _sendIframeCmd('seekTo', [Math.max(0, getIframeCurrentTime() - (e.shiftKey ? 10 : 5)), true]);
-          break;
-        case 'ArrowRight': case 'l': case 'L':
-          e.preventDefault();
-          _sendIframeCmd('seekTo', [getIframeCurrentTime() + (e.shiftKey ? 10 : 5), true]);
-          break;
-        case 'ArrowUp':
-          e.preventDefault();
-          _iframeVolume = Math.min(100, _iframeVolume + 10);
-          _sendIframeCmd('setVolume', [_iframeVolume]);
-          break;
-        case 'ArrowDown':
-          e.preventDefault();
-          _iframeVolume = Math.max(0, _iframeVolume - 10);
-          _sendIframeCmd('setVolume', [_iframeVolume]);
-          break;
-        case 'm': case 'M':
-          _iframeMuted = !_iframeMuted;
-          _sendIframeCmd(_iframeMuted ? 'mute' : 'unMute', []);
-          break;
-        case '<':
-          e.preventDefault();
-          { const ii = SPEEDS.indexOf(_iframeRate); const ni = ii > 0 ? ii - 1 : 0; _iframeRate = SPEEDS[ni]; _sendIframeCmd('setPlaybackRate', [_iframeRate]); }
-          break;
-        case '>':
-          e.preventDefault();
-          { const ii = SPEEDS.indexOf(_iframeRate); const ni = ii < SPEEDS.length - 1 ? ii + 1 : ii; _iframeRate = SPEEDS[ni]; _sendIframeCmd('setPlaybackRate', [_iframeRate]); }
-          break;
-        case '?':
-          e.preventDefault();
-          showKbModal();
-          break;
-        default:
-          if (e.key >= '0' && e.key <= '9' && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
-            const pct = parseInt(e.key) / 10;
-            if (_iframeDuration > 0) _sendIframeCmd('seekTo', [_iframeDuration * pct, true]);
-          }
-      }
-      return;
-    }
 
     if (player.hidden) return;
 
@@ -1424,20 +1331,6 @@ async function initWatch(videoId) {
         _related = metaData.recommendedVideos || [];
         _relatedVideos = _related;
         renderRelated(_related);
-
-        // Pipedが先に返った場合、バックグラウンドでInvidiousを取得して差し替え
-        if (metaData._source === 'piped') {
-          const _upgradeGen = _reloadGen;
-          fetchMain(`/api/videos/${videoId}`).then(invMeta => {
-            if (_upgradeGen !== _reloadGen) return;
-            if (!invMeta || invMeta.error) return;
-            renderVideoInfo(invMeta, videoId);
-            const _invRelated = invMeta.recommendedVideos || [];
-            _relatedVideos = _invRelated;
-            _related = _invRelated;
-            renderRelated(_invRelated);
-          }).catch(() => {});
-        }
       } else {
         document.getElementById('infoSkeleton').hidden = true;
         document.getElementById('videoInfo').removeAttribute('hidden');
@@ -1464,11 +1357,7 @@ async function initWatch(videoId) {
 
   } catch (e) {
     console.error(e);
-    // ストリーム系が全滅しても埋め込み（Edu/Nocookie）で再生できるなら
-    // エラー画面で止めずにそちらへ切り替える
-    if (typeof fallbackToEmbedOnStreamError !== 'function' || !fallbackToEmbedOnStreamError()) {
-      showWatchError('動画情報の取得に失敗しました。しばらく経ってから再試行してください。', false);
-    }
+    showWatchError('動画情報の取得に失敗しました。しばらく経ってから再試行してください。', false);
   }
 
   initTranscript(videoId);

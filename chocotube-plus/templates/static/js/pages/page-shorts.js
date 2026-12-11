@@ -6,13 +6,6 @@
     initShortsPage();
   });
 
-  const EDU_KEYS = [
-    { label: 'choco-1', url: 'https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key1.json' },
-    { label: 'choco-2', url: 'https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key2.json' },
-    { label: 'choco-3', url: 'https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key3.json' },
-  ];
-
-  let eduParams = [];
   let queue = [];
   let queueIdx = 0;
   let isFetchingMore = false;
@@ -27,58 +20,61 @@
   let searchExhausted = false;
   let searchEmptyStreak = 0;
 
-  // ===== EDU PARAMS =====
-  function getParamIdx() {
-    const sel = document.getElementById('sfParamSelect');
-    return sel ? parseInt(sel.value, 10) : 0;
-  }
-
-  function getEduSrc(videoId) {
-    const idx = getParamIdx();
-    let param = (eduParams[idx] && eduParams[idx].value) ? eduParams[idx].value : '?autoplay=1';
-    const sep = param.includes('?') ? '&' : '?';
-    if (!param.includes('loop=')) {
-      param += `${sep}loop=1&playlist=${videoId}`;
-    }
-    return `https://www.youtubeeducation.com/embed/${videoId}${param}`;
-  }
-
-  function applyEduParams(data) {
-    if (!Array.isArray(data) || !data.length) return false;
-    eduParams = data;
-    const sel = document.getElementById('sfParamSelect');
-    if (sel) {
-      sel.innerHTML = '';
-      eduParams.forEach((p, i) => {
-        const opt = document.createElement('option');
-        opt.value = i;
-        opt.textContent = p.label;
-        sel.appendChild(opt);
-      });
-      sel.selectedIndex = 0;
-    }
-    return true;
-  }
-
-  async function fetchEduParams() {
-    // バックエンドがテンプレートに埋め込んだキャッシュデータを優先使用
-    if (window._EDU_PARAMS && applyEduParams(window._EDU_PARAMS)) return;
-    // キャッシュ未取得（初回起動直後等）はAPIから取得
-    try {
-      const res = await fetch('/api/edu-params');
-      const data = await res.json();
-      applyEduParams(data);
-    } catch (_) {}
-  }
-
   // ===== PLAYER =====
-  function loadPlayer(videoId) {
-    const iframe = document.getElementById('sfIframe');
+  // v1.46 経路再設計：edu 埋め込みを廃止し、/api/altstream のストリームで
+  // 再生する。muxed（音付き）形式があればそれを使い、無ければ映像のみ＋
+  // 音声のみのペアを同期再生する（Invidious alt は adaptive のみ返す）。
+  let _sfGen = 0;
+
+  function _sfHeight(f) {
+    if (f.height) return f.height;
+    const fromLabel = parseInt(f.qualityLabel, 10);
+    if (fromLabel) return fromLabel;
+    const m = (f.size || '').match(/x(\d+)/);
+    return m ? parseInt(m[1], 10) : 0;
+  }
+
+  function _sfPickMuxed(fs) {
+    const list = (fs || []).filter(f => f.url);
+    return list.find(f => (f.container || '').toLowerCase() !== 'm3u8' && _sfHeight(f) > 0 && _sfHeight(f) <= 720)
+      || list.find(f => (f.container || '').toLowerCase() !== 'm3u8')
+      || list[0] || null;
+  }
+
+  function _sfPickAdaptive(af, kind) {
+    const list = (af || []).filter(f => f.url && (f.type || '').startsWith(kind));
+    if (!list.length) return null;
+    if (kind === 'video/') {
+      const sorted = [...list].sort((a, b) => _sfHeight(b) - _sfHeight(a));
+      return sorted.find(f => _sfHeight(f) > 0 && _sfHeight(f) <= 720) || sorted[sorted.length - 1];
+    }
+    return list.reduce((a, b) => ((parseInt(b.bitrate, 10) || 0) > (parseInt(a.bitrate, 10) || 0) ? b : a), list[0]);
+  }
+
+  function _sfSyncAudio(video, audio) {
+    if (video.dataset.sfSyncInit) return;
+    video.dataset.sfSyncInit = '1';
+    video.addEventListener('play', () => { if (audio.getAttribute('src')) audio.play().catch(() => {}); });
+    video.addEventListener('pause', () => audio.pause());
+    video.addEventListener('seeked', () => { try { audio.currentTime = video.currentTime; } catch (_) {} });
+    video.addEventListener('timeupdate', () => {
+      if (audio.getAttribute('src') && Math.abs(audio.currentTime - video.currentTime) > 0.35) {
+        try { audio.currentTime = video.currentTime; } catch (_) {}
+      }
+    });
+  }
+
+  async function loadPlayer(videoId) {
+    const video = document.getElementById('sfVideo');
+    const audio = document.getElementById('sfAudio');
     const skeleton = document.getElementById('sfSkeleton');
-    if (!iframe) return;
+    if (!video) return;
+    const gen = ++_sfGen;
     if (skeleton) skeleton.style.display = '';
-    iframe.src = getEduSrc(videoId);
-    iframe.onload = () => { if (skeleton) skeleton.style.display = 'none'; };
+    try { video.pause(); } catch (_) {}
+    if (audio) { try { audio.pause(); } catch (_) {} audio.removeAttribute('src'); }
+    video.removeAttribute('src');
+    video.load();
     const watchBtn = document.getElementById('sfWatchBtn');
     const ytBtn = document.getElementById('sfYtBtn');
     if (watchBtn) watchBtn.href = `/watch?v=${videoId}`;
@@ -99,6 +95,41 @@
           };
         });
       }
+    }
+
+    // ストリーム取得（再生設定の自前Innertube経路を引き継ぐ。
+    // 経路の単一選択はプレミアム限定機能で、それ以外は auto 固定）
+    try {
+      const savedRoute = (typeof getSettings === 'function') ? (getSettings().selfRoute || '') : '';
+      const routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
+      const route = !routeAllowed
+        ? 'auto'
+        : (['cloudflare', 'gas', 'self'].includes(savedRoute) ? savedRoute : 'cloudflare');
+      const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(route)}`, { signal: AbortSignal.timeout(50000) });
+      if (!res.ok) throw new Error('altstream HTTP ' + res.status);
+      const data = await res.json();
+      if (gen !== _sfGen) return;
+      const muxed = _sfPickMuxed(data.formatStreams);
+      if (muxed) {
+        video.src = muxed.url;
+      } else {
+        const v = _sfPickAdaptive(data.adaptiveFormats, 'video/');
+        const a = _sfPickAdaptive(data.adaptiveFormats, 'audio/');
+        if (!v) throw new Error('no stream');
+        video.src = v.url;
+        if (audio && a) {
+          audio.src = a.url;
+          _sfSyncAudio(video, audio);
+        }
+      }
+      // 自動再生ポリシー対策：ミュートで開始し、初回のタップで解除する
+      video.muted = true;
+      await video.play().catch(() => {});
+      if (audio && audio.getAttribute('src')) audio.play().catch(() => {});
+    } catch (_e) {
+      // 取得失敗時はスケルトンを消すだけ（メタ情報側の表示に任せる）
+    } finally {
+      if (gen === _sfGen && skeleton) skeleton.style.display = 'none';
     }
   }
 
@@ -527,8 +558,10 @@
       }
     } catch (_) {}
 
-    document.getElementById('sfParamSelect')?.addEventListener('change', () => {
-      if (queue[queueIdx]) loadPlayer(queue[queueIdx].videoId);
+    // 初回のタップ／クリックでミュートを解除する（自動再生ポリシー対策）
+    document.addEventListener('pointerdown', () => {
+      const v = document.getElementById('sfVideo');
+      if (v) v.muted = false;
     });
     document.getElementById('sfPrevBtn')?.addEventListener('click', () => navigateTo(queueIdx - 1));
     document.getElementById('sfNextBtn')?.addEventListener('click', () => navigateTo(queueIdx + 1));
@@ -540,19 +573,10 @@
     initSfComments();
     initScrollNav();
 
-    // テンプレート埋め込みのeduParamsを同期で即適用してからプレイヤー起動
-    if (window._EDU_PARAMS) applyEduParams(window._EDU_PARAMS);
     loadPlayer(startId);
     updateNavBtns();
 
     (async () => {
-      // eduParamsが未適用ならAPIから取得してリロード
-      fetchEduParams().then(() => {
-        if (!window._EDU_PARAMS && eduParams.length && queue[queueIdx]?.videoId === startId) {
-          loadPlayer(startId);
-        }
-      });
-
       let metaResult = null;
       try {
         metaResult = await withRetry(() => fetchMain(`/api/videos/${startId}`));

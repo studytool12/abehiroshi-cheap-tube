@@ -19,7 +19,9 @@ async def api_channel_home(channel_id: str):
         client = await get_client()
         resp = await client.get(f"{_CHANNEL_HOME_BASE}/channel/{channel_id}", timeout=15)
         resp.raise_for_status()
-        return JSONResponse(resp.json())
+        # v1.46 帯域改善：チャンネルのトップ内容は誰が見ても同じなので、
+        # ブラウザに短時間キャッシュさせて再送を減らす（検索系と同じ方針）。
+        return JSONResponse(resp.json(), headers={"Cache-Control": "public, max-age=120, s-maxage=600"})
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 

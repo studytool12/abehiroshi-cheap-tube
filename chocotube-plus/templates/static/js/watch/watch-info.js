@@ -10,9 +10,9 @@ function renderVideoInfo(meta, videoId) {
 
   const sourceTag = document.getElementById('infoSourceTag');
   if (sourceTag) {
-    const isPiped = meta._source === 'piped';
-    sourceTag.textContent = isPiped ? '📡 Piped' : '🔵 Invidious';
-    sourceTag.className = 'info-source-tag ' + (isPiped ? 'source-piped' : 'source-invidious');
+    // v1.46: Piped を削除したため、動画情報の取得元表示は Invidious のみ。
+    sourceTag.textContent = '🔵 Invidious';
+    sourceTag.className = 'info-source-tag source-invidious';
     sourceTag.removeAttribute('hidden');
   }
 
@@ -146,21 +146,10 @@ function tsStringToSeconds(ts) {
 }
 
 function seekPlayerToSeconds(secs) {
-  const nc = document.getElementById('modeNocookie');
-  const ed = document.getElementById('modeEdu');
-  if ((nc && nc.classList.contains('active')) || (ed && ed.classList.contains('active'))) {
-    const iframe = (nc && nc.classList.contains('active'))
-      ? document.getElementById('nocookiePlayer')
-      : document.getElementById('eduPlayer');
-    if (iframe) iframe.contentWindow.postMessage(
-      JSON.stringify({ event: 'command', func: 'seekTo', args: [secs, true] }), '*'
-    );
-  } else {
-    const player = document.getElementById('videoPlayer');
-    if (player) {
-      player.currentTime = secs;
-      player.play().catch(() => {});
-    }
+  const player = document.getElementById('videoPlayer');
+  if (player) {
+    player.currentTime = secs;
+    player.play().catch(() => {});
   }
   const playerWrap = document.getElementById('playerWrap');
   if (playerWrap) playerWrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });

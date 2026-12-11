@@ -24,6 +24,10 @@ function initTabs() {
   });
 
   function activateTab(name) {
+    // 管理タブは owner のときだけボタンが見える。非ownerで保存済みタブが
+    // 'owner' のまま残っていても、空のパネルを開かないよう VIP に倒す。
+    const target = document.querySelector('.settings-tab[data-tab="' + name + '"]');
+    if (!target || target.hidden) name = 'vip';
     tabs.forEach(t => {
       const on = t.dataset.tab === name;
       t.classList.toggle('active', on);
@@ -65,7 +69,6 @@ function initSettings() {
   const searchFeaturesWrap    = document.getElementById('searchFeaturesWrap');
   const searchIncludeShorts      = document.getElementById('searchIncludeShortsToggle');
   const searchSuggestions        = document.getElementById('searchSuggestionsToggle');
-  const searchSourceOrderSelect  = document.getElementById('searchSourceOrderSelect');
 
   const secretModeToggle       = document.getElementById('secretModeToggle');
   const titleDisguiseSelect    = document.getElementById('titleDisguiseSelect');
@@ -89,7 +92,6 @@ function initSettings() {
   searchTypeSelect.value      = settings.searchType     || 'all';
   searchIncludeShorts.checked     = settings.searchIncludeShorts !== false;
   searchSuggestions.checked       = settings.searchSuggestions  !== false;
-  searchSourceOrderSelect.value   = settings.searchSourceOrder  || 'inv-piped';
   if (secretModeToggle) secretModeToggle.checked = !!settings.secretMode;
   if (titleDisguiseSelect) {
     titleDisguiseSelect.value = settings.titleDisguise || 'off';
@@ -147,7 +149,6 @@ function initSettings() {
       searchFeatures:       getSelectedFeatures(),
       searchIncludeShorts:  searchIncludeShorts.checked,
       searchSuggestions:    searchSuggestions.checked,
-      searchSourceOrder:    searchSourceOrderSelect.value,
     });
     showToast();
   }
@@ -191,7 +192,6 @@ function initSettings() {
   searchFeaturesWrap.addEventListener('change', persistSearch);
   searchIncludeShorts.addEventListener('change', persistSearch);
   searchSuggestions.addEventListener('change', persistSearch);
-  searchSourceOrderSelect.addEventListener('change', persistSearch);
 
   if (secretModeToggle) secretModeToggle.addEventListener('change', () => {
     if (secretModeToggle.checked) {
@@ -236,7 +236,6 @@ function initSettings() {
     searchFeaturesWrap.querySelectorAll('input').forEach(cb => cb.checked = false);
     searchIncludeShorts.checked    = def.searchIncludeShorts !== false;
     searchSuggestions.checked      = def.searchSuggestions  !== false;
-    searchSourceOrderSelect.value  = 'inv-piped';
     if (secretModeToggle) secretModeToggle.checked = false;
     if (titleDisguiseSelect) titleDisguiseSelect.value = 'off';
     if (titleDisguiseCustomInput) titleDisguiseCustomInput.value = '';
@@ -499,6 +498,7 @@ function initVip() {
   const upgradeRow    = document.getElementById('vipUpgradeRow');
   const downgradeRow  = document.getElementById('vipDowngradeRow');
   const ownerRow      = document.getElementById('ownerForceLogoutRow');
+  const ownerTabBtn   = document.getElementById('ownerTabBtn');
   const ownerBtn      = document.getElementById('ownerForceLogoutBtn');
   const ownerMessage  = document.getElementById('ownerMessage');
   const input         = document.getElementById('vipPassphraseInput');
@@ -521,20 +521,26 @@ function initVip() {
       // v1.78：表示名は plan（一般 / VIP / プレミアム / owner）を使う。
       // role の値（free / vip / owner）は互換のため従来通り。
       statusLabel.textContent = data.plan || (owner ? 'owner' : (vip ? 'VIP' : '一般'));
+      // レベル確定仕様（v1.46）の案内文。プランごとに上限を伝える。
+      const planSpec = {
+        '一般': 'ダウンロードはVIP専用で、画質は144pまで、視聴は1日5回までです。',
+        'VIP': '視聴は1日50回まで、画質は720pまで、ダウンロードは1日10回までです。',
+        'プレミアム': '視聴・画質は無制限、ダウンロードは1日30回までです。自前Innertubeの経路の単一選択など、プレミアム限定機能が使えます。',
+      };
       let desc = owner
         ? 'ownerです。VIPの機能に加えて、一括強制ログアウトが使えます。ダウンロードは無制限です。'
         : (user
-          ? `${user.name} さんの個人アカウント（${data.plan || ''}）で使っています。`
+          ? `${user.name} さんの個人アカウント（${data.plan || ''}）で使っています。${planSpec[data.plan] || ''}`
           : (vip
-            ? 'VIPです。VIP専用機能が使えます。'
-            : '一般プランです。個人パスワードか合言葉でアップグレードできます。ダウンロードはVIP専用で、画質は360pまで、視聴は1日10回までです。'));
+            ? `VIPです。${planSpec['VIP']}`
+            : `一般プランです。個人パスワードか合言葉でアップグレードできます。${planSpec['一般']}`));
       // v1.18：VIP の今日のダウンロード残り回数を表示する。
       if (vip && !owner) {
         try {
           const sres = await fetch('/api/dl/status', { credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
           if (sres.ok) {
             const sdata = await sres.json();
-            desc += `今日のダウンロード：あと${sdata.remaining ?? '?'}回（1日${sdata.limit ?? 3}回まで）。`;
+            desc += `今日のダウンロード：あと${sdata.remaining ?? '?'}回（1日${sdata.limit ?? 10}回まで）。`;
           }
         } catch (_e) {}
       }
@@ -542,6 +548,16 @@ function initVip() {
       upgradeRow.hidden = vip;
       downgradeRow.hidden = !vip;
       if (ownerRow) ownerRow.hidden = !owner;
+      // 管理タブは owner のときだけ見せる。owner でなくなったら、
+      // 管理タブを開いたままにせず VIP タブへ戻す。
+      if (ownerTabBtn) ownerTabBtn.hidden = !owner;
+      if (!owner) {
+        const ownerPanel = document.querySelector('.settings-tab-panel[data-panel="owner"]');
+        if (ownerPanel && ownerPanel.classList.contains('active')) {
+          const vipTab = document.querySelector('.settings-tab[data-tab="vip"]');
+          if (vipTab) vipTab.click();
+        }
+      }
       if (typeof window.__refreshOwnerPanel === 'function') {
         window.__refreshOwnerPanel(owner);
       }
@@ -624,8 +640,8 @@ function initVip() {
   refreshStatus();
 }
 
-/* owner 専用パネル（VIPタブ内の owner だけに見える部分）。
- * 帯域モード・パスワード／合言葉の変更・固定壁紙・アクセス数の表示。 */
+/* owner 専用パネル（管理タブの owner だけに見える部分）。
+ * ユーザー管理・サイトの状態・帯域と表示の設定・セキュリティ・要望。 */
 function initOwnerPanel() {
   const extraRows = document.getElementById('ownerExtraRows');
   if (!extraRows) return;
@@ -669,17 +685,31 @@ function initOwnerPanel() {
       const res = await fetch('/api/site-settings', { credentials: 'same-origin' });
       if (res.ok) {
         const data = await res.json();
-        markBandwidthMode(data.bandwidth_mode || 'normal');
+        // v1.46: bandwidth_mode は実効値（自動ガードで節約に倒れることが
+        // ある）なので、ボタンの選択表示には手動値を優先する。
+        markBandwidthMode(data.bandwidth_mode_manual || data.bandwidth_mode || 'normal');
         markThumbQuality(data.thumb_quality || 'standard');
+        // 自動帯域ガード（v1.46）
+        const guard = data.bandwidth_guard || {};
+        const guardEnabled = document.getElementById('ownerBandwidthGuardEnabled');
+        if (guardEnabled) guardEnabled.checked = guard.enabled === true;
+        const guardBudget = document.getElementById('ownerBandwidthGuardBudgetMb');
+        if (guardBudget) guardBudget.value = guard.monthly_budget_mb ?? 4608;
+        const guardState = document.getElementById('ownerBandwidthGuardState');
+        if (guardState) {
+          guardState.textContent = data.bandwidth_guard_active
+            ? '今の状態：ガードが発動中で、帯域モードは自動で「節約」になっています'
+            : '今の状態：ガードは発動していません';
+        }
         // 緊急帯域保護モード（v1.29）
         if (emEnabled) emEnabled.checked = data.emergency === true;
         const ann = data.announcement || {};
         if (annInput) annInput.value = ann.text || '';
         if (annEnabled) annEnabled.checked = ann.enabled === true;
         // 検索APIの優先順位（v1.27）
-        const prio = Array.isArray(data.search_priority) ? data.search_priority : ['self', 'worker', 'piped'];
-        const prioLabels = { self: '自作API', worker: 'ねむのWorker', piped: 'Piped' };
-        ['ownerSearchPriority1', 'ownerSearchPriority2', 'ownerSearchPriority3'].forEach((id, i) => {
+        const prio = Array.isArray(data.search_priority) ? data.search_priority : ['self', 'worker'];
+        const prioLabels = { self: '自作API', worker: 'ねむのWorker' };
+        ['ownerSearchPriority1', 'ownerSearchPriority2'].forEach((id, i) => {
           const sel = document.getElementById(id);
           if (sel && prio[i]) sel.value = prio[i];
         });
@@ -729,6 +759,18 @@ function initOwnerPanel() {
         : '—';
       let text = '合計 ' + formatBytes(data.bytes ?? 0) + '（無料枠5GBの ' + (data.percent_of_free_limit ?? 0) + '%）・'
         + 'リクエスト ' + (data.requests ?? 0) + '回・' + sinceText + ' から数えた分';
+      // v1.46 自動帯域ガード：月間ペースの推定と発動状態もあわせて出す。
+      const pace = data.pace || {};
+      if (pace.sample_ready && pace.projected_monthly_bytes != null) {
+        text += ' ／ このペースだと月 ' + formatBytes(pace.projected_monthly_bytes) + ' くらい';
+      } else {
+        text += ' ／ 月間ペースの推定は起動後6時間たってから出ます';
+      }
+      const guardInfo = data.bandwidth_guard || {};
+      if (guardInfo.enabled) {
+        text += ' ／ 自動ガード：予算 ' + (guardInfo.monthly_budget_mb ?? 4608) + 'MB'
+          + (guardInfo.active ? '・発動中（節約モード）' : '・見守り中');
+      }
       const top = Array.isArray(data.by_path) ? data.by_path : [];
       if (top.length) {
         text += ' ／ 内訳：' + top.map((e) => '/' + e.path + ' ' + formatBytes(e.bytes ?? 0)).join('・');
@@ -1033,15 +1075,15 @@ function initOwnerPanel() {
     }
   });
 
-  // 検索APIの優先順位（v1.27）：1番目・2番目・3番目を owner が決める。
+  // 検索APIの優先順位（v1.27）：1番目・2番目を owner が決める。
   const prioSaveBtn = document.getElementById('ownerSearchPrioritySaveBtn');
   const prioMessage = document.getElementById('ownerSearchPriorityMessage');
   const showPrioMessage = (text) => { if (prioMessage) prioMessage.textContent = text; };
   if (prioSaveBtn) prioSaveBtn.addEventListener('click', async () => {
-    const prio = ['ownerSearchPriority1', 'ownerSearchPriority2', 'ownerSearchPriority3']
+    const prio = ['ownerSearchPriority1', 'ownerSearchPriority2']
       .map((id) => { const sel = document.getElementById(id); return sel ? sel.value : ''; });
-    if (new Set(prio).size !== 3) {
-      showPrioMessage('同じものを2回選ぶことはできません。3つとも違うものを選んでください');
+    if (new Set(prio).size !== 2) {
+      showPrioMessage('同じものを2回選ぶことはできません。2つとも違うものを選んでください');
       return;
     }
     prioSaveBtn.disabled = true;
@@ -1055,7 +1097,7 @@ function initOwnerPanel() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
-        const labels = { self: '自作API', worker: 'ねむのWorker', piped: 'Piped' };
+        const labels = { self: '自作API', worker: 'ねむのWorker' };
         showPrioMessage('検索APIの優先順位を変えました（今の順番：' + prio.map((n) => labels[n] || n).join(' → ') + '）。次回の検索から反映されます');
       } else {
         showPrioMessage(data.message || '保存に失敗しました');
@@ -1107,6 +1149,44 @@ function initOwnerPanel() {
       showTtlMessage('認証サーバーに接続できませんでした');
     } finally {
       ttlSaveBtn.disabled = false;
+    }
+  });
+
+  // 自動帯域ガード（v1.46）：オン／オフと月の予算を owner が決める。
+  const guardSaveBtn = document.getElementById('ownerBandwidthGuardSaveBtn');
+  const guardMessage = document.getElementById('ownerBandwidthGuardMessage');
+  const showGuardMessage = (text) => { if (guardMessage) guardMessage.textContent = text; };
+  if (guardSaveBtn) guardSaveBtn.addEventListener('click', async () => {
+    const enabledEl = document.getElementById('ownerBandwidthGuardEnabled');
+    const budgetEl = document.getElementById('ownerBandwidthGuardBudgetMb');
+    const enabled = !!(enabledEl && enabledEl.checked);
+    const budgetMb = parseInt(budgetEl ? budgetEl.value : '', 10);
+    if (!Number.isFinite(budgetMb) || budgetMb < 256 || budgetMb > 5120) {
+      showGuardMessage('月の予算は256〜5120MBで入力してください');
+      return;
+    }
+    guardSaveBtn.disabled = true;
+    showGuardMessage('保存中…');
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bandwidth_guard: { enabled, monthly_budget_mb: budgetMb } }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        showGuardMessage(enabled
+          ? '自動帯域ガードをオンにしました（予算 ' + budgetMb + 'MB を超えるペースになると自動で節約モードになります）'
+          : '自動帯域ガードをオフにしました');
+        refreshBandwidthUsage();
+      } else {
+        showGuardMessage(data.message || '保存に失敗しました');
+      }
+    } catch (_e) {
+      showGuardMessage('認証サーバーに接続できませんでした');
+    } finally {
+      guardSaveBtn.disabled = false;
     }
   });
 

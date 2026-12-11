@@ -12,12 +12,13 @@
   <link rel="apple-touch-icon" sizes="180x180" href="/static/icon-180.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;700&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     html, body { height: 100%; }
     body {
-      font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, Arial, sans-serif;
+      /* 本家の UI フォント（Roboto）を英数字の基準にし、日本語は OS 標準へ落とす */
+      font-family: Roboto, "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, Arial, sans-serif;
       /* v1.60: 現行のサインイン画面風に背景を #f0f4f9 にする */
       background: radial-gradient(1200px 480px at 50% -8%, rgba(14, 116, 144, 0.05), transparent 62%), #f0f4f9;
       color: #202124;
@@ -33,10 +34,11 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 14px 20px;
+      padding: 12px 22px;
       font-size: 13px;
+      line-height: 24px;
     }
-    .topbar-left a { margin-right: 16px; }
+    .topbar-left a { margin-right: 18px; color: rgba(0,0,0,.87); }
     .topbar-right { display: flex; align-items: center; gap: 16px; }
     .topbar-right a { color: #1f1f1f; }
     .apps-dots {
@@ -94,16 +96,17 @@
     .search-box {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       border: 1px solid #dfe1e5;
       border-radius: 999px;
-      padding: 6px 8px 6px 18px;
+      min-height: 48px;
+      padding: 4px 10px 4px 16px;
       box-shadow: 0 1px 6px rgba(32,33,36,.18);
       background: #fff;
       transition: box-shadow .18s ease, border-color .18s ease;
     }
     .search-box:hover, .search-box:focus-within { box-shadow: 0 2px 12px rgba(32,33,36,.22); border-color: #c8cdd4; }
-    .search-box svg { flex-shrink: 0; color: #9aa0a6; }
+    .search-box > svg { flex-shrink: 0; color: #9aa0a6; margin-left: 2px; }
     .search-input {
       flex: 1;
       border: none;
@@ -114,28 +117,31 @@
       min-width: 0;
       padding: 8px 0;
     }
-    .search-go {
+    /* 右側のマイク／レンズ風アイコン（汎用のグレーアイコン。本家の多色アイコン素材は使わない） */
+    .search-tool {
       flex-shrink: 0;
       background: none;
       border: none;
       cursor: pointer;
-      padding: 6px;
+      padding: 7px;
       border-radius: 50%;
       display: flex;
       align-items: center;
+      color: #70757a;
     }
-    .search-go:hover { background: #f0f4f9; }
+    .search-tool:hover { background: #f0f4f9; }
     .search-actions {
       display: flex;
       justify-content: center;
       gap: 12px;
-      margin-top: 26px;
+      margin-top: 28px;
     }
     .search-action-btn {
       background: #f8f9fa;
       border: 1px solid #f8f9fa;
       border-radius: 4px;
-      padding: 10px 18px;
+      height: 36px;
+      padding: 0 16px;
       font-size: 14px;
       font-family: inherit;
       color: #3c4043;
@@ -261,20 +267,20 @@
     .portal-footer {
       background: #f2f2f2;
       font-size: 14px;
-      color: #4d5156;
+      color: #70757a;
     }
     .portal-footer .locale {
-      padding: 14px 24px;
+      padding: 15px 30px;
       border-bottom: 1px solid #dadce0;
     }
     .portal-footer .links {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
-      gap: 8px 24px;
-      padding: 14px 24px;
+      gap: 0 24px;
+      padding: 0 20px;
     }
-    .portal-footer .links a { margin-right: 24px; color: #4d5156; }
+    .portal-footer .links a { display: inline-block; padding: 15px 10px; color: #70757a; }
 
     /* ---- login modal (Google のサインイン画面風) ---- */
     .modal-overlay {
@@ -375,6 +381,9 @@
       font-size: 12px;
       color: #0b57d0;
     }
+    /* Turnstile ウィジェット：フォーム幅に収め、偽装を壊さないよう
+       余白だけ確保する（標準 300x65 のライトテーマ） */
+    .turnstile-wrap { margin: 2px 0 18px; min-height: 65px; }
     .login-showpw {
       display: flex;
       align-items: center;
@@ -468,9 +477,12 @@
     <form class="search-form" id="googlaSearchForm" action="https://www.google.com/search" method="get">
       <div class="search-box">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input class="search-input" type="text" name="q" id="googlaQuery" placeholder="検索" autocomplete="off" aria-label="検索" />
-        <button type="submit" class="search-go" aria-label="検索する">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input class="search-input" type="text" name="q" id="googlaQuery" autocomplete="off" aria-label="検索" />
+        <button type="button" class="search-tool" id="voiceSearchBtn" aria-label="音声で検索">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="20" height="20"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+        </button>
+        <button type="button" class="search-tool" id="lensSearchBtn" aria-label="画像で検索">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="20" height="20"><path d="M4 8h2.2l1.6-2.4h8.4L17.8 8H20a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.6"/></svg>
         </button>
       </div>
       <div class="search-actions">
@@ -537,6 +549,11 @@
           <label class="field-label" for="password">パスワード</label>
         </div>
         <label class="login-showpw"><input type="checkbox" id="showPassword" /> パスワードを表示する</label>
+        {% if turnstile_site_key %}
+        <div class="turnstile-wrap">
+          <div class="cf-turnstile" data-sitekey="{{ turnstile_site_key }}" data-theme="light"></div>
+        </div>
+        {% endif %}
         <span class="login-forgot" id="loginForgot">パスワードをお忘れの場合</span>
         <div class="login-actions">
           <button type="button" class="login-create" id="loginCreate">アカウントを作成</button>
@@ -555,6 +572,9 @@
     </div>
   </div>
 
+{% if turnstile_site_key %}
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+{% endif %}
 <script>
 (function() {
   var modal = document.getElementById('loginModal');
@@ -653,6 +673,12 @@
   }
   renderFavs();
 
+  /* ---- 検索ボックス右のツールアイコン（押すと入力欄にフォーカス） ---- */
+  ['voiceSearchBtn', 'lensSearchBtn'].forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.addEventListener('click', function() { queryInput.focus(); });
+  });
+
   /* ---- AIモード（Google AI Mode へ。クエリがあればそのまま検索） ---- */
   var aiBtn = document.getElementById('aiModeBtn');
   if (aiBtn) {
@@ -710,16 +736,29 @@
 
   pwInput.addEventListener('input', function() { errorBox.classList.remove('show'); });
 
+  function resetTurnstile() {
+    if (window.turnstile) {
+      try { turnstile.reset(); } catch (e) {}
+    }
+  }
+
   form.addEventListener('submit', function(e) {
     e.preventDefault();
     errorBox.classList.remove('show');
     btn.disabled = true;
     btn.textContent = '確認中...';
 
+    /* Turnstile が有効な場合だけトークンを一緒に送る（ウィジェットが
+       無い環境では空文字になり、サーバー側も検証を素通りする） */
+    var turnstileToken = '';
+    if (window.turnstile) {
+      try { turnstileToken = turnstile.getResponse() || ''; } catch (err) {}
+    }
+
     fetch('/api/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: pwInput.value.trim() })
+      body: JSON.stringify({ password: pwInput.value.trim(), turnstile_token: turnstileToken })
     })
     .then(function(res) {
       return res.json().catch(function() { return {}; }).then(function(data) { return { res: res, data: data }; });
@@ -731,6 +770,7 @@
       } else {
         btn.disabled = false;
         btn.textContent = '次へ';
+        resetTurnstile();
         errorText.textContent = r.data.message || 'パスワードが正しくありません';
         errorBox.classList.add('show');
       }
@@ -738,6 +778,7 @@
     .catch(function() {
       btn.disabled = false;
       btn.textContent = '次へ';
+      resetTurnstile();
       errorText.textContent = 'ネットワークエラーが発生しました';
       errorBox.classList.add('show');
     });

@@ -1,13 +1,10 @@
 // ── Playback Settings Panel ──
-let _pending = { mode: null, track: null, qualUrl: null, hqVideoUrl: null, hqAudioUrl: null, eduParamIdx: null, videoUrl: null, audioUrl: null };
+let _pending = { mode: null, track: null, qualUrl: null, hqVideoUrl: null, hqAudioUrl: null, videoUrl: null, audioUrl: null };
 let _pbsetTab = 'playback';
 
 function _getCurrentMode() {
   if (document.getElementById('modeStream')?.classList.contains('active'))   return 'stream';
   if (document.getElementById('modeHQ')?.classList.contains('active'))       return 'hq';
-  if (document.getElementById('modeNocookie')?.classList.contains('active')) return 'nocookie';
-  if (document.getElementById('modeEdu')?.classList.contains('active'))      return 'edu';
-  if (document.getElementById('modePiped')?.classList.contains('active'))    return 'piped';
   return 'stream';
 }
 
@@ -16,7 +13,7 @@ function _hasPending() {
 }
 
 function _clearPending() {
-  _pending = { mode: null, track: null, qualUrl: null, hqVideoUrl: null, hqAudioUrl: null, eduParamIdx: null, videoUrl: null, audioUrl: null };
+  _pending = { mode: null, track: null, qualUrl: null, hqVideoUrl: null, hqAudioUrl: null, videoUrl: null, audioUrl: null };
 }
 
 function initPlaybackSettingsPanel() {
@@ -116,13 +113,16 @@ function initPlaybackSettingsPanel() {
     });
   });
 
-  // Settings tab: self-innertube route (v1.71: Cloudflare / Vercel /
-  // 自前Innertube の3択ラジオ。選んだ経路が優先され、失敗時は従来順に
-  // フォールバックする。未設定時は Cloudflare 優先＝従来動作)
+  // Settings tab: self-innertube route（v1.46: Cloudflare / GAS /
+  // 自前Innertube の単一選択ラジオ。選んだ経路だけを使う。
+  // 旧設定の無効な値（vercel 等）は cloudflare に倒す）
+  // 経路の単一選択はプレミアム限定機能：一般・VIP はラジオを無効化し、
+  // 案内文を出す（実際の取得も auto 固定。サーバー側でも担保する）。
   const _selfRouteRadios = document.querySelectorAll('input[name="pbsetSelfRoute"]');
   if (_selfRouteRadios.length) {
-    const _curSelfRoute = (typeof getSettings === 'function')
+    const _savedSelfRoute = (typeof getSettings === 'function')
       ? (getSettings().selfRoute || 'cloudflare') : 'cloudflare';
+    const _curSelfRoute = ['cloudflare', 'gas', 'self'].includes(_savedSelfRoute) ? _savedSelfRoute : 'cloudflare';
     _selfRouteRadios.forEach(r => { r.checked = (r.value === _curSelfRoute); });
     _selfRouteRadios.forEach(r => {
       r.addEventListener('change', () => {
@@ -131,6 +131,25 @@ function initPlaybackSettingsPanel() {
         }
       });
     });
+    const _routeNote = document.getElementById('pbsetSelfRouteNote');
+    const _routeRow = document.getElementById('pbsetSelfRouteRow');
+    const _applyRouteLock = (plan) => {
+      const allowed = plan === 'プレミアム' || plan === 'owner';
+      _selfRouteRadios.forEach(r => { r.disabled = !allowed; });
+      if (_routeRow) _routeRow.classList.toggle('route-locked', !allowed);
+      if (_routeNote) _routeNote.hidden = allowed;
+    };
+    if (typeof getCachedPlan === 'function' && getCachedPlan()) {
+      _applyRouteLock(getCachedPlan());
+    } else {
+      // プランがまだ分からない間は誤って開放しないようロックしておき、
+      // /api/vip/status で確定したら（プレミアム／owner なら）解除する。
+      _applyRouteLock(null);
+      fetch('/api/vip/status', { credentials: 'same-origin' })
+        .then(r => (r.ok ? r.json() : null))
+        .then(d => { if (d) _applyRouteLock(d.plan || null); })
+        .catch(() => {});
+    }
   }
 
   // Settings tab: volume
@@ -168,7 +187,7 @@ function _renderTab() {
 }
 
 async function _applyPending() {
-  const modeMap = { stream: 'modeStream', hq: 'modeHQ', nocookie: 'modeNocookie', edu: 'modeEdu', piped: 'modePiped' };
+  const modeMap = { stream: 'modeStream', hq: 'modeHQ' };
   const currentMode = _getCurrentMode();
 
   if (_pending.mode && _pending.mode !== currentMode) {
@@ -216,11 +235,6 @@ async function _applyPending() {
     }
   }
 
-  if (_pending.eduParamIdx !== null) {
-    const es = document.getElementById('eduParamSelect');
-    if (es) { es.value = String(_pending.eduParamIdx); es.dispatchEvent(new Event('change')); }
-  }
-
   _clearPending();
   setTimeout(() => { _renderPlaybackTab(); }, 150);
 }
@@ -235,9 +249,6 @@ function _renderPlaybackTab() {
     const modes = [
       { id: 'modeStream',   label: 'ストリーム',  key: 'stream' },
       { id: 'modeHQ',       label: '高画質HQ',   key: 'hq' },
-      { id: 'modeNocookie', label: 'nocookie',   key: 'nocookie' },
-      { id: 'modeEdu',      label: 'edu',        key: 'edu' },
-      { id: 'modePiped',    label: 'Piped',      key: 'piped' },
     ];
     modeRow.innerHTML = '';
     modes.forEach(m => {
@@ -253,7 +264,7 @@ function _renderPlaybackTab() {
       btn.addEventListener('click', () => {
         _pending.mode = (m.key === currentMode) ? null : m.key;
         _pending.track = null; _pending.qualUrl = null;
-        _pending.hqVideoUrl = null; _pending.hqAudioUrl = null; _pending.eduParamIdx = null;
+        _pending.hqVideoUrl = null; _pending.hqAudioUrl = null;
         _pending.videoUrl = null; _pending.audioUrl = null;
         _renderPlaybackTab();
       });
@@ -288,36 +299,6 @@ function _renderPlaybackTab() {
       });
     } else {
       trackSection.style.display = 'none';
-    }
-  }
-
-  // ── Edu param section ──
-  const eduSection = document.getElementById('pbsetEduSection');
-  const eduParamList = document.getElementById('pbsetEduParamList');
-  if (eduSection && eduParamList) {
-    if (viewMode === 'edu') {
-      eduSection.style.display = '';
-      const realSelect = document.getElementById('eduParamSelect');
-      eduParamList.innerHTML = '';
-      if (realSelect && realSelect.options.length > 0) {
-        Array.from(realSelect.options).forEach((opt, i) => {
-          const btn = document.createElement('button');
-          const isActive  = _pending.eduParamIdx === null && realSelect.selectedIndex === i;
-          const isPending = _pending.eduParamIdx === i;
-          btn.className = 'pbset-qual-btn' + (isActive ? ' active' : isPending ? ' pending' : '');
-          btn.textContent = opt.textContent.trim();
-          btn.addEventListener('click', () => {
-            _pending.eduParamIdx = (realSelect.selectedIndex === i && _pending.eduParamIdx === null)
-              ? null : (_pending.eduParamIdx === i ? null : i);
-            _renderPlaybackTab();
-          });
-          eduParamList.appendChild(btn);
-        });
-      } else {
-        eduParamList.innerHTML = '<span class="pbset-na">パラメータ取得中…</span>';
-      }
-    } else {
-      eduSection.style.display = 'none';
     }
   }
 
@@ -534,7 +515,7 @@ function _renderPlaybackTab() {
     if (_hasPending()) {
       bar.style.display = '';
       if (lbl) {
-        const mNames = { stream: 'ストリーム', hq: '高画質HQ', nocookie: 'nocookie', edu: 'edu', piped: 'Piped' };
+        const mNames = { stream: 'ストリーム', hq: '高画質HQ' };
         const tNames = { normal: '通常', audio: '音声のみ', video: '映像のみ' };
         const parts = [];
         if (_pending.mode)               parts.push('モード → ' + (mNames[_pending.mode] || _pending.mode));
@@ -544,7 +525,6 @@ function _renderPlaybackTab() {
         if (_pending.audioUrl)           parts.push('音声品質変更');
         if (_pending.hqVideoUrl)         parts.push('映像変更');
         if (_pending.hqAudioUrl)         parts.push('音声変更');
-        if (_pending.eduParamIdx !== null) parts.push('パラメータ変更');
         lbl.textContent = parts.join(' / ');
       }
     } else {

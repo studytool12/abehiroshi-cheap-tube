@@ -49,17 +49,21 @@
  *                                     Render からは接続層で弾かれるため、
  *                                     Cloudflare 経由が自作検索の本命ルート
  *   - POST /api/dl/consume          : ダウンロード回数の消費（v1.18）。
- *                                     共有 VIP は 1 日 20 回まで（v1.78 で
- *                                     5 回から引き上げ）。個人ユーザーは
- *                                     レベル別（一般 不可／VIP 20 回／
- *                                     プレミアム 50 回）。owner は無制限で
+ *                                     共有 VIP は 1 日 10 回まで。個人ユーザーは
+ *                                     レベル別（一般 不可／VIP 10 回／
+ *                                     プレミアム 30 回）。owner は無制限で
  *                                     数えない。一般はアプリ側でも弾く。
+ *                                     （v1.46 レベル確定仕様）
  *   - GET  /api/dl/status?token=... : 今日のダウンロード残り回数（v1.18）。
  *                                     共有 VIP トークンと個人トークンの両対応。
- *   - POST /api/view/consume          : 視聴回数の消費（v1.21・一般は 1 日 10 回まで）。
- *                                     原則 IP 単位。v1.78：ボディに個人の
- *                                     userToken があれば、その個人（一般
- *                                     レベル）単位で数える。
+ *   - POST /api/view/consume          : 視聴回数の消費（v1.21）。
+ *                                     v1.46 レベル確定仕様：一般は 1 日 5 回
+ *                                     まで、VIP（共有・個人とも）は 1 日
+ *                                     50 回まで、プレミアム／owner は
+ *                                     無制限で数えない。一般の個人は
+ *                                     userToken で個人単位、共有 VIP は
+ *                                     vipToken でその人の単位、それ以外は
+ *                                     原則 IP 単位で数える。
  *   - GET  /api/view/status?ip=...     : 今日の視聴残り回数（v1.21）。
  *                                     トークン無効なら Free として返す。
  *   - POST /api/feedback               : 要望の送信（v1.25・公開）。
@@ -148,10 +152,10 @@ const VIDEOINFO_STORE_SECONDS = 30 * 24 * 60 * 60;
 // そのままで、古いデータが新鮮扱いされることはない。
 const VIDEOINFO_REFRESH_AFTER_SECONDS = 3 * 24 * 60 * 60;
 // 共有 VIP の 1 日あたりダウンロード回数の上限（v1.18）。
-// v1.78 で 5 → 20 に引き上げ。owner は無制限。
+// v1.46 レベル確定仕様で 10 回（共有 VIP は VIP レベル相当）。owner は無制限。
 // 個人ユーザーのレベル別上限は DL_LIMIT_BY_LEVEL（下の個人ユーザー節）で持ち、
 // アプリ側 routers/users.py の LEVELS と必ず一致させること。
-const DL_DAILY_LIMIT = 20;
+const DL_DAILY_LIMIT = 10;
 // ダウンロード回数カウンタ（KV `dl:<token>:<JST日付>`）の保存期間（2日）。
 const DL_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60;
 
@@ -497,8 +501,8 @@ function dlRoleName(identity) {
  * リクエスト JSON: { "token": "共有 VIP/owner トークン or 個人トークン" }
  * 上限まで 1 回消費して残りを返す。上限到達時は allowed:false。
  * owner は数えずに常に許可。トークン無効は 403。
- * 上限は素性で決まる：共有 VIP は DL_DAILY_LIMIT（v1.78 で 20）、
- * 個人はレベル別（一般 0＝常に不可／VIP 20／プレミアム 50）。
+ * 上限は素性で決まる：共有 VIP は DL_DAILY_LIMIT（10）、
+ * 個人はレベル別（一般 0＝常に不可／VIP 10／プレミアム 30）。
  */
 async function handleDlConsume(request, env) {
   let body = {};
@@ -548,17 +552,65 @@ async function handleDlStatus(request, env, url) {
 
 /**
  * 視聴回数カウンタ（v1.21）
- * 一般は 1 日 VIEW_DAILY_LIMIT 回まで。原則は IP 単位で数える
- * （一般には共有トークンがないため、アプリがクライアント IP を送る）。
- * v1.78：個人ユーザーは userToken が来れば個人単位でも数える
- * （一般レベルのときだけ。キーは view:u:<userId>:<日付>）。
- * VIP/owner は数えない。アプリ側は Worker に届かないとき通す。
+ * v1.46 レベル確定仕様：上限はレベルで決まる。
+ *   一般      ：1 日 5 回まで（VIEW_DAILY_LIMIT）
+ *   VIP       ：1 日 50 回まで（個人・共有とも。VIEW_LIMIT_BY_LEVEL[1] /
+ *               SHARED_VIP_VIEW_DAILY_LIMIT）
+ *   プレミアム／owner：無制限（数えない）
+ * 数える単位：個人ユーザーは userToken でその人単位
+ * （view:u:<userId>:<日付>）、共有 VIP は vipToken でその人の単位
+ * （view:s:<token>:<日付>、DL の dl:<token>:<日付> と同じ方式）、
+ * それ以外は原則 IP 単位（view:<ip>:<日付>。一般には共有トークンが
+ * ないため、アプリがクライアント IP を送る）。
+ * アプリ側 routers/users.py の LEVELS と必ず一致させること。
+ * アプリ側は Worker に届かないとき通す。
  */
-const VIEW_DAILY_LIMIT = 10;
+const VIEW_DAILY_LIMIT = 5;
+const VIEW_LIMIT_BY_LEVEL = { 0: 5, 1: 50, 2: null };
+const SHARED_VIP_VIEW_DAILY_LIMIT = 50;
 const VIEW_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60;
 
 function _viewKey(ip) {
   return `view:${ip}:${jstToday()}`;
+}
+
+/**
+ * 視聴カウントの素性を解決する。
+ * 個人       → { kind: "user", userId, level, limit, key }（プレミアムは limit: null）
+ * 共有 owner → { kind: "owner" }（無制限）
+ * 共有 VIP   → { kind: "shared", limit, key }
+ * それ以外   → { kind: "ip", limit: VIEW_DAILY_LIMIT, key }（IP が無ければ null）
+ */
+async function resolveViewIdentity(env, { ip = "", userToken = "", vipToken = "" } = {}) {
+  const uToken = String(userToken || "").trim();
+  if (uToken) {
+    const rec = await resolveUserToken(env, uToken);
+    if (rec) {
+      const level = USER_LEVELS.includes(rec.level) ? rec.level : 0;
+      return {
+        kind: "user",
+        userId: rec.id,
+        level,
+        limit: VIEW_LIMIT_BY_LEVEL[level],
+        key: `view:u:${rec.id}:${jstToday()}`,
+      };
+    }
+  }
+  const vToken = String(vipToken || "").trim();
+  if (vToken) {
+    const sharedRole = await dlTokenRole(env, vToken);
+    if (sharedRole === "owner") return { kind: "owner", limit: null };
+    if (sharedRole === "vip") {
+      return {
+        kind: "shared",
+        limit: SHARED_VIP_VIEW_DAILY_LIMIT,
+        key: `view:s:${vToken}:${jstToday()}`,
+      };
+    }
+  }
+  const addr = String(ip || "").trim();
+  if (!addr) return null;
+  return { kind: "ip", limit: VIEW_DAILY_LIMIT, key: _viewKey(addr) };
 }
 
 async function handleViewConsume(request, env) {
@@ -568,38 +620,42 @@ async function handleViewConsume(request, env) {
   } catch (_e) {
     return jsonResponse({ ok: false, error: "invalid_request" }, 400);
   }
-  // v1.78：ボディに個人トークン（userToken）があれば、その個人ユーザー
-  // （一般レベル）の単位で view:u:<userId>:<日付> を数える。解決できない・
-  // 一般レベルでない場合は従来通り IP 単位で数える。応答の形は変えない。
-  // （VIP 以上はアプリ側が consume 自体を呼ばない。）
-  let key = null;
-  const userToken = String(body.userToken || "").trim();
-  if (userToken) {
-    const rec = await resolveUserToken(env, userToken);
-    if (rec && (USER_LEVELS.includes(rec.level) ? rec.level : 0) === 0) {
-      key = `view:u:${rec.id}:${jstToday()}`;
-    }
+  const identity = await resolveViewIdentity(env, {
+    ip: body.ip || "",
+    userToken: body.userToken || "",
+    vipToken: body.vipToken || "",
+  });
+  if (!identity) {
+    return jsonResponse({ ok: false, error: "invalid_ip" }, 400);
   }
-  if (!key) {
-    const ip = String(body.ip || "").trim();
-    if (!ip) return jsonResponse({ ok: false, error: "invalid_ip" }, 400);
-    key = _viewKey(ip);
+  if (identity.limit === null || identity.limit === undefined) {
+    // プレミアム／owner は無制限で数えない。
+    return jsonResponse({ ok: true, allowed: true, unlimited: true, used: 0, remaining: null, limit: null });
   }
-  const raw = await env.ABE_CONFIG.get(key);
+  const raw = await env.ABE_CONFIG.get(identity.key);
   const used = raw === null ? 0 : Number(raw) || 0;
-  if (used >= VIEW_DAILY_LIMIT) {
-    return jsonResponse({ ok: true, allowed: false, used, remaining: 0, limit: VIEW_DAILY_LIMIT });
+  if (used >= identity.limit) {
+    return jsonResponse({ ok: true, allowed: false, used, remaining: 0, limit: identity.limit });
   }
-  await env.ABE_CONFIG.put(key, String(used + 1), { expirationTtl: VIEW_COUNT_TTL_SECONDS });
-  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: VIEW_DAILY_LIMIT - (used + 1), limit: VIEW_DAILY_LIMIT });
+  await env.ABE_CONFIG.put(identity.key, String(used + 1), { expirationTtl: VIEW_COUNT_TTL_SECONDS });
+  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: identity.limit - (used + 1), limit: identity.limit });
 }
 
 async function handleViewStatus(request, env, url) {
-  const ip = (url.searchParams.get("ip") || "").trim();
-  if (!ip) return jsonResponse({ ok: true, used: 0, remaining: VIEW_DAILY_LIMIT, limit: VIEW_DAILY_LIMIT });
-  const raw = await env.ABE_CONFIG.get(_viewKey(ip));
+  const identity = await resolveViewIdentity(env, {
+    ip: url.searchParams.get("ip") || "",
+    userToken: url.searchParams.get("userToken") || "",
+    vipToken: url.searchParams.get("vipToken") || "",
+  });
+  if (!identity) {
+    return jsonResponse({ ok: true, used: 0, remaining: VIEW_DAILY_LIMIT, limit: VIEW_DAILY_LIMIT });
+  }
+  if (identity.limit === null || identity.limit === undefined) {
+    return jsonResponse({ ok: true, unlimited: true, used: 0, remaining: null, limit: null });
+  }
+  const raw = await env.ABE_CONFIG.get(identity.key);
   const used = raw === null ? 0 : Number(raw) || 0;
-  return jsonResponse({ ok: true, used, remaining: Math.max(0, VIEW_DAILY_LIMIT - used), limit: VIEW_DAILY_LIMIT });
+  return jsonResponse({ ok: true, used, remaining: Math.max(0, identity.limit - used), limit: identity.limit });
 }
 
 /**
@@ -613,7 +669,7 @@ async function handleViewStatus(request, env, url) {
 const USER_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 // レベルごとの 1 日あたりダウンロード上限。一般は 0（ダウンロード不可）。
 // アプリ側 routers/users.py の LEVELS と必ず一致させること。
-const DL_LIMIT_BY_LEVEL = { 0: 0, 1: 20, 2: 50 };
+const DL_LIMIT_BY_LEVEL = { 0: 0, 1: 10, 2: 30 };
 const USER_LEVELS = [0, 1, 2];
 
 /** 人が読み間違えにくい文字だけで個人パスワード（12文字）を生成する。 */
@@ -1147,7 +1203,8 @@ function chatJsonResponse(obj, status = 200) {
  *   /api/chat/bootstrap が、ログイン済みブラウザにだけ返す
  *   sha256("chatproof:" + セッション Cookie 値) の16進文字列。
  *   Cookie 値は公開の静的マーカー＋世代番号で、ここでは KV の現在の
- *   世代番号から候補を組み立てて照合する（owner の一括ログアウトで
+ *   世代番号をつけた値からだけ照合する（世代なしのマーカー単体は
+ *   誰でも proof を計算できるため受理しない。owner の一括ログアウトで
  *   世代が上がると、古い proof は自動的に無効になる）。
  *   これはサイト本体のログイン判定と同等の強さで、新しい認証は作らない。
  */
@@ -1174,11 +1231,13 @@ async function chatAuthRole(env, creds) {
   } catch (_e) {
     gen = 0;
   }
-  const candidates = [`${RENDER_AUTH_COOKIE_VALUE}:${gen}`, RENDER_AUTH_COOKIE_VALUE];
-  for (const value of candidates) {
-    const expected = await sha256Hex(`chatproof:${value}`);
-    if (timingSafeEqual(expected, proof)) return "free";
-  }
+  // 照合候補は「世代つき」の値だけにする。世代なしの公開マーカー
+  // （RENDER_AUTH_COOKIE_VALUE そのもの）は、公開情報から誰でも
+  // proof を計算できてしまうため受理しない。アプリ側のログインも
+  // Cookie 値を必ず「マーカー:世代」で発行するので、正規の free
+  // ユーザーが締め出されることはない。
+  const expected = await sha256Hex(`chatproof:${RENDER_AUTH_COOKIE_VALUE}:${gen}`);
+  if (timingSafeEqual(expected, proof)) return "free";
   return null;
 }
 
@@ -1248,9 +1307,17 @@ async function handleChatPost(request, env) {
   } catch (_e) {
     // 読めないときは通す（制限はベストエフォート）。
   }
-  await env.ABE_CONFIG.put(rateKey, String(nowMs), {
-    expirationTtl: CHAT_RATE_INTERVAL_SECONDS * 10,
-  });
+  // レート制限の記録はベストエフォート：書けなくても投稿は続行する。
+  // 注意：Cloudflare KV の expirationTtl は最小 60 秒。30 秒を指定すると
+  // put が例外を投げ、try/catch の外だと CORS なしの素の 500 になって
+  // 全ロールの送信が失敗する（実際に起きた障害）。必ず 60 以上にする。
+  try {
+    await env.ABE_CONFIG.put(rateKey, String(nowMs), {
+      expirationTtl: Math.max(60, CHAT_RATE_INTERVAL_SECONDS * 10),
+    });
+  } catch (_e) {
+    // 記録できなくても投稿は続行する（制限はベストエフォート）。
+  }
 
   const message = {
     id: `${nowMs}:${randomToken(4)}`,
@@ -1262,7 +1329,12 @@ async function handleChatPost(request, env) {
   const messages = await readChatMessages(env);
   messages.push(message);
   const kept = messages.slice(-CHAT_KEEP_MESSAGES);
-  await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(kept));
+  try {
+    await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(kept));
+  } catch (_e) {
+    // 保存に失敗したら、CORS つきの JSON で 500 を返す（素の 500 にしない）。
+    return chatJsonResponse({ ok: false, error: "store_failed" }, 500);
+  }
   return chatJsonResponse({ ok: true, message });
 }
 
@@ -1753,9 +1825,10 @@ async function handleSetPassphrase(request, env) {
   return jsonResponse({ ok: true, role: body.role, revoked: deleted });
 }
 
-/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}, search_priority:["self","worker","piped"], emergency:false, ttl:{videoinfo_hours:24, search_hours:1, thumb_max_age:86400}}。 */
-const SEARCH_BACKENDS = ["self", "worker", "piped"];
-const DEFAULT_SEARCH_PRIORITY = ["self", "worker", "piped"];
+/** サイト全体の設定（KV site_config）。既定は {bandwidth_mode:"normal", wallpaper:null, thumb_quality:"standard", announcement:{text:"", enabled:false}, search_priority:["self","worker"], emergency:false, ttl:{videoinfo_hours:24, search_hours:1, thumb_max_age:86400}, bandwidth_guard:{enabled:false, monthly_budget_mb:4608}}。 */
+// v1.46 経路再設計：Piped を削除し、検索バックエンドは self / worker の2つ。
+const SEARCH_BACKENDS = ["self", "worker"];
+const DEFAULT_SEARCH_PRIORITY = ["self", "worker"];
 
 // v1.30 APIごとのTTL設定（仕様 8.2）：owner がキャッシュの保持時間を変えられる。
 // 動画情報＝新鮮とみなす時間（時間）、検索＝新鮮とみなす時間（時間）、
@@ -1771,6 +1844,20 @@ function cleanTtl(raw) {
   if (Number.isInteger(sh) && sh >= 1 && sh <= 24) out.search_hours = sh;
   const ta = raw.thumb_max_age;
   if (Number.isInteger(ta) && ta >= 3600 && ta <= 604800) out.thumb_max_age = ta;
+  return out;
+}
+
+// v1.46 自動帯域ガード：アプリ側が送信ペースから月間使用量を推定し、
+// 予算を超えそうなら帯域モードを自動で節約に倒すための設定。
+// 判定はアプリ側（core.py）が行い、ここは設定の保存と配布だけを担う。
+const DEFAULT_BANDWIDTH_GUARD = { enabled: false, monthly_budget_mb: 4608 };
+
+function cleanBandwidthGuard(raw) {
+  const out = { ...DEFAULT_BANDWIDTH_GUARD };
+  if (!raw || typeof raw !== "object") return out;
+  if (raw.enabled === true) out.enabled = true;
+  const mb = raw.monthly_budget_mb;
+  if (Number.isInteger(mb) && mb >= 256 && mb <= 5120) out.monthly_budget_mb = mb;
   return out;
 }
 
@@ -1797,7 +1884,7 @@ function workerMsHeaders(t0) {
 }
 
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL } };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL }, bandwidth_guard: { ...DEFAULT_BANDWIDTH_GUARD } };
   // 高速化：60秒以内の再読ならメモリ内の値を返す（KV 読みを省く）。
   if (_siteConfigMemCache && Date.now() - _siteConfigMemCacheAt < SITE_CONFIG_MEM_TTL_MS) {
     return _siteConfigMemCache;
@@ -1831,6 +1918,8 @@ async function readSiteConfig(env) {
       emergency: parsed.emergency === true,
       // v1.30 APIごとのTTL設定：動画情報・検索・サムネイルのキャッシュ保持時間。
       ttl: cleanTtl(parsed.ttl),
+      // v1.46 自動帯域ガードの設定（判定はアプリ側）。
+      bandwidth_guard: cleanBandwidthGuard(parsed.bandwidth_guard),
     };
     _siteConfigMemCache = cfg;
     _siteConfigMemCacheAt = Date.now();
@@ -1865,6 +1954,7 @@ async function handleSiteSettings(env) {
     search_priority: cfg.search_priority,
     emergency: cfg.emergency,
     ttl: cfg.ttl,
+    bandwidth_guard: cfg.bandwidth_guard,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -1879,13 +1969,16 @@ async function handleSiteSettings(env) {
  *                   "wallpaper": null | {type:"color"|"image", value:"..."}（省略可）,
  *                   "thumb_quality": "high"|"standard"|"economy"（省略可）,
  *                   "announcement": null | {text:"...", enabled:true|false}（省略可）,
- *                   "search_priority": ["self","worker","piped"] の並べ替え（省略可。
- *                     3つとも1回ずつ、重複なし。検索で使う API の優先順位）,
+ *                   "search_priority": ["self","worker"] の並べ替え（省略可。
+ *                     2つとも1回ずつ、重複なし。検索で使う API の優先順位）,
  *                   "emergency": true|false（省略可。緊急帯域保護モード。
  *                     on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止）,
  *                   "ttl": { "videoinfo_hours": 1〜72, "search_hours": 1〜24,
  *                     "thumb_max_age": 3600〜604800（秒） }（省略可。v1.30 APIごとの
- *                     キャッシュ保持時間。入っていない項目は今の値のまま） }
+ *                     キャッシュ保持時間。入っていない項目は今の値のまま）,
+ *                   "bandwidth_guard": { "enabled": true|false,
+ *                     "monthly_budget_mb": 256〜5120 }（省略可。v1.46 自動帯域
+ *                     ガード。入っていない項目は今の値のまま） }
  * 帯域モード・固定壁紙・サムネイル画質・お知らせバナー・検索APIの優先順位・緊急帯域保護モード・キャッシュの保持時間を変更する。変更した項目だけを更新する。
  * お知らせバナーの文面は200文字まで。null を送ると文面を空にして非表示に戻す。
  */
@@ -1963,6 +2056,26 @@ async function handleOwnerSiteConfig(request, env) {
     }
     cfg.emergency = body.emergency;
   }
+  if (body.bandwidth_guard !== undefined) {
+    const g = body.bandwidth_guard;
+    if (!g || typeof g !== "object" || Array.isArray(g)) {
+      return jsonResponse({ ok: false, error: "invalid_bandwidth_guard" }, 400);
+    }
+    const next = { ...cfg.bandwidth_guard };
+    if (g.enabled !== undefined) {
+      if (g.enabled !== true && g.enabled !== false) {
+        return jsonResponse({ ok: false, error: "invalid_bandwidth_guard" }, 400);
+      }
+      next.enabled = g.enabled;
+    }
+    if (g.monthly_budget_mb !== undefined) {
+      if (!Number.isInteger(g.monthly_budget_mb) || g.monthly_budget_mb < 256 || g.monthly_budget_mb > 5120) {
+        return jsonResponse({ ok: false, error: "invalid_bandwidth_guard" }, 400);
+      }
+      next.monthly_budget_mb = g.monthly_budget_mb;
+    }
+    cfg.bandwidth_guard = next;
+  }
   if (body.ttl !== undefined) {
     const t = body.ttl;
     if (!t || typeof t !== "object" || Array.isArray(t)) {
@@ -1990,7 +2103,7 @@ async function handleOwnerSiteConfig(request, env) {
     cfg.ttl = next;
   }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl, bandwidth_guard: cfg.bandwidth_guard });
 }
 
 /**
@@ -2246,7 +2359,7 @@ const YT_UPSTREAM_TIMEOUT_MS = 5000;
  * 再試行の最悪時間は 5秒+3秒=8秒で、アプリ側のタイムアウト
  * （player 12秒・検索 15秒）には収まる。2回目は短めに切る。
  */
-async function raceYtHosts(hosts, body, validate, timeoutMs) {
+async function raceYtHosts(hosts, body, validate, timeoutMs, plan) {
   const runRace = (timeoutOverride) =>
     Promise.any(
       hosts.map((host) =>
@@ -2268,25 +2381,35 @@ async function raceYtHosts(hosts, body, validate, timeoutMs) {
         })
       )
     );
-  try {
-    return { data: await runRace(), retried: false, error: "" };
-  } catch (_e1) {
-    // 1回だけ再試行する。再試行の前に 800ms 待つ。
-    // 上流が一瞬だけ劣化した応答（streamingData なし等）を返すことがあり、
-    // 間を置かずに叩き直しても同じ劣化応答が返るため。
-    // 成功パスには影響しない（失敗したときだけの待ち）。
-    await new Promise((resolve) => setTimeout(resolve, 2000)); // 短い不調をやり過ごすため2秒待つ
+  // 再試行は直列に行う（ラウンド制）。plan 未指定時は従来通り
+  // 「初回 → 2秒待って1回再試行」。player は v1.46 で3ラウンドに
+  // 強化した plan を渡す（下記 handleYtPlayer 参照）。上流が一瞬だけ
+  // 劣化した応答（streamingData なし等）を返すことがあり、間を置かずに
+  // 叩き直しても同じ劣化応答が返るため、ラウンド間には待ちを入れる。
+  // 成功パスには影響しない（失敗したときだけの待ち）。
+  const rounds = plan && plan.length
+    ? plan
+    : [
+        { timeout: timeoutMs || YT_UPSTREAM_TIMEOUT_MS, wait: 0 },
+        { timeout: 3000, wait: 2000 },
+      ];
+  let lastErrs = [];
+  for (let i = 0; i < rounds.length; i++) {
+    if (rounds[i].wait) {
+      await new Promise((resolve) => setTimeout(resolve, rounds[i].wait));
+    }
     try {
-      return { data: await runRace(3000), retried: true, error: "" };
-    } catch (e2) {
-      const errs = e2 && e2.errors ? e2.errors : [e2];
-      return {
-        data: null,
-        retried: true,
-        error: errs.map((x) => String(x && x.message ? x.message : x)).join("; "),
-      };
+      const data = await runRace(rounds[i].timeout);
+      return { data, retried: i > 0, error: "" };
+    } catch (e) {
+      lastErrs = e && e.errors ? e.errors : [e];
     }
   }
+  return {
+    data: null,
+    retried: rounds.length > 1,
+    error: lastErrs.map((x) => String(x && x.message ? x.message : x)).join("; "),
+  };
 }
 
 /**
@@ -2367,10 +2490,19 @@ async function handleYtPlayer(request, env, videoId, ctx) {
     contentCheckOk: true,
     racyCheckOk: true,
   };
-  // 安定化：両ホスト失敗時は1回だけ再試行する（raceYtHosts 内）。
+  // 安定化：両ホスト失敗時は再試行する（raceYtHosts 内）。
+  // v1.46 リトライ強化：未キャッシュ取得では YouTube 側の bot 判定の
+  // 揺れで no_streaming_data の 502 が間欠的に発生し、時間を置いた
+  // 再試行で成功する実績がある（2026-12-11 実測）。player 専用に
+  // 3ラウンド（4秒 → 1.5秒待ち → 3秒 → 3秒待ち → 3秒、最悪約14.5秒）
+  // まで直列で粘る。アプリ側のタイムアウトは 16秒に合わせてある。
   const { data, retried, error: lastError } = await raceYtHosts(YT_PLAYER_HOSTS, body, (d) => {
     if (!d || !d.streamingData) throw new Error("no_streaming_data");
-  });
+  }, undefined, [
+    { timeout: 4000, wait: 0 },
+    { timeout: 3000, wait: 1500 },
+    { timeout: 3000, wait: 3000 },
+  ]);
   if (!data) {
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }

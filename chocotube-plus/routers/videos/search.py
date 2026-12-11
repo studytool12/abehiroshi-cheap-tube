@@ -11,24 +11,32 @@ from core import get_client, get_site_settings
 
 router = APIRouter()
 
+# v1.46 帯域改善：検索系の応答は誰が見ても同じ内容なので、ブラウザにも
+# 短時間キャッシュさせる。同じ検索のやり直しやページの行き来で Render
+# から再送しなくて済み、その分だけ帯域が減る。前端の fetch は通常の
+# キャッシュモードなので、このヘッダーだけで効く。権限・視聴回数に
+# 絡む API には付けない（そちらは main.py の NoStoreMiddleware が担当）。
+_SEARCH_CACHE_HEADERS = {"Cache-Control": "public, max-age=120, s-maxage=600"}
+
 
 # v1.4 (#5): 検索バックエンドの有効・無効を前端へ知らせる軽量エンドポイント。
 # ytapi / Worker API は環境変数がないと毎回 503 を返すだけなので、
 # 前端はこれを1回だけ確認し、未設定のものは最初から試さない。
 # 外部への問い合わせは一切しない。
 # v1.27: 検索で使う API の優先順位（owner が site_config で決める）も返す。
-# 既定は ["self", "worker", "piped"]（自作API → ねむのWorker → Piped）。
+# v1.46 経路再設計：Piped を削除し、バックエンドは self / worker の2つに
+# なった。既定は ["self", "worker"]（自作API → ねむのWorker）。
 @router.get("/api/search-config")
 async def api_search_config():
-    priority = ["self", "worker", "piped"]
+    priority = ["self", "worker"]
     try:
         settings = await get_site_settings()
         prio = settings.get("search_priority")
         if (
             isinstance(prio, list)
-            and len(prio) == 3
-            and len(set(prio)) == 3
-            and all(name in ("self", "worker", "piped") for name in prio)
+            and len(prio) == 2
+            and len(set(prio)) == 2
+            and all(name in ("self", "worker") for name in prio)
         ):
             priority = list(prio)
     except Exception:
@@ -42,139 +50,11 @@ async def api_search_config():
     })
 
 
-# ── Piped search / suggestions ────────────────────────────────────────────────
-
-_PIPED_FALLBACK_INSTANCES = [
-    "https://pipedapi.wireway.ch",
-    "https://api.piped.private.coffee",
-    "https://pipedapi.winscloud.net",
-]
-_PIPED_INSTANCE_CACHE: dict = {}
-_PIPED_INSTANCE_TTL = 10 * 60
-
-
-async def _get_piped_instances(endpoint: str) -> list[str]:
-    # かつては本家リポジトリ（kuru-bana/yt-data）から稼働インスタンス一覧を
-    # 取得していた。独立に伴い、内蔵のフォールバック一覧のみを使う。
-    now = time.time()
-    cached = _PIPED_INSTANCE_CACHE.get(endpoint)
-    if cached and now - cached["time"] < _PIPED_INSTANCE_TTL:
-        return cached["instances"]
-    _PIPED_INSTANCE_CACHE[endpoint] = {"instances": _PIPED_FALLBACK_INSTANCES[:], "time": now}
-    return _PIPED_FALLBACK_INSTANCES[:]
-
-
-def _normalize_piped_item(item: dict) -> dict | None:
-    t = item.get("type", "")
-    url = item.get("url", "") or ""
-    if t == "stream":
-        video_id = ""
-        if "?v=" in url:
-            video_id = url.split("?v=")[-1].split("&")[0]
-        elif "/watch?v=" in url:
-            video_id = url.split("/watch?v=")[-1].split("&")[0]
-        if not video_id:
-            return None
-        uploader_url = item.get("uploaderUrl", "") or ""
-        author_id = uploader_url.split("/channel/")[-1].split("/")[0] if "/channel/" in uploader_url else ""
-        uploaded = item.get("uploaded", 0) or 0
-        thumb = item.get("thumbnail", "") or ""
-        return {
-            "type": "video",
-            "videoId": video_id,
-            "title": item.get("title", ""),
-            "author": item.get("uploaderName", ""),
-            "authorId": author_id,
-            "authorUrl": uploader_url,
-            "lengthSeconds": item.get("duration", 0) or 0,
-            "viewCount": item.get("views", 0) or 0,
-            "published": uploaded // 1000 if uploaded else 0,
-            "videoThumbnails": [{"quality": "medium", "url": thumb}] if thumb else [],
-            "description": item.get("shortDescription", "") or "",
-            "_source": "piped",
-        }
-    elif t == "channel":
-        channel_id = url.split("/channel/")[-1].split("/")[0] if "/channel/" in url else ""
-        thumb = item.get("thumbnail", "") or ""
-        return {
-            "type": "channel",
-            "authorId": channel_id,
-            "author": item.get("name", "") or item.get("title", ""),
-            "description": item.get("description", "") or "",
-            "authorThumbnails": [{"quality": "medium", "url": thumb}] if thumb else [],
-            "subCount": item.get("subscribers", 0) or 0,
-            "_source": "piped",
-        }
-    elif t == "playlist":
-        playlist_id = url.split("?list=")[-1].split("&")[0] if "?list=" in url else ""
-        thumb = item.get("thumbnail", "") or ""
-        return {
-            "type": "playlist",
-            "playlistId": playlist_id,
-            "title": item.get("name", "") or item.get("title", ""),
-            "author": item.get("uploaderName", "") or "",
-            "videoCount": item.get("videos", 0) or 0,
-            "playlistThumbnail": thumb,
-            "_source": "piped",
-        }
-    return None
-
-
-_SEARCH_CACHE: dict = {}
-_SEARCH_TTL = 180
-_SEARCH_MAX = 200
+# ── Search suggestions ─────────────────────────────────────────────
 
 _SUGGEST_CACHE: dict = {}
 _SUGGEST_TTL = 30
 _SUGGEST_MAX = 200
-
-
-@router.get("/api/piped-search")
-async def api_piped_search(
-    q: str = Query(...),
-    filter: str = Query(default="all"),
-    nextpage: str | None = Query(default=None),
-):
-    cache_key = f"{q}:{filter}:{nextpage or ''}"
-    now = time.time()
-    cached = _SEARCH_CACHE.get(cache_key)
-    if cached and now - cached["time"] < _SEARCH_TTL:
-        return JSONResponse(cached["data"])
-
-    instances = await _get_piped_instances("search")
-    client = await get_client()
-    last_err = None
-    for instance in instances:
-        try:
-            params: dict = {"q": q, "filter": filter}
-            if nextpage:
-                params["nextpage"] = nextpage
-            resp = await client.get(
-                f"{instance}/search",
-                params=params,
-                timeout=httpx.Timeout(10.0),
-            )
-            if not resp.is_success:
-                last_err = Exception(f"HTTP {resp.status_code} from {instance}")
-                continue
-            raw = resp.json()
-            items = raw.get("items", [])
-            results = [r for item in items if (r := _normalize_piped_item(item)) is not None]
-            data = {
-                "results": results,
-                "nextpage": raw.get("nextpage"),
-                "_source": "piped",
-                "_instance": instance,
-            }
-            if results:
-                if len(_SEARCH_CACHE) >= _SEARCH_MAX:
-                    oldest = min(_SEARCH_CACHE, key=lambda k: _SEARCH_CACHE[k]["time"])
-                    _SEARCH_CACHE.pop(oldest, None)
-                _SEARCH_CACHE[cache_key] = {"data": data, "time": time.time()}
-            return JSONResponse(data)
-        except Exception as e:
-            last_err = e
-    return JSONResponse({"error": str(last_err or "all piped instances failed")}, status_code=502)
 
 
 # ── YouTube Data API v3 search ────────────────────────────────────────────────
@@ -182,7 +62,7 @@ async def api_piped_search(
 # search.list costs 100 units, videos.list costs 1 unit, and identical
 # queries are cached for 3 hours, so the free 10,000 units/day is ample
 # for personal use. Any failure (including quota) returns an error so the
-# frontend falls back to Invidious / Piped as before.
+# frontend falls back to Invidious as before.
 
 _YTAPI_CACHE: dict = {}
 _YTAPI_TTL = 3 * 60 * 60
@@ -223,7 +103,7 @@ async def api_ytapi_search(
     now = time.time()
     cached = _YTAPI_CACHE.get(cache_key)
     if cached and now - cached["time"] < _YTAPI_TTL:
-        return JSONResponse(cached["data"])
+        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
 
     client = await get_client()
     try:
@@ -308,7 +188,7 @@ async def api_ytapi_search(
                 oldest = min(_YTAPI_CACHE, key=lambda k: _YTAPI_CACHE[k]["time"])
                 _YTAPI_CACHE.pop(oldest, None)
             _YTAPI_CACHE[cache_key] = {"data": data, "time": time.time()}
-        return JSONResponse(data)
+        return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 
@@ -402,7 +282,7 @@ async def api_worker_search(
     now = time.time()
     cached = _WORKER_CACHE.get(cache_key)
     if cached and now - cached["time"] < _WORKER_TTL:
-        return JSONResponse(cached["data"])
+        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
 
     client = await get_client()
     try:
@@ -431,7 +311,7 @@ async def api_worker_search(
                 oldest = min(_WORKER_CACHE, key=lambda k: _WORKER_CACHE[k]["time"])
                 _WORKER_CACHE.pop(oldest, None)
             _WORKER_CACHE[cache_key] = {"data": data, "time": time.time()}
-        return JSONResponse(data)
+        return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 
@@ -519,7 +399,7 @@ async def api_self_search(
     now = time.time()
     cached = _SELFSEARCH_CACHE.get(cache_key)
     if cached and now - cached["time"] < _SELFSEARCH_TTL:
-        return JSONResponse(cached["data"])
+        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
 
     client = await get_client()
     raw = None
@@ -608,7 +488,7 @@ async def api_self_search(
             oldest = min(_SELFSEARCH_CACHE, key=lambda k: _SELFSEARCH_CACHE[k]["time"])
             _SELFSEARCH_CACHE.pop(oldest, None)
         _SELFSEARCH_CACHE[cache_key] = {"data": data, "time": time.time()}
-    return JSONResponse(data)
+    return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
 
 
 # ── YouTubei.js search ────────────────────────────────────────────────────────
@@ -676,7 +556,7 @@ async def api_yj_search(
     now = time.time()
     cached = _YJ_CACHE.get(cache_key)
     if cached and now - cached["time"] < _YJ_TTL:
-        return JSONResponse(cached["data"])
+        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
 
     client = await get_client()
     params: dict = {"q": q, "page": page}
@@ -715,26 +595,27 @@ async def api_yj_search(
                     oldest = min(_YJ_CACHE, key=lambda k: _YJ_CACHE[k]["time"])
                     _YJ_CACHE.pop(oldest, None)
                 _YJ_CACHE[cache_key] = {"data": data, "time": time.time()}
-                return JSONResponse(data)
+                return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
             # 0件: 次のインスタンスを試すため return しない
             last_empty_data = data
         except Exception as e:
             last_err = str(e)
             continue
     if last_empty_data is not None:
-        return JSONResponse(last_empty_data)
+        return JSONResponse(last_empty_data, headers=_SEARCH_CACHE_HEADERS)
     return JSONResponse({"error": last_err or "all instances failed"}, status_code=502)
 
 
-@router.get("/api/piped-suggestions")
-async def api_piped_suggestions(q: str = Query(...)):
+@router.get("/api/suggestions")
+async def api_suggestions(q: str = Query(...)):
+    # v1.46 経路再設計：Piped を削除したため、候補は Google Suggest
+    # （APIキー不要）のみから取る。失敗時は空リストを返す（前端は
+    # Invidious 候補と端末の検索履歴で補う）。
     now = time.time()
     cached = _SUGGEST_CACHE.get(q)
     if cached and now - cached["time"] < _SUGGEST_TTL:
-        return JSONResponse(cached["data"])
+        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
 
-    # Google Suggest (no API key required) is far more stable than the
-    # public Piped instances, so try it first and keep Piped as fallback.
     try:
         client = await get_client()
         resp = await client.get(
@@ -750,30 +631,7 @@ async def api_piped_suggestions(q: str = Query(...)):
                     oldest = min(_SUGGEST_CACHE, key=lambda k: _SUGGEST_CACHE[k]["time"])
                     _SUGGEST_CACHE.pop(oldest, None)
                 _SUGGEST_CACHE[q] = {"data": result, "time": time.time()}
-                return JSONResponse(result)
+                return JSONResponse(result, headers=_SEARCH_CACHE_HEADERS)
     except Exception:
         pass
-
-    instances = await _get_piped_instances("suggestions")
-    client = await get_client()
-    last_err = None
-    for instance in instances:
-        try:
-            resp = await client.get(
-                f"{instance}/suggestions",
-                params={"query": q},
-                timeout=httpx.Timeout(6.0),
-            )
-            if not resp.is_success:
-                last_err = Exception(f"HTTP {resp.status_code} from {instance}")
-                continue
-            data = resp.json()
-            result = {"suggestions": data if isinstance(data, list) else []}
-            if len(_SUGGEST_CACHE) >= _SUGGEST_MAX:
-                oldest = min(_SUGGEST_CACHE, key=lambda k: _SUGGEST_CACHE[k]["time"])
-                _SUGGEST_CACHE.pop(oldest, None)
-            _SUGGEST_CACHE[q] = {"data": result, "time": time.time()}
-            return JSONResponse(result)
-        except Exception as e:
-            last_err = e
     return JSONResponse({"suggestions": []})

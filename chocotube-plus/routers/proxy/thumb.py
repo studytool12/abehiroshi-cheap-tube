@@ -47,7 +47,11 @@ async def thumb_proxy(
         if fmt == "b64":
             encoded = _b64.b64encode(data).decode()
             data_uri = f"data:{ct};base64,{encoded}"
-            return JSONResponse({"src": data_uri})
+            # v1.46 帯域改善：b64 変換は Render が画像を取得して約1.4倍の
+            # 文字列で返す重い経路。同じサムネイルの再変換が毎回 Render を
+            # 通らないよう、ブラウザに1日キャッシュさせる（従来はヘッダー
+            # なしで再利用が効かなかった）。
+            return JSONResponse({"src": data_uri}, headers={"Cache-Control": "public, max-age=86400"})
         return StreamingResponse(
             iter([data]),
             media_type=ct,

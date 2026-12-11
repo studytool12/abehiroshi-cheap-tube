@@ -192,21 +192,16 @@ async function reloadAll(videoId) {
   teardownHQ();
 
   const player = document.getElementById('videoPlayer');
-  const nocookiePlayer = document.getElementById('nocookiePlayer');
   const skeleton = document.getElementById('playerSkeleton');
   const errorEl = document.getElementById('playerError');
   const reloadBtn = document.getElementById('reloadBtn');
   const modeStream = document.getElementById('modeStream');
-  const modeNocookie = document.getElementById('modeNocookie');
   const modeHQ = document.getElementById('modeHQ');
 
   player.pause();
   applyVideoSrc(player, '');
   player.setAttribute('hidden', '');
-  nocookiePlayer.src = 'about:blank';
-  nocookiePlayer.setAttribute('hidden', '');
   modeStream.classList.add('active');
-  modeNocookie.classList.remove('active');
   if (modeHQ) modeHQ.classList.remove('active');
   skeleton.removeAttribute('hidden');
   errorEl.hidden = true;
@@ -286,17 +281,6 @@ async function reloadAll(videoId) {
       if (metaData) {
         renderVideoInfo(metaData, videoId);
         renderRelated(metaData.recommendedVideos || []);
-
-        // Pipedが先に返った場合、バックグラウンドでInvidiousを取得して差し替え
-        if (metaData._source === 'piped') {
-          const _upgradeGen = _reloadGen;
-          fetchMain(`/api/videos/${videoId}`).then(invMeta => {
-            if (_upgradeGen !== _reloadGen) return;
-            if (!invMeta || invMeta.error) return;
-            renderVideoInfo(invMeta, videoId);
-            renderRelated(invMeta.recommendedVideos || []);
-          }).catch(() => {});
-        }
       } else {
         document.getElementById('infoSkeleton').hidden = true;
         document.getElementById('videoInfo').removeAttribute('hidden');
@@ -308,7 +292,6 @@ async function reloadAll(videoId) {
   } catch (e) {
     if (!_genOk()) return;
     console.error(e);
-    if (typeof fallbackToEmbedOnStreamError === 'function') fallbackToEmbedOnStreamError();
   }
 
   if (!_genOk()) return;

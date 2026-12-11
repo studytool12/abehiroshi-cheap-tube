@@ -51,21 +51,9 @@
           <div class="player-skeleton" id="playerSkeleton"></div>
           <video id="videoPlayer" class="video-player" preload="metadata" playsinline hidden></video>
           <audio id="hqAudio" hidden></audio>
-          <iframe id="nocookiePlayer" class="video-player nocookie-player" hidden allowfullscreen allow="autoplay; encrypted-media; picture-in-picture" src="about:blank"></iframe>
-          <iframe id="eduPlayer" class="video-player nocookie-player" hidden allowfullscreen allow="autoplay; encrypted-media; picture-in-picture" src="about:blank"></iframe>
-
-          <!-- Piped proxy confirm overlay -->
-          <div class="piped-confirm-overlay" id="pipedConfirmOverlay" hidden>
-            <div class="piped-confirm-inner">
-              <div class="piped-confirm-title">Proxy再生しますか？</div>
-              <div class="piped-confirm-desc">Pipedサーバーを経由してプロキシ再生します（1日2回まで）。<br>直接再生する場合は「Direct」を選択してください。</div>
-              <div class="piped-confirm-btns">
-                <button class="piped-confirm-btn piped-confirm-yes" id="pipedYesBtn">はい（Proxy）</button>
-                <button class="piped-confirm-btn piped-confirm-no" id="pipedNoBtn">Direct再生</button>
-              </div>
-              <div class="piped-confirm-limit-note" hidden>今日のProxy上限（2回）に達しました</div>
-            </div>
-          </div>
+          <!-- v1.46 経路再設計：nocookie / edu の埋め込みプレイヤーと
+               Piped の確認オーバーレイは削除した。再生はストリーム／
+               高画質・高音質モードのみ。 -->
 
           <!-- Center play overlay -->
           <div class="vctrls-center-play" id="vcCenterPlay">
@@ -155,14 +143,6 @@
             </div>
           </div>
 
-          <!-- v1.41: 埋め込みモード（nocookie/edu）用の全画面ボタン。
-               埋め込みモードでは自前の操作バーが隠れるため、専用ボタンを出す。 -->
-          <button class="iframe-fs-btn" id="iframeFsBtn" title="フルスクリーン (F)">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
-          </button>
-          <!-- v1.41: 全画面が使えない環境（iPhoneの埋め込み等）への案内 -->
-          <div class="fs-hint" id="fsHint" hidden>このモードでは埋め込みプレイヤー右下の全画面ボタンを使ってください</div>
-
           <div class="player-error" id="playerError" hidden>
             <div class="player-error-icon">⚠️</div>
             <p id="playerErrorMsg">動画を再生できませんでした。</p>
@@ -205,9 +185,7 @@
                 </div>
               </div>
               <button class="pc-mode-btn" id="modeHQ" title="高画質・高音質モード（映像+音声を個別選択）">高画質・高音質</button>
-              <button class="pc-mode-btn" id="modeNocookie">nocookie</button>
-              <button class="pc-mode-btn" id="modeEdu">edu</button>
-              <button class="pc-mode-btn" id="modePiped" title="Piped APIからストリームを取得して再生（音付き360p）">Piped</button>
+              <!-- v1.46: nocookie / edu / Piped モードは削除 -->
             </div>
 
             <div class="pc-divider"></div>
@@ -298,22 +276,6 @@
             </div>
             <span class="hq-status" id="hqStatus"></span>
             <span class="pc-instance-label" id="hqInstanceLabel"></span>
-          </div>
-
-          <div class="pc-row pc-quality-row" id="eduBar" hidden>
-            <span class="pc-label">パラメータ</span>
-            <div class="pc-group">
-              <select class="pc-select pc-select-wide" id="eduParamSelect">
-                <option value="" disabled selected>読み込み中...</option>
-              </select>
-            </div>
-            <span class="pc-alt-status" id="eduStatus"></span>
-          </div>
-
-          <!-- Piped stream bar -->
-          <div class="pc-row pc-quality-row" id="pipedBar" hidden>
-            <span class="pc-label">Piped</span>
-            <span class="pc-alt-status" id="pipedStatus" hidden></span>
           </div>
 
         </div>
@@ -581,10 +543,6 @@
           <div class="pbset-section-label">トラック</div>
           <div class="pbset-mode-row" id="pbsetTrackRow"></div>
         </div>
-        <div class="pbset-section" id="pbsetEduSection" style="display:none">
-          <div class="pbset-section-label">Edu パラメータ</div>
-          <div class="pbset-qual-list" id="pbsetEduParamList"></div>
-        </div>
         <div class="pbset-section" id="pbsetQualSection" style="display:none">
           <div class="pbset-section-label" id="pbsetQualLabel">画質</div>
           <div class="pbset-qual-list" id="pbsetQualContent"></div>
@@ -664,12 +622,13 @@
           </div>
         </div>
         <div class="pbset-section">
-          <div class="pbset-section-label">自前Innertubeの優先経路</div>
+          <div class="pbset-section-label">自前Innertubeの経路（単一選択）</div>
           <div class="pbset-radio-row" id="pbsetSelfRouteRow">
             <label class="pbset-radio"><input type="radio" name="pbsetSelfRoute" value="cloudflare">Cloudflare</label>
-            <label class="pbset-radio"><input type="radio" name="pbsetSelfRoute" value="vercel">Vercel</label>
+            <label class="pbset-radio"><input type="radio" name="pbsetSelfRoute" value="gas">GAS</label>
             <label class="pbset-radio"><input type="radio" name="pbsetSelfRoute" value="self">自前Innertube</label>
           </div>
+          <div class="pbset-note" id="pbsetSelfRouteNote" hidden>経路の選択はプレミアム限定機能です。一般・VIPでは自動（Cloudflare → 直結 → GAS）で切り替わります。</div>
         </div>
       </div>
     </div>

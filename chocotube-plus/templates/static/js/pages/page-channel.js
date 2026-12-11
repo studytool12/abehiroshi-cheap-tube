@@ -220,28 +220,16 @@ function createHomeFeaturedVideo(item) {
     </div>
   `;
 
+  // v1.46 経路再設計：edu 埋め込みの自動再生プレビューを廃止。
+  // サムネイル＋再生ボタンのクリックで watch ページへ遷移する
+  // （タイトルリンクと同じ遷移先）。
   const thumbWrap = div.querySelector('.ch-featured-thumb-wrap');
-  fetch('/api/edu-params')
-    .then(r => r.json())
-    .then(params => {
-      const param = (Array.isArray(params) && params[0]?.value) ? params[0].value : '?autoplay=1';
-      const iframe = document.createElement('iframe');
-      iframe.className = 'ch-featured-iframe';
-      iframe.src = `https://www.youtubeeducation.com/embed/${videoId}${param}&mute=1`;
-      iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
-      iframe.allowFullscreen = true;
-      thumbWrap.innerHTML = '';
-      thumbWrap.appendChild(iframe);
-    })
-    .catch(() => {
-      const iframe = document.createElement('iframe');
-      iframe.className = 'ch-featured-iframe';
-      iframe.src = `https://www.youtubeeducation.com/embed/${videoId}?autoplay=1&mute=1`;
-      iframe.allow = 'autoplay; encrypted-media; picture-in-picture';
-      iframe.allowFullscreen = true;
-      thumbWrap.innerHTML = '';
-      thumbWrap.appendChild(iframe);
+  if (thumbWrap) {
+    thumbWrap.style.cursor = 'pointer';
+    thumbWrap.addEventListener('click', () => {
+      location.href = `/watch?v=${encodeURIComponent(videoId)}`;
     });
+  }
 
   return div;
 }

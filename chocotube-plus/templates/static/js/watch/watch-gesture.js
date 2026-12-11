@@ -81,30 +81,17 @@ function _gestureEnd(e) {
 
 // ── シーク ±10秒 ──
 function _gestureSeek(sec) {
-  if (typeof _iframeEl !== 'undefined' && _iframeEl) {
-    // 埋め込み（iframe）モード：postMessage で seekTo
-    const now = (typeof getIframeCurrentTime === 'function') ? getIframeCurrentTime() : 0;
-    _sendIframeCmd('seekTo', [Math.max(0, now + sec), true]);
-  } else {
-    const player = document.getElementById('videoPlayer');
-    if (!player || !player.duration) return;
-    player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + sec));
-    const audio = document.getElementById('hqAudio');
-    if (typeof hqActive !== 'undefined' && hqActive && audio) audio.currentTime = player.currentTime;
-  }
+  const player = document.getElementById('videoPlayer');
+  if (!player || !player.duration) return;
+  player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + sec));
+  const audio = document.getElementById('hqAudio');
+  if (typeof hqActive !== 'undefined' && hqActive && audio) audio.currentTime = player.currentTime;
   _gestureToast(sec > 0 ? '＋10秒' : '−10秒');
 }
 
 // ── 音量 ±10% ──
 function _gestureVolume(stepPct) {
-  if (typeof _iframeEl !== 'undefined' && _iframeEl) {
-    // 埋め込み（iframe）モード：0〜100で管理
-    _iframeVolume = Math.max(0, Math.min(100, (typeof _iframeVolume === 'number' ? _iframeVolume : 100) + stepPct));
-    _sendIframeCmd('setVolume', [_iframeVolume]);
-    _gestureToast('音量 ' + _iframeVolume + '%');
-    return;
-  }
-  // 動画モード：既存の音量スライダーと同じ経路を通す（HQ音声・ミュート表示も連動する）
+  // 既存の音量スライダーと同じ経路を通す（HQ音声・ミュート表示も連動する）
   const vcVol = document.getElementById('vcVol');
   if (vcVol) {
     vcVol.value = Math.max(0, Math.min(1, parseFloat(vcVol.value || '0') + stepPct / 100)).toFixed(2);

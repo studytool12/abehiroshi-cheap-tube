@@ -5,7 +5,6 @@ let currentPage = parseInt(params.get('page') || '1', 10);
 let isLoading = false;
 let seenVideoIds = new Set();
 let currentSource = 'invidious';
-let pipedNextpages = {};
 let ytapiNextpages = {};
 let workerNextpages = {};
 let selfNextpages = {};
@@ -28,22 +27,6 @@ function getFilters() {
     features: getCheckedFeatures(),
     region: document.getElementById('regionSelect').value,
   };
-}
-
-function getPipedFilters() {
-  return {
-    q: document.getElementById('searchInput').value.trim(),
-    filter: document.getElementById('pipedFilterSelect')?.value || 'all',
-    nextpage: currentPage > 1 ? (pipedNextpages[currentPage] || null) : null,
-  };
-}
-
-function buildPipedApiPath(filters) {
-  const p = new URLSearchParams();
-  if (filters.q) p.set('q', filters.q);
-  if (filters.filter && filters.filter !== 'all') p.set('filter', filters.filter);
-  if (filters.nextpage) p.set('nextpage', filters.nextpage);
-  return `/api/piped-search?${p.toString()}`;
 }
 
 function buildYtApiPath(filters) {
@@ -98,7 +81,7 @@ function getSearchConfig() {
         return cfg;
       }
     } catch (_) {}
-    return { ytapi: true, worker: true, search_priority: ['self', 'worker', 'piped'] };
+    return { ytapi: true, worker: true, search_priority: ['self', 'worker'] };
   })();
   return _searchConfigPromise;
 }
@@ -113,7 +96,7 @@ function switchSourceUI(source) {
 function setSourceBadge(source) {
   let badge = document.getElementById('searchSourceBadge');
   if (!badge) return;
-  badge.textContent = source === 'piped' ? 'Piped' : (source === 'ytapi' ? 'YouTube API' : (source === 'worker' ? 'Worker API' : (source === 'self' ? '自作API' : 'Invidious')));
+  badge.textContent = source === 'ytapi' ? 'YouTube API' : (source === 'worker' ? 'Worker API' : (source === 'self' ? '自作API' : 'Invidious'));
   badge.className = `search-source-badge source-${source}`;
   badge.hidden = false;
 }
@@ -585,7 +568,6 @@ async function doSearch(resetPage = false) {
     shortsShelfEl = null;
     shortsAutoGen++;
     currentSearchQuery = q;
-    pipedNextpages = {};
     ytapiNextpages = {};
     workerNextpages = {};
     selfNextpages = {};
@@ -645,19 +627,19 @@ async function doSearch(resetPage = false) {
     const searchCfg = await getSearchConfig();
 
     // v1.27: 検索で使う API の優先順位は owner が site_config で決める
-    // （/api/search-config の search_priority。既定は自作API → ねむのWorker → Piped）。
-    // その順に試し、ダメなら下の ytapi → Piped／Invidious へ落ちる。
-    // フィルター既定のときだけ試す（フィルター付きは下の Piped／Invidious の
+    // （/api/search-config の search_priority。既定は自作API → ねむのWorker）。
+    // その順に試し、ダメなら下の ytapi → Invidious へ落ちる。
+    // v1.46: Piped は削除した。
+    // フィルター既定のときだけ試す（フィルター付きは下の Invidious の
     // 既存の処理に任せる）。2ページ目以降は今の取得元に留まる。
     const searchPriority = (Array.isArray(searchCfg.search_priority)
-      ? searchCfg.search_priority.filter((n) => ['self', 'worker', 'piped'].includes(n))
+      ? searchCfg.search_priority.filter((n) => ['self', 'worker'].includes(n))
       : []);
-    const priorityOrder = searchPriority.length ? searchPriority : ['self', 'worker', 'piped'];
-    let pipedTried = false;
+    const priorityOrder = searchPriority.length ? searchPriority : ['self', 'worker'];
     for (const backend of priorityOrder) {
       if (raw) break;
       // v1.56: 自作APIは features（Invidious専用）以外ならフィルター付きでも試す。
-      // Worker・Piped・ytapi は従来通りフィルター既定のときだけ。
+      // Worker・ytapi は従来通りフィルター既定のときだけ。
       if (backend !== 'self' && !filtersAreDefault) continue;
       if (backend === 'self') {
         // 自作検索 API（v1.16・Cloudflare 優先）: Worker から YouTube へ直結する
@@ -692,30 +674,13 @@ async function doSearch(resetPage = false) {
             console.warn('[Search] Worker API failed, falling back:', workerErr);
           }
         }
-      } else if (backend === 'piped') {
-        // Piped: ここではフィルター既定のときだけ優先順位どおりに試す
-        // （フィルター付きは下の既存の処理が担う）。失敗しても下で
-        // Invidious へ落ちる。ここで試し済みなら下では試さない。
-        if (currentPage === 1 || currentSource === 'piped') {
-          pipedTried = true;
-          try {
-            const pipedFilters = getPipedFilters();
-            const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
-            if (!resp.ok) throw new Error(`Piped HTTP ${resp.status}`);
-            const pipedData = await resp.json();
-            if (pipedData.error) throw new Error(pipedData.error);
-            if (pipedData.results && pipedData.results.length) { raw = pipedData; usedSource = 'piped'; }
-          } catch (pipedErr) {
-            console.warn('[Search] Piped failed, falling back:', pipedErr);
-          }
-        }
       }
     }
 
     // YouTube Data API v3 is quota-based and immune to instance outages,
     // so try it after the owner-priority backends for plain keyword searches
     // (it ignores the Invidious-only filters, hence the defaults check). Any failure
-    // (including "not configured") falls through to Invidious / Piped.
+    // (including "not configured") falls through to Invidious.
     // v1.4 (#5): 未設定の場合は /api/search-config で確認して試さない。
     if (!raw && searchCfg.ytapi && filtersAreDefault && (currentPage === 1 || currentSource === 'ytapi')) {
       try {
@@ -730,57 +695,15 @@ async function doSearch(resetPage = false) {
       }
     }
 
-    const searchOrder = (typeof getSettings === 'function') ? (getSettings().searchSourceOrder || 'inv-piped') : 'inv-piped';
-    // page 2+ navigation → stay on currentSource for Piped nextpage token continuity
-    // page 1 (initial load, new search, filter change) → always use setting
-    const primarySource = (!resetPage && currentPage > 1)
-      ? currentSource
-      : (searchOrder === 'piped-inv' ? 'piped' : 'invidious');
-
-    // v1.27: 優先順位のループで Piped を試し済みなら、ここでは試さない
-    // （同じ検索を2回投げないため）。その場合は Invidious へ進む。
-    if (!raw && primarySource === 'piped' && !pipedTried) {
-      try {
-        const pipedFilters = getPipedFilters();
-        const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
-        if (!resp.ok) throw new Error(`Piped HTTP ${resp.status}`);
-        const pipedData = await resp.json();
-        if (pipedData.error) throw new Error(pipedData.error);
-        raw = pipedData; usedSource = 'piped';
-      } catch (pipedErr) {
-        console.warn('[Search] Piped failed, trying Invidious:', pipedErr);
-        try {
-          raw = await fetchMain(buildApiPath(filters));
-          usedSource = 'invidious';
-        } catch (_) {}
-        if (!raw) throw pipedErr;
-      }
-    } else if (!raw) {
-      try {
-        raw = await fetchMain(buildApiPath(filters));
-        usedSource = 'invidious';
-      } catch (invErr) {
-        console.warn('[Search] Invidious failed, trying Piped:', invErr);
-        if (!pipedTried) {
-          try {
-            const pipedFilters = getPipedFilters();
-            const resp = await fetch(buildPipedApiPath(pipedFilters), { signal: AbortSignal.timeout(12000) });
-            if (resp.ok) {
-              const pipedData = await resp.json();
-              if (!pipedData.error) { raw = pipedData; usedSource = 'piped'; }
-            }
-          } catch (_) {}
-        }
-        if (!raw) throw invErr;
-      }
+    // v1.46: Piped を削除したため、最後のフォールバックは Invidious のみ。
+    // 失敗したら例外が外側の catch に伝わり、エラー表示になる。
+    if (!raw) {
+      raw = await fetchMain(buildApiPath(filters));
+      usedSource = 'invidious';
     }
 
     if (usedSource !== currentSource) switchSourceUI(usedSource);
     setSourceBadge(usedSource);
-
-    if (usedSource === 'piped' && raw.nextpage) {
-      pipedNextpages[currentPage + 1] = raw.nextpage;
-    }
 
     if (usedSource === 'ytapi' && raw.nextpage) {
       ytapiNextpages[currentPage + 1] = raw.nextpage;
@@ -855,9 +778,7 @@ function updatePagination(count) {
   const pageInfo = document.getElementById('pageInfo');
 
   prevBtn.disabled = currentPage <= 1;
-  if (currentSource === 'piped') {
-    nextBtn.disabled = !pipedNextpages[currentPage + 1];
-  } else if (currentSource === 'worker') {
+  if (currentSource === 'worker') {
     nextBtn.disabled = !workerNextpages[currentPage + 1];
   } else if (currentSource === 'self') {
     nextBtn.disabled = !selfNextpages[currentPage + 1];
@@ -942,11 +863,6 @@ function bindEvents() {
   filterSelects.forEach(id => {
     document.getElementById(id).addEventListener('change', () => doSearch(true));
   });
-
-  const pipedFilterSel = document.getElementById('pipedFilterSelect');
-  if (pipedFilterSel) {
-    pipedFilterSel.addEventListener('change', () => doSearch(true));
-  }
 
   // v1.66: アニメプリセット。入力が空なら定型クエリで検索し、
   // 入力があれば「アニメ 公式」を付けて公式動画に絞る。

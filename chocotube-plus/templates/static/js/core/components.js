@@ -419,9 +419,6 @@ async function withRetryOrReload(videoId, fn, {
       sessionStorage.removeItem(reloadKey);
       return result;
     } catch (e) {
-      // 埋め込みモードで再生できているなら、ストリーム側の失敗で
-      // リトライや強制リロードを繰り返す意味はないので即座に諦める
-      if (typeof isExternalEmbedModeActive === 'function' && isExternalEmbedModeActive()) throw e;
       attempt++;
       if (attempt >= maxAttemptsBeforeReload) {
         const reloadCount = parseInt(sessionStorage.getItem(reloadKey) || '0', 10);

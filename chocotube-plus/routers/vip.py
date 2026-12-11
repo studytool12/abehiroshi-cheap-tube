@@ -193,6 +193,26 @@ async def _role_of(request: Request) -> str | None:
     return None
 
 
+async def _tier_of(request: Request) -> str:
+    """制限適用のためのティアを返す。"owner" / "premium" / "vip" / "general"。
+    _role_of と違い、個人プレミアム（レベル2）を "vip" に潰さず区別する
+    （画質上限・視聴上限・経路選択の可否がレベルで違うため）。
+    判定順は _role_of と同じ：共有 owner → 共有 VIP → 個人ユーザー。
+    共有 VIP は VIP レベル相当（routers.users の確定仕様）。"""
+    owner_token = request.cookies.get(OWNER_COOKIE_NAME)
+    if owner_token and await _worker_verify(owner_token) == "owner":
+        return "owner"
+    vip_token = request.cookies.get(VIP_COOKIE_NAME)
+    if vip_token and await _worker_verify(vip_token) in ("vip", "owner"):
+        return "vip"
+    from routers.users import current_user, tier_for_level
+
+    user = await current_user(request)
+    if user is not None:
+        return tier_for_level(user.get("level"))
+    return "general"
+
+
 async def is_vip(request: Request) -> bool:
     """VIP 専用ルートから呼ぶ。VIP または owner なら True。"""
     return await _role_of(request) is not None

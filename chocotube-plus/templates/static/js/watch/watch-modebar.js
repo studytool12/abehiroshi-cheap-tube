@@ -1,11 +1,9 @@
 function initModeBar(videoId) {
   const player = document.getElementById('videoPlayer');
-  const nocookiePlayer = document.getElementById('nocookiePlayer');
   const errorEl = document.getElementById('playerError');
   const errorMsg = document.getElementById('playerErrorMsg');
   const reloadBtn = document.getElementById('reloadBtn');
   const modeStream = document.getElementById('modeStream');
-  const modeNocookie = document.getElementById('modeNocookie');
   const modeHQ = document.getElementById('modeHQ');
 
   // Custom stream source dropdown
@@ -103,10 +101,6 @@ function initModeBar(videoId) {
       if (vw) vw.setAttribute('hidden', '');
       if (aw) aw.setAttribute('hidden', '');
     }
-    // v1.41: 埋め込みモード（none）では自前の操作バーが隠れるため、
-    // 専用の全画面ボタン（iframeFsBtn）を出す。サマリー行も更新する。
-    const _pw = document.getElementById('playerWrap');
-    if (_pw) _pw.classList.toggle('iframe-mode', mode === 'none');
     if (typeof updateStreamSummary === 'function') setTimeout(updateStreamSummary, 500);
   }
 
@@ -121,19 +115,7 @@ function initModeBar(videoId) {
     stopIframeTracking();
     if (hqActive) teardownHQ();
     modeStream.classList.add('active');
-    modeNocookie.classList.remove('active');
     modeHQ.classList.remove('active');
-    const _mEdu = document.getElementById('modeEdu');
-    if (_mEdu) _mEdu.classList.remove('active');
-    const _mPiped = document.getElementById('modePiped');
-    if (_mPiped) _mPiped.classList.remove('active');
-    _pipedHideBar();
-    const _ep = document.getElementById('eduPlayer');
-    if (_ep) { _ep.setAttribute('hidden', ''); _ep.src = 'about:blank'; }
-    const _eb = document.getElementById('eduBar');
-    if (_eb) _eb.setAttribute('hidden', '');
-    nocookiePlayer.setAttribute('hidden', '');
-    nocookiePlayer.src = 'about:blank';
     errorEl.hidden = true;
     reloadBtn.hidden = true;
     document.getElementById('vctrls').classList.add('vctrls-show');
@@ -180,18 +162,6 @@ function initModeBar(videoId) {
     }
     modeHQ.classList.add('active');
     modeStream.classList.remove('active');
-    modeNocookie.classList.remove('active');
-    const _mEdu2 = document.getElementById('modeEdu');
-    if (_mEdu2) _mEdu2.classList.remove('active');
-    const _mPiped2 = document.getElementById('modePiped');
-    if (_mPiped2) _mPiped2.classList.remove('active');
-    _pipedHideBar();
-    const _ep2 = document.getElementById('eduPlayer');
-    if (_ep2) { _ep2.setAttribute('hidden', ''); _ep2.src = 'about:blank'; }
-    const _eb2 = document.getElementById('eduBar');
-    if (_eb2) _eb2.setAttribute('hidden', '');
-    nocookiePlayer.setAttribute('hidden', '');
-    nocookiePlayer.src = 'about:blank';
     errorEl.hidden = true;
     reloadBtn.hidden = true;
     document.getElementById('streamAltBtn').setAttribute('hidden', '');
@@ -214,196 +184,18 @@ function initModeBar(videoId) {
     }
   });
 
-  modeNocookie.addEventListener('click', () => {
-    if (modeNocookie.classList.contains('active')) return;
-    savePreferredMode('nocookie');
-    const ct = getEstimatedCurrentTime();
-    stopIframeTracking();
-    if (hqActive) teardownHQ();
-    modeNocookie.classList.add('active');
-    modeStream.classList.remove('active');
-    modeHQ.classList.remove('active');
-    const _mEdu3 = document.getElementById('modeEdu');
-    if (_mEdu3) _mEdu3.classList.remove('active');
-    const _mPiped3 = document.getElementById('modePiped');
-    if (_mPiped3) _mPiped3.classList.remove('active');
-    _pipedHideBar();
-    const _ep3 = document.getElementById('eduPlayer');
-    if (_ep3) { _ep3.setAttribute('hidden', ''); _ep3.src = 'about:blank'; }
-    const _eb3 = document.getElementById('eduBar');
-    if (_eb3) _eb3.setAttribute('hidden', '');
-    player.pause();
-    player.setAttribute('hidden', '');
-    document.getElementById('playerSkeleton').hidden = true;
-    errorEl.hidden = true;
-    reloadBtn.hidden = true;
-    document.getElementById('streamAltBtn').setAttribute('hidden', '');
-    document.getElementById('qualityBar').setAttribute('hidden', '');
-    document.getElementById('vctrls').classList.remove('vctrls-show');
-    setOverlayQualMode('none');
-    const _zbNC = document.getElementById('zernioBar');
-    if (_zbNC) _zbNC.setAttribute('hidden', '');
-    const _zqbNC = document.getElementById('zernioQualBar');
-    if (_zqbNC) _zqbNC.setAttribute('hidden', '');
-    const _ncStart = ct > 1 ? `&start=${Math.floor(ct)}` : '';
-    const _ncPlay  = ct > 1 || getSettings().autoplay ? 1 : 0;
-    const _ncStartSec = ct > 1 ? ct : 0;
-    const _ncLoop = (!listParam && getSettings().loop) ? `&loop=1&playlist=${videoId}` : '';
-    nocookiePlayer.src = `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=${_ncPlay}${_ncStart}&enablejsapi=1${_ncLoop}`;
-    nocookiePlayer.removeAttribute('hidden');
-    startIframeTracking(nocookiePlayer, _ncStartSec);
-  });
-
-  // ── Edu mode ──
-  const modeEdu     = document.getElementById('modeEdu');
-  const eduPlayer   = document.getElementById('eduPlayer');
-  const eduBar      = document.getElementById('eduBar');
-  const eduSelect   = document.getElementById('eduParamSelect');
-  const eduStatus   = document.getElementById('eduStatus');
-
-  let eduParams = [];
-
-  async function fetchEduParams() {
-    try {
-      const res = await fetch('/api/edu-params');
-      const data = await res.json();
-      if (!Array.isArray(data)) throw new Error('invalid');
-      eduParams = data;
-      if (eduSelect) {
-        eduSelect.innerHTML = '';
-        eduParams.forEach((p, i) => {
-          const opt = document.createElement('option');
-          opt.value = i;
-          opt.textContent = p.label;
-          eduSelect.appendChild(opt);
-        });
-        eduSelect.selectedIndex = 0;
-      }
-    } catch (e) {
-      if (eduStatus) { eduStatus.textContent = 'パラメータ取得失敗'; eduStatus.className = 'pc-alt-status stream-alt-fail'; }
-    }
-  }
-
-  fetchEduParams();
-
-  function getEduSrc(startSec = 0) {
-    const idx = eduSelect ? parseInt(eduSelect.value, 10) : 0;
-    let param = (eduParams[idx] && eduParams[idx].value) ? eduParams[idx].value : '?autoplay=1';
-
-    // postMessage が機能するように競合・干渉するパラメータを除去する
-    // origin= はドメインをロックして postMessage をブロックするため必ず除去
-    param = param
-      .replace(/([?&])enablejsapi=[^&]*/g, '')
-      .replace(/([?&])origin=[^&]*/g, '')
-      .replace(/([?&])autoplay=[^&]*/g, '')
-      .replace(/([?&])loop=[^&]*/g, '')
-      .replace(/([?&])playlist=[^&]*/g, '')
-      .replace(/([?&])start=[^&]*/g, '')
-      .replace(/\?&/g, '?')
-      .replace(/&&+/g, '&')
-      .replace(/[?&]$/, '');
-
-    // ?が消えて &パラメータだけ残った場合、先頭の & を ? に変換
-    if (!param.includes('?') && param.includes('&')) {
-      param = param.replace('&', '?');
-    }
-
-    const shouldPlay = startSec > 0 || getSettings().autoplay;
-    const autoplayVal = shouldPlay ? '1' : '0';
-    const sep = param.includes('?') ? '&' : '?';
-    const muteParam = params.get('muted') === '1' ? '&mute=1' : '';
-    const startParam = startSec > 0 ? `&start=${Math.floor(startSec)}` : '';
-    const loopParam = (!listParam && getSettings().loop) ? `&loop=1&playlist=${videoId}` : '';
-
-    return `https://www.youtubeeducation.com/embed/${videoId}${param}${sep}autoplay=${autoplayVal}&enablejsapi=1${muteParam}${startParam}${loopParam}`;
-  }
-
-  function activateEdu() {
-    savePreferredMode('edu');
-    const ct = getEstimatedCurrentTime();
-    stopIframeTracking();
-    if (hqActive) teardownHQ();
-    modeEdu.classList.add('active');
-    modeStream.classList.remove('active');
-    modeHQ.classList.remove('active');
-    modeNocookie.classList.remove('active');
-    const _mPiped4 = document.getElementById('modePiped');
-    if (_mPiped4) _mPiped4.classList.remove('active');
-    _pipedHideBar();
-    player.pause();
-    player.setAttribute('hidden', '');
-    document.getElementById('playerSkeleton').hidden = true;
-    nocookiePlayer.setAttribute('hidden', '');
-    nocookiePlayer.src = 'about:blank';
-    errorEl.hidden = true;
-    reloadBtn.hidden = true;
-    document.getElementById('streamAltBtn').setAttribute('hidden', '');
-    document.getElementById('qualityBar').setAttribute('hidden', '');
-    document.getElementById('hqBar').setAttribute('hidden', '');
-    const _zbEdu = document.getElementById('zernioBar');
-    if (_zbEdu) _zbEdu.setAttribute('hidden', '');
-    const _zqbEdu = document.getElementById('zernioQualBar');
-    if (_zqbEdu) _zqbEdu.setAttribute('hidden', '');
-    if (eduBar) eduBar.removeAttribute('hidden');
-    document.getElementById('vctrls').classList.remove('vctrls-show');
-    setOverlayQualMode('none');
-    if (eduPlayer) {
-      const eduStartSec = ct > 1 ? ct : 0;
-      eduPlayer.src = getEduSrc(eduStartSec);
-      eduPlayer.removeAttribute('hidden');
-      startIframeTracking(eduPlayer, eduStartSec);
-    }
-  }
-
-  if (modeEdu) modeEdu.addEventListener('click', () => {
-    if (modeEdu.classList.contains('active')) return;
-    activateEdu();
-  });
-
-  if (eduSelect) eduSelect.addEventListener('change', () => {
-    if (modeEdu && modeEdu.classList.contains('active') && eduPlayer) {
-      const ct = getEstimatedCurrentTime();
-      stopIframeTracking();
-      const eduStartSec = ct > 1 ? ct : 0;
-      eduPlayer.src = getEduSrc(eduStartSec);
-      startIframeTracking(eduPlayer, eduStartSec);
-    }
-  });
-
   const modeParam = params.get('mode');
   const _savedMode = (() => { try { return localStorage.getItem('chocotube_preferred_mode') || ''; } catch { return ''; } })();
   const _targetMode = modeParam || _savedMode;
 
-  if (_targetMode === 'nocookie') {
-    setTimeout(() => modeNocookie.click(), 0);
-  } else if (_targetMode === 'edu' && modeEdu) {
-    setTimeout(() => modeEdu.click(), 0);
-  } else if (_targetMode === 'hq') {
+  // v1.46 経路再設計：nocookie / edu / piped モードは削除した。
+  // 保存済みの旧モード指定は無視し、通常（ストリーム）で開始する。
+  if (_targetMode === 'hq') {
     // HQ ボタンはデータ読み込み後に有効化されるため、initHQMode() 側で処理する
     window._pendingHQMode = true;
   }
 
-  // ループトグル時に iframe を再読み込みするためのグローバルフック
-  window._reloadEmbedForLoop = function(loopEnabled) {
-    const ct = getEstimatedCurrentTime();
-    if (isPlaybackModeActive('modeNocookie')) {
-      stopIframeTracking();
-      const _ncStart = ct > 1 ? `&start=${Math.floor(ct)}` : '';
-      const _ncLoop = loopEnabled ? `&loop=1&playlist=${videoId}` : '';
-      nocookiePlayer.src = `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1${_ncStart}&enablejsapi=1${_ncLoop}`;
-      nocookiePlayer.removeAttribute('hidden');
-      startIframeTracking(nocookiePlayer, ct > 1 ? ct : 0);
-    } else if (eduPlayer && isPlaybackModeActive('modeEdu')) {
-      stopIframeTracking();
-      const eduStartSec = ct > 1 ? ct : 0;
-      eduPlayer.src = getEduSrc(eduStartSec);
-      eduPlayer.removeAttribute('hidden');
-      startIframeTracking(eduPlayer, eduStartSec);
-    }
-  };
-
   initZernioBar(videoId);
-  initPipedMode(videoId);
 }
 
 function initZernioBar(videoId) {
@@ -789,192 +581,3 @@ function switchVideoTrack(url, container) {
   }
   if (typeof updateStreamSummary === 'function') updateStreamSummary();
 }
-
-// ── Piped mode ────────────────────────────────────────────────────────────────
-
-function _pipedHideBar() {
-  const pb = document.getElementById('pipedBar');
-  if (pb) pb.setAttribute('hidden', '');
-}
-
-function _pipedGetCachedRemaining() {
-  try {
-    const raw = localStorage.getItem('chocotube_piped_remaining');
-    if (!raw) return null;
-    const obj = JSON.parse(raw);
-    const today = new Date().toISOString().slice(0, 10);
-    if (obj.date === today) return obj.remaining;
-  } catch {}
-  return null;
-}
-function _pipedSaveCachedRemaining(remaining) {
-  try {
-    const today = new Date().toISOString().slice(0, 10);
-    localStorage.setItem('chocotube_piped_remaining', JSON.stringify({ date: today, remaining }));
-  } catch {}
-}
-
-function initPipedMode(videoId) {
-  const modePiped           = document.getElementById('modePiped');
-  const pipedBar            = document.getElementById('pipedBar');
-  const pipedConfirmOverlay = document.getElementById('pipedConfirmOverlay');
-  const pipedYesBtn         = document.getElementById('pipedYesBtn');
-  const pipedNoBtn          = document.getElementById('pipedNoBtn');
-  const pipedStatus         = document.getElementById('pipedStatus');
-  const player         = document.getElementById('videoPlayer');
-  const errorEl        = document.getElementById('playerError');
-  const errorMsg       = document.getElementById('playerErrorMsg');
-  const reloadBtn      = document.getElementById('reloadBtn');
-  const nocookiePlayer = document.getElementById('nocookiePlayer');
-  if (!modePiped) return;
-
-  let _loading = false;
-
-  // 他プレイヤー・バーを非表示にする
-  function _hideOthers() {
-    ['qualityBar','hqBar','eduBar','zernioBar','zernioQualBar',
-     'audioTrackBar','videoTrackBar','streamAltBtn'].forEach(id => {
-      const el = document.getElementById(id);
-      if (el) el.setAttribute('hidden', '');
-    });
-    if (nocookiePlayer) { nocookiePlayer.setAttribute('hidden', ''); nocookiePlayer.src = 'about:blank'; }
-    const ep = document.getElementById('eduPlayer');
-    if (ep) { ep.setAttribute('hidden', ''); ep.src = 'about:blank'; }
-    const ps = document.getElementById('playerSkeleton');
-    if (ps) ps.hidden = true;
-    if (errorEl) errorEl.hidden = true;
-    if (reloadBtn) reloadBtn.hidden = true;
-  }
-
-  // モード共通セットアップ（ボタン状態・他プレイヤー非表示・オーバーレイ）
-  function _setupModeUI() {
-    try { localStorage.setItem('chocotube_preferred_mode', 'piped'); } catch {}
-    stopIframeTracking();
-    if (typeof hqActive !== 'undefined' && hqActive && typeof teardownHQ === 'function') teardownHQ();
-    modePiped.classList.add('active');
-    document.querySelectorAll('.pc-mode-btn').forEach(b => { if (b !== modePiped) b.classList.remove('active'); });
-    _hideOthers();
-    if (player) { player.pause(); player.setAttribute('hidden', ''); }
-    const vc = document.getElementById('vctrls');
-    if (vc) vc.classList.add('vctrls-show');
-    if (typeof setOverlayQualMode === 'function') setOverlayQualMode('stream');
-  }
-
-  // ステータス表示（オーバーレイを隠してステータスを出す）
-  function _showStatus(text, isError) {
-    if (pipedConfirmOverlay) pipedConfirmOverlay.setAttribute('hidden', '');
-    if (pipedStatus) {
-      pipedStatus.textContent = text;
-      pipedStatus.className = 'pc-alt-status' + (isError ? ' stream-alt-fail' : '');
-      pipedStatus.removeAttribute('hidden');
-    }
-  }
-
-  // ストリームURLをプレイヤーにセットして再生
-  function _playUrl(srcUrl, savedTime) {
-    if (!player) return;
-    if (!modePiped.classList.contains('active')) return;
-    player.src = srcUrl;
-    player.removeAttribute('hidden');
-    if (savedTime > 1) {
-      player.addEventListener('loadedmetadata', () => {
-        player.currentTime = savedTime;
-        player.play().catch(() => {});
-      }, { once: true });
-    } else if (typeof getSettings === 'function' && getSettings().autoplay) {
-      if (typeof tryAutoplay === 'function') tryAutoplay(player, null);
-      else player.play().catch(() => {});
-    } else {
-      player.play().catch(() => {});
-    }
-  }
-
-  // API呼び出し＋再生
-  async function _fetchAndPlay(wantProxy, savedTime) {
-    if (_loading) return;
-    _loading = true;
-    _showStatus('Pipedからストリーム取得中...');
-    try {
-      const res = await fetch(`/api/pipedstream/${encodeURIComponent(videoId)}?want_proxy=${wantProxy}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-
-      const host = (data.instance || '').replace(/^https?:\/\//, '').split('/')[0];
-
-      if (data.mode === 'proxy') {
-        const rem = data.remaining;
-        _pipedSaveCachedRemaining(rem);
-        if (modePiped.classList.contains('active')) {
-          const typeLabel = data.stream_type === 'combined' ? '音付き' : (data.stream_type === 'hls' ? 'HLS' : '映像のみ');
-          _showStatus(`Proxy再生中 (${typeLabel}) — 今日残り${rem}回 / ${host}`);
-          if (typeof setInstanceLabel === 'function') setInstanceLabel(data.instance || 'piped');
-        }
-        _playUrl(data.proxy_url, savedTime);
-
-      } else if (data.mode === 'direct') {
-        if (modePiped.classList.contains('active')) {
-          const typeLabel = data.stream_type === 'combined' ? '音付き' : (data.stream_type === 'hls' ? 'HLS' : '映像のみ');
-          _showStatus(`Direct埋め込み (${typeLabel}) — ${host}`);
-          if (typeof setInstanceLabel === 'function') setInstanceLabel(data.instance || 'piped');
-        }
-        _playUrl(data.url, savedTime);
-
-      } else if (data.mode === 'denied') {
-        _pipedSaveCachedRemaining(0);
-        if (modePiped.classList.contains('active')) {
-          _showStatus(`制限到達: ${data.message}`, true);
-          if (errorEl) errorEl.hidden = false;
-          if (errorMsg) errorMsg.textContent = data.message;
-        }
-      }
-    } catch (e) {
-      if (modePiped.classList.contains('active')) {
-        _showStatus('取得失敗: ' + e.message, true);
-        if (errorEl) errorEl.hidden = false;
-        if (errorMsg) errorMsg.textContent = 'Pipedストリームの取得に失敗しました。';
-      }
-    } finally {
-      _loading = false;
-    }
-  }
-
-  // Pipedボタンクリック → 確認オーバーレイを表示
-  modePiped.addEventListener('click', () => {
-    if (modePiped.classList.contains('active')) return;
-    const savedTime = getEstimatedCurrentTime();
-    _setupModeUI();
-    // pipedBarを表示しオーバーレイを出す
-    if (pipedBar) pipedBar.removeAttribute('hidden');
-    if (pipedStatus) pipedStatus.setAttribute('hidden', '');
-    if (pipedConfirmOverlay) pipedConfirmOverlay.removeAttribute('hidden');
-    // 残り回数が0のときはProxyボタンをdisable
-    const cachedRem = _pipedGetCachedRemaining();
-    const proxyExhausted = cachedRem !== null && cachedRem <= 0;
-    if (pipedYesBtn) {
-      pipedYesBtn.disabled = proxyExhausted;
-      const noteEl = pipedConfirmOverlay ? pipedConfirmOverlay.querySelector('.piped-confirm-limit-note') : null;
-      if (noteEl) noteEl.hidden = !proxyExhausted;
-    }
-    // はい/いいえ のクリックに savedTime を渡す
-    pipedYesBtn._savedTime = savedTime;
-    pipedNoBtn._savedTime = savedTime;
-  });
-
-  // はい → proxy再生
-  if (pipedYesBtn) {
-    pipedYesBtn.addEventListener('click', () => {
-      const savedTime = pipedYesBtn._savedTime || 0;
-      _fetchAndPlay(true, savedTime);
-    });
-  }
-
-  // いいえ → direct埋め込み
-  if (pipedNoBtn) {
-    pipedNoBtn.addEventListener('click', () => {
-      const savedTime = pipedNoBtn._savedTime || 0;
-      _fetchAndPlay(false, savedTime);
-    });
-  }
-}
-

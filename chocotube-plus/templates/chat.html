@@ -296,13 +296,24 @@
     if (stick) messagesEl.scrollTop = messagesEl.scrollHeight;
   }
 
+  var pollFailures = 0;
+
   async function poll() {
     try {
       await fetchMessages();
+      pollFailures = 0;
       setStatus('', false);
     } catch (e) {
       if (e && e.message === 'login_required') {
         setStatus('ログインの有効期限が切れています。再ログインしてください。', true);
+      } else {
+        // 接続系の失敗は無言にせず状態欄に出す。ただし一時的な
+        // ちらつきでうるさくならないよう、初回読み込み前か
+        // 2回連続で失敗したときだけ表示する（回復すれば消える）。
+        pollFailures += 1;
+        if (!started || pollFailures >= 2) {
+          setStatus('接続できませんでした。自動で再試行しています…', true);
+        }
       }
     }
     setTimeout(poll, POLL_MS);

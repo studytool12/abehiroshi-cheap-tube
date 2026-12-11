@@ -110,20 +110,20 @@ function renderSections(videoId, streamData, meta, dlStatus) {
 
   // v1.18 VIP 区別化：一般プランはダウンロード不可。形式一覧は出さずに
   // アップグレード案内を出す（サムネイルは画像のため対象外で残す）。
-  // v1.78：プラン体系は 一般（DL不可）／VIP（1日20回）／プレミアム（1日50回）。
+  // プラン体系は 一般（DL不可）／VIP（1日10回）／プレミアム（1日30回）。
   const canDownload = !dlStatus || dlStatus.role !== 'free';
   if (dlStatus && dlStatus.role === 'free') {
     const box = document.createElement('div');
     box.className = 'dl-upgrade-box';
     box.innerHTML = `
       <div class="dl-upgrade-title">ダウンロードはVIP・プレミアム専用です</div>
-      <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日20回まで、プレミアムなら1日50回までダウンロードできます。</div>
+      <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は144pまでで、視聴は1日5回までです。VIPになると1日10回まで、プレミアムなら1日30回までダウンロードできます。</div>
       <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
     container.appendChild(box);
   } else if (dlStatus && (dlStatus.role === 'vip' || dlStatus.role === 'premium')) {
     const banner = document.createElement('div');
     banner.className = 'dl-limit-banner';
-    banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 20}回まで）`;
+    banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 10}回まで）`;
     container.appendChild(banner);
   } else if (dlStatus && dlStatus.role === 'owner') {
     const banner = document.createElement('div');
@@ -369,36 +369,34 @@ function renderSections(videoId, streamData, meta, dlStatus) {
   }
 }
 
-/* ===== Edu inline player ===== */
+/* ===== Inline player =====
+   v1.46 経路再設計：edu 埋め込みを廃止し、通常のストリーム再生に統一。
+   形式一覧（currentStreamData）があればその音付き形式を使い、無ければ
+   /api/altstream で取得する。 */
 let currentVideoId    = null;
 let currentStreamData = null;
-let eduChoco2Param    = null;
 
-async function fetchEduChoco2() {
-  if (eduChoco2Param !== null) return eduChoco2Param;
-  try {
-    const res = await fetch('https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key2.json');
-    const json = await res.json();
-    eduChoco2Param = json.value || '?autoplay=1';
-  } catch {
-    eduChoco2Param = '?autoplay=1';
-  }
-  return eduChoco2Param;
-}
-
-async function playEduInline(videoId) {
+async function playStreamInline(videoId) {
   const thumbEl  = document.getElementById('dlThumb');
   const overlay  = document.getElementById('dlPlayOverlay');
   const videoEl  = document.getElementById('dlInlineVideo');
-  const iframeEl = document.getElementById('dlInlineIframe');
 
-  const param = await fetchEduChoco2();
+  let data = currentStreamData;
+  if (!data) {
+    try {
+      const r = await fetch(`/api/altstream/${encodeURIComponent(videoId)}`);
+      if (r.ok) data = await r.json();
+    } catch (_e) { /* 失敗時はサムネイル表示のまま */ }
+  }
+  const fs = (data && data.formatStreams) || [];
+  const muxed = fs.find(f => f.url && (f.container || '').toLowerCase() !== 'm3u8')
+    || fs.find(f => f.url);
+  if (!muxed) return;
   thumbEl.setAttribute('hidden', '');
   overlay.style.display = 'none';
-  videoEl.pause();
-  videoEl.setAttribute('hidden', '');
-  iframeEl.src = `https://www.youtubeeducation.com/embed/${videoId}${param}`;
-  iframeEl.removeAttribute('hidden');
+  videoEl.src = muxed.url;
+  videoEl.removeAttribute('hidden');
+  videoEl.play().catch(() => {});
 }
 
 function initThumbPlay(videoId) {
@@ -408,7 +406,7 @@ function initThumbPlay(videoId) {
 
   const handler = (e) => {
     e.stopPropagation();
-    playEduInline(videoId);
+    playStreamInline(videoId);
   };
 
   overlay.onclick = handler;
@@ -578,13 +576,10 @@ async function fetchAndRender(videoId) {
   currentDlMeta = null;
 
   const videoEl  = document.getElementById('dlInlineVideo');
-  const iframeEl = document.getElementById('dlInlineIframe');
   const overlay  = document.getElementById('dlPlayOverlay');
   videoEl.pause();
   videoEl.src = '';
   videoEl.setAttribute('hidden', '');
-  iframeEl.src = '';
-  iframeEl.setAttribute('hidden', '');
   overlay.style.display = '';
 
   const thumbUrl = getThumbnailUrl(videoId);
@@ -594,7 +589,6 @@ async function fetchAndRender(videoId) {
   thumbEl.onload  = () => { thumbEl.classList.add('loaded'); thumbSk.style.display = 'none'; };
   thumbEl.onerror = () => { thumbSk.style.display = 'none'; };
 
-  fetchEduChoco2();
   initThumbPlay(videoId);
 
   // v1.79: ダウンロード権限（/api/dl/status）は動画IDに依存しないため、

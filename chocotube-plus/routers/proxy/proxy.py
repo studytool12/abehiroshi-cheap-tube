@@ -81,7 +81,8 @@ async def proxy_stream(path: str, request: Request):
     # 帯域制限モード（節約）のときは Render 経由の再生中継を VIP・owner だけに
     # 絞る。Free の人は直接のインスタンス経由（altstream）を使う。
     # 中継は動画データを Render 経由で運ぶため、帯域の一番の消費どころ。
-    if await core.get_bandwidth_mode() == "limited" and not await is_vip(request):
+    # v1.46: 手動モードではなく実効モード（自動帯域ガード込み）で判定する。
+    if await core.get_effective_bandwidth_mode() == "limited" and not await is_vip(request):
         return JSONResponse(
             {"error": "bandwidth_limited",
              "message": "帯域制限モードのため、Render 経由の再生は VIP・owner のみです"},

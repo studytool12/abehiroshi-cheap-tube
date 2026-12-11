@@ -43,13 +43,17 @@ body.page-settings .settings-tab {
 
 body.page-settings .settings-tab:hover {
   color: var(--text);
-  background: rgba(139,92,246,0.06);
+  background: rgba(var(--accent-rgb), 0.06);
 }
 
 body.page-settings .settings-tab.active {
   color: var(--accent-bright);
   border-bottom-color: var(--accent-bright);
-  background: rgba(139,92,246,0.07);
+  background: rgba(var(--accent-rgb), 0.07);
+}
+
+body.page-settings .settings-tab[hidden] {
+  display: none;
 }
 
 body.page-settings .settings-tab svg {
@@ -80,8 +84,19 @@ body.page-settings .settings-body {
 body.page-settings .settings-section {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: 14px;
   overflow: hidden;
+}
+
+/* ===== OWNER PANEL（管理タブのグループ分け） ===== */
+body.page-settings #ownerExtraRows {
+  display: flex;
+  flex-direction: column;
+  gap: 1.8rem;
+}
+
+body.page-settings #ownerExtraRows[hidden] {
+  display: none;
 }
 
 body.page-settings .settings-section-title {

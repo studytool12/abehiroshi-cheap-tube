@@ -450,49 +450,33 @@ async def _comp_player_ext(video_id: str):
     """External companions (primary host, then the fallback host).
     Returns the player JSON, or None when not configured / unreachable.
 
-    v1.45 高速安定化：ホストを直列でなく並列に試す。死んだトンネルは
-    「速く失敗」せず応答が返るまで 15 秒以上ぶら下がることが実測で
-    分かっており（Funnel の 502 は約16秒、ngrok のエラー応答は約56秒。
-    アプリ側タイムアウトで打ち切っても1ホスト最悪約29秒）、直列だと
-    2ホスト全滅の判定だけで最悪約58秒かかり、その間ダウンロードも
-    再生も進まなかった。player POST は冪等なので並列化しても意味は
-    変わらず、全滅判定は最速のホスト基準（最悪約29秒）に縮む。
-    最初に成功したホストの結果を採用し、残りはキャンセルする。"""
+    v1.46 経路再設計：v1.45 で入れたホスト並列レースは廃止し、直列
+    フェイルオーバー（プライマリ → フォールバック）に戻した。ユーザー
+    方針で並列実行は bot認証と並列のものだけに限定され、インスタンス
+    取得は自動切替が正となったため。_comp_player_ext_one 自体は1ホスト
+    あたり2回連続失敗で速く見切る（fails>=2 で即 None）ので、死んだ
+    ホストで長くぶら下がることはない。"""
     if not _COMP_EXT_URLS or not _COMP_EXT_SECRET:
         return None
-    if len(_COMP_EXT_URLS) == 1:
-        return await _comp_player_ext_one(_COMP_EXT_URLS[0], video_id)
-    tasks = [asyncio.create_task(_comp_player_ext_one(base_url, video_id)) for base_url in _COMP_EXT_URLS]
-    try:
-        pending = set(tasks)
-        while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for t in done:
-                try:
-                    data = t.result()
-                except Exception:
-                    data = None
-                if data is not None:
-                    return data
-        return None
-    finally:
-        for t in tasks:
-            if not t.done():
-                t.cancel()
+    for base_url in _COMP_EXT_URLS:
+        data = await _comp_player_ext_one(base_url, video_id)
+        if data is not None:
+            return data
+    return None
 
 
 @router.get("/api/companionstream/{video_id}")
 async def _comp0(video_id: str, local: bool = False, request: Request = None):
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    from routers.vip import _role_of
+    from routers.vip import _tier_of
 
-    role = await _role_of(request) if request is not None else None
-    await _free_stream_delay(role)
+    tier = await _tier_of(request) if request is not None else "general"
+    await _free_stream_delay(tier)
     now = time.time()
     hit = _COMP_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
-        return _limit_formats_for_role(hit[1], role, emergency=await is_emergency())
+        return _limit_formats_for_role(hit[1], tier, emergency=await is_emergency())
     # v1.9: ?local=1 でプロセス内 companion（POトークン生成）を強制する。
     # 通常は外部ホスト（ユーザーのPC）が設定済みだとそちら優先で、PCオフ時は
     # 即502になる。プロセス内 companion が Render 上で PO 生成できるかは
@@ -522,7 +506,7 @@ async def _comp0(video_id: str, local: bool = False, request: Request = None):
         return JSONResponse({"error": "no streams"}, status_code=502)
     out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
     _cache_put_capped(_COMP_CACHE, video_id, (now, out), _COMP_CACHE_MAX)
-    return _limit_formats_for_role(out, role, emergency=await is_emergency())
+    return _limit_formats_for_role(out, tier, emergency=await is_emergency())
 
 
 async def _dlstream_server_fallback(video_id: str) -> dict | None:
@@ -531,7 +515,7 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
     ダウンロードページは companion 専用設計だったため、自宅PCが落ちて
     いると形式一覧が一切出なかった（要望「なんかダウンロードできない」
     の主因）。ここでは既存の取得経路だけを再利用して形式一覧を組む：
-      1) 自前 Innertube チェーン（abe Worker player → Vercel → GAS／直結）。
+      1) 自前 Innertube チェーン（abe Worker player → GAS → 直結）。
          _fetch_self_innertube が _ny 正規化済みの googlevideo URL を返す。
       2) abe Worker の videoinfo KV キャッシュ（Invidious 互換形）。
          _fetch_worker_videoinfo。形式一覧とメタデータの両方が入っている。
@@ -541,12 +525,9 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
     付けないためフロントは via=pc を付けず、バイト列が Render を
     通ることはない（帯域原則）。全部失敗したら None。
 
-    v1.45 高速化：videoinfo（Worker の KV キャッシュ参照）は形式取得と
-    並行して先に投げる。従来は経路1の成功後に直列で待っており、形式が
-    取れていてもメタデータ分（最悪12秒）だけ表示が遅れていた。videoinfo
-    は分岐1（メタデータ補完）と分岐2（形式そのもの）の両方で使うため、
-    先行取得しても無駄にならない。分岐3へ落ちた場合だけキャンセルする。"""
-    info_task = asyncio.create_task(_fetch_worker_videoinfo(video_id))
+    v1.46 経路再設計：v1.45 で入れた videoinfo の先行並行取得は廃止し、
+    直列に戻した（並列は bot認証と並列のみ、というユーザー方針）。
+    経路1が成功したときだけメタデータ補完のために videoinfo を引く。"""
     self_out = await _fetch_self_innertube(video_id)
     if self_out and (self_out.get("formatStreams") or self_out.get("adaptiveFormats")):
         out = {
@@ -562,8 +543,7 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
         }
         # メタデータだけ videoinfo（KV キャッシュ）で補う。形式一覧は
         # player 側の新しい署名 URL を優先するため取り込まない。
-        # v1.45: videoinfo は先行取得済み（info_task）の結果を使う。
-        info = await info_task
+        info = await _fetch_worker_videoinfo(video_id)
         if info:
             out["title"] = info.get("title") or out["title"]
             out["author"] = info.get("author") or ""
@@ -575,7 +555,7 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
             out["videoThumbnails"] = info.get("videoThumbnails") or []
             out["storyboards"] = info.get("storyboards") or []
         return out
-    info = await info_task
+    info = await _fetch_worker_videoinfo(video_id)
     if info:
         fs = info.get("formatStreams") or []
         af = info.get("adaptiveFormats") or []
@@ -595,9 +575,6 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
                 "videoThumbnails": info.get("videoThumbnails") or [],
                 "storyboards": info.get("storyboards") or [],
             }
-    # 分岐3では videoinfo は使わない。まだ走っていたら止める。
-    if not info_task.done():
-        info_task.cancel()
     alt_out, _used = await _fetch_alt_invidious(video_id)
     if alt_out and (alt_out.get("formatStreams") or alt_out.get("adaptiveFormats")):
         return {
@@ -616,11 +593,11 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
 
 async def _dlstream_respond(out: dict, request: Request):
     """dlstream の共通の仕上げ：権限ディレイ＋形式制限をかけて返す。"""
-    from routers.vip import _role_of
+    from routers.vip import _tier_of
 
-    role = await _role_of(request)
-    await _free_stream_delay(role)
-    return _limit_formats_for_role(out, role, emergency=await is_emergency())
+    tier = await _tier_of(request)
+    await _free_stream_delay(tier)
+    return _limit_formats_for_role(out, tier, emergency=await is_emergency())
 
 
 @router.get("/api/dlstream/{video_id}")
@@ -684,40 +661,6 @@ async def _dlstream(video_id: str, request: Request):
         out["dlProxyBase"] = _COMP_EXT_URL
         out["dlToken"] = _COMP_EXT_SECRET
     return await _dlstream_respond(out, request)
-
-
-_EDU_PARAMS_URLS = [
-    {"label": "choco-1", "url": "https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key1.json"},
-    {"label": "choco-2", "url": "https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key2.json"},
-    {"label": "choco-3", "url": "https://raw.githubusercontent.com/choco-1515/About-youtube/refs/heads/main/edu/key3.json"},
-]
-_EDU_PARAMS_CACHE: dict = {}
-_EDU_PARAMS_TTL = 30 * 60
-
-
-@router.get("/api/edu-params")
-async def api_edu_params():
-    now = time.time()
-    cached = _EDU_PARAMS_CACHE.get("data")
-    if cached and now - cached["time"] < _EDU_PARAMS_TTL:
-        return JSONResponse(cached["json"])
-    try:
-        client = await get_client()
-        responses = await asyncio.gather(
-            *[client.get(e["url"], timeout=8) for e in _EDU_PARAMS_URLS],
-            return_exceptions=True,
-        )
-        result = []
-        for i, r in enumerate(responses):
-            if isinstance(r, Exception) or not r.is_success:
-                result.append({"label": _EDU_PARAMS_URLS[i]["label"], "value": ""})
-            else:
-                data = r.json()
-                result.append({"label": _EDU_PARAMS_URLS[i]["label"], "value": data.get("value", "")})
-        _EDU_PARAMS_CACHE["data"] = {"json": result, "time": now}
-        return JSONResponse(result)
-    except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=502)
 
 
 # ── Transcript endpoints ──────────────────────────────────────────────────────
@@ -813,125 +756,6 @@ async def transcript_translate(video_id: str, lang: str = "en", target: str = "j
         return JSONResponse({"error": str(e)}, status_code=502)
 
 
-# ── Piped video info ──────────────────────────────────────────────────────────
-
-def _piped_date_to_relative(date_str: str) -> str:
-    try:
-        dt = datetime.date.fromisoformat(date_str[:10])
-        today = datetime.date.today()
-        days = (today - dt).days
-        if days < 0:
-            return date_str
-        if days == 0:
-            return "今日"
-        if days < 30:
-            return f"{days} 日前"
-        if days < 365:
-            months = days // 30
-            return f"{months} ヶ月前"
-        years = days // 365
-        return f"{years} 年前"
-    except Exception:
-        return date_str
-
-
-def _format_sub_count(count: int) -> str:
-    if not count:
-        return ""
-    if count >= 1_000_000:
-        return f"{count / 1_000_000:.1f}M"
-    if count >= 1_000:
-        return f"{round(count / 1_000)}K"
-    return str(count)
-
-
-def _piped_to_invidious(piped: dict) -> dict:
-    uploader_url = piped.get("uploaderUrl", "")
-    author_id = ""
-    if "/channel/" in uploader_url:
-        author_id = uploader_url.split("/channel/")[-1].strip("/")
-    elif uploader_url.startswith("/@"):
-        author_id = uploader_url[1:]
-    elif uploader_url.startswith("/c/"):
-        author_id = uploader_url[3:]
-
-    upload_date = piped.get("uploadDate", "")
-    published_text = _piped_date_to_relative(upload_date) if upload_date else ""
-
-    avatar = piped.get("uploaderAvatar", "")
-    author_thumbnails = [{"url": avatar, "width": 48, "height": 48}] if avatar else []
-
-    thumb_url = piped.get("thumbnailUrl", "")
-    video_thumbnails = [
-        {"quality": "maxresdefault", "url": thumb_url, "width": 1280, "height": 720},
-    ] if thumb_url else []
-
-    related_videos = []
-    for s in (piped.get("relatedStreams") or []):
-        if s.get("type") != "stream":
-            continue
-        vid_url = s.get("url", "")
-        vid_id = ""
-        if "?v=" in vid_url:
-            vid_id = vid_url.split("?v=")[-1].split("&")[0]
-        if not vid_id:
-            continue
-        up_url = s.get("uploaderUrl", "")
-        aut_id = ""
-        if "/channel/" in up_url:
-            aut_id = up_url.split("/channel/")[-1].strip("/")
-        s_thumb = s.get("thumbnail", "")
-        related_videos.append({
-            "videoId": vid_id,
-            "title": s.get("title", ""),
-            "author": s.get("uploaderName", ""),
-            "authorId": aut_id,
-            "lengthSeconds": s.get("duration", 0) or 0,
-            "viewCount": s.get("views", 0) or 0,
-            "publishedText": s.get("uploadedDate") or "",
-            "videoThumbnails": [{"quality": "hq", "url": s_thumb}] if s_thumb else [],
-        })
-
-    sub_count = piped.get("uploaderSubscriberCount") or 0
-
-    return {
-        "title": piped.get("title", ""),
-        "author": piped.get("uploader", "") or "",
-        "authorId": author_id,
-        "viewCount": piped.get("views", 0) or 0,
-        "likeCount": piped.get("likes", 0) or 0,
-        "publishedText": published_text,
-        "description": "",
-        "descriptionHtml": piped.get("description", ""),
-        "lengthSeconds": piped.get("duration", 0) or 0,
-        "subCount": sub_count,
-        "subCountText": _format_sub_count(sub_count),
-        "authorVerified": piped.get("uploaderVerified", False),
-        "authorThumbnails": author_thumbnails,
-        "videoThumbnails": video_thumbnails,
-        "recommendedVideos": related_videos,
-        "_source": "piped",
-    }
-
-
-async def _fetch_piped_info(video_id: str) -> dict | None:
-    # v1.45 高速化：共有クライアントを使う（理由は _fetch_via_worker と同じ）。
-    cl = await get_client()
-    for instance in _PIPED_INSTANCES:
-        try:
-            r = await cl.get(f"{instance}/streams/{video_id}", timeout=httpx.Timeout(12.0))
-            r.raise_for_status()
-            data = r.json()
-            if isinstance(data, dict) and data.get("error"):
-                continue
-            if not data.get("title"):
-                continue
-            return _piped_to_invidious(data)
-        except Exception:
-            continue
-    return None
-
-
 async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
     """Worker API から動画情報を取得する。失敗時は None を返す。
     v1.64 修正：従来は存在しない `/api/v1/videos/:id` を呼んでいたため
@@ -993,34 +817,19 @@ async def api_video_info(video_id: str, nocache: bool = False):
             except Exception:
                 return None
 
-        inv_task = asyncio.create_task(_inv())
-        piped_task = asyncio.create_task(_fetch_piped_info(video_id))
-
-        pending: set = {inv_task, piped_task}
-        result = None
-
-        while pending and result is None:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                try:
-                    r = task.result()
-                    if r is not None:
-                        result = r
-                        break
-                except Exception:
-                    pass
-
-        for task in pending:
-            task.cancel()
+        # v1.46 経路再設計：Piped を削除し、Invidious との並列レースも
+        # 廃止。Invidious（proxy_parallel は内部で自動切替）→ 失敗したら
+        # Worker API、の直列フェイルオーバーにした。
+        result = await _inv()
 
         if result is None:
-            # Invidious / Piped の両方が失敗した場合のみ Worker API を試す
+            # Invidious が失敗した場合のみ Worker API を試す
             result = await _fetch_worker_videoinfo(video_id)
 
         if result is not None:
             is_error = isinstance(result, dict) and result.get("error")
             if is_error:
-                # B8修正: Invidious/Piped が返したエラーボディを HTTP 200 で
+                # B8修正: Invidious が返したエラーボディを HTTP 200 で
                 # 返さない。502 にして待機中のリクエストにも例外を伝える
                 # （待機側は再取得へフォールバックする）。
                 if not fut.done():
@@ -1067,173 +876,16 @@ async def api_video_info(video_id: str, nocache: bool = False):
             _videoinfo_inflight.pop(video_id, None)
 
 
-# ── Piped stream ───────────────────────────────────────────────────────────────
-
-# v1.6: 2026-12-07に生存確認済みの2件のみ。wireway.ch / winscloud.net は
-# 未確認のため除外。順番は private.coffee → ducks.party。
-# v1.7（2026-12-07 23:50 JST 再確認）: 両件ともサンプル動画では 200 だが
-# 他の動画では HTTP 500「ANDROID player response is not valid」が多く、
-# ほぼ半死状態。一部動画では今も取得できるためフォールバックとして残す。
-# wireway.ch は 404、winscloud.net は同じ 500 エラーのため追加しない。
-_PIPED_INSTANCES = [
-    "https://api.piped.private.coffee",
-    "https://pipedapi.ducks.party",
-]
-_PIPED_DAILY_PROXY_LIMIT = 2
-_piped_daily: dict = {"date": "", "ips": {}}
-_piped_lock = asyncio.Lock()
-
-
-def _piped_reset_if_new_day() -> None:
-    today = datetime.date.today().isoformat()
-    if _piped_daily["date"] != today:
-        _piped_daily["date"] = today
-        _piped_daily["ips"] = {}
-
-
-async def _fetch_piped_streams(video_id: str) -> dict | None:
-    """
-    Piped API の複数インスタンスを順に試し、利用可能なストリーム情報を返す。
-
-    優先順位:
-      1. videoStreams の videoOnly=false MP4（LBRY等 — 音付き）
-      2. videoStreams の videoOnly=false 任意形式（音付き）
-      3. hls フィールドのHLS URL（音付き、ブラウザ依存）
-      4. videoStreams の 360p videoOnly=true（映像のみ、フォールバック）
-    """
-    for instance in _PIPED_INSTANCES:
-        try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(12.0), follow_redirects=True
-            ) as cl:
-                r = await cl.get(f"{instance}/streams/{video_id}")
-                r.raise_for_status()
-                data = r.json()
-                if isinstance(data, dict) and data.get("error"):
-                    continue
-
-                video_streams = data.get("videoStreams", [])
-                hls_url: str | None = data.get("hls") or None
-
-                # 1) 音付き MP4 / MPEG_4（LBRY・通常配信など）
-                combined_url: str | None = None
-                for s in video_streams:
-                    fmt = s.get("format", "").upper()
-                    if not s.get("videoOnly", True) and fmt in ("MP4", "MPEG_4", "MPEG4"):
-                        combined_url = s["url"]
-                        break
-                # 2) 音付き 任意形式（HLS 除く）
-                if not combined_url:
-                    for s in video_streams:
-                        fmt = s.get("format", "").upper()
-                        if not s.get("videoOnly", True) and fmt not in ("HLS", ""):
-                            combined_url = s["url"]
-                            break
-                # 3) audioStreams が空でも videoOnly=false なら音付きとして扱う
-                if not combined_url and not data.get("audioStreams"):
-                    for s in video_streams:
-                        if not s.get("videoOnly", True):
-                            combined_url = s["url"]
-                            break
-
-                # 3) 360p 映像のみフォールバック
-                fallback_url: str | None = None
-                for s in video_streams:
-                    if "360" in str(s.get("quality", "")) and s.get("videoOnly", True):
-                        fallback_url = s["url"]
-                        break
-
-                if not combined_url and not hls_url and not fallback_url:
-                    continue
-
-                return {
-                    "combined_url": combined_url,
-                    "hls_url": hls_url,
-                    "fallback_url": fallback_url,
-                    "instance": instance,
-                }
-        except Exception:
-            continue
-    return None
-
-
-@router.get("/api/pipedstream/{video_id}")
-async def api_piped_stream(video_id: str, want_proxy: bool = True, request: Request = None):
-    result = await _fetch_piped_streams(video_id)
-    if not result:
-        return JSONResponse(
-            {"error": "Piped APIからストリームURLを取得できませんでした"}, status_code=502
-        )
-
-    instance = result["instance"]
-    # proxy 用: 音付き MP4 > HLS > 映像のみフォールバック
-    proxy_stream_url = result["combined_url"] or result["hls_url"] or result["fallback_url"]
-    # direct 用: 音付き MP4 > HLS > 映像のみフォールバック
-    direct_stream_url = result["combined_url"] or result["hls_url"] or result["fallback_url"]
-    stream_type = (
-        "combined" if result["combined_url"]
-        else ("hls" if result["hls_url"] else "video_only")
-    )
-
-    if want_proxy:
-        if not proxy_stream_url:
-            return JSONResponse(
-                {"error": "プロキシ用ストリームURLが見つかりませんでした"}, status_code=502
-            )
-        fwd = request.headers.get("x-forwarded-for", "") if request else ""
-        client_ip = (fwd.split(",")[0].strip() if fwd else None) or (
-            request.client.host if request and request.client else "unknown"
-        )
-        async with _piped_lock:
-            _piped_reset_if_new_day()
-            count = _piped_daily["ips"].get(client_ip, 0)
-            if count < _PIPED_DAILY_PROXY_LIMIT:
-                _piped_daily["ips"][client_ip] = count + 1
-                remaining = _PIPED_DAILY_PROXY_LIMIT - _piped_daily["ips"][client_ip]
-                return JSONResponse({
-                    "mode": "proxy",
-                    "proxy_url": f"/proxy/piped-stream?url={quote(proxy_stream_url)}",
-                    "instance": instance,
-                    "remaining": remaining,
-                    "stream_type": stream_type,
-                })
-            else:
-                return JSONResponse({
-                    "mode": "denied",
-                    "message": "今日のproxy再生制限（2回）に達しました",
-                    "instance": instance,
-                    "remaining": 0,
-                })
-    else:
-        if not direct_stream_url:
-            return JSONResponse(
-                {"error": "ストリームURLが見つかりませんでした"}, status_code=502
-            )
-        return JSONResponse({
-            "mode": "direct",
-            "url": direct_stream_url,
-            "instance": instance,
-            "stream_type": stream_type,
-        })
-
-
-# ── 代替ストリーム（自前 Innertube → Piped → Invidious のフォールバック） v1.7 ─
+# ── 代替ストリーム（自前 Innertube → Invidious のフォールバック） v1.7 ─
 # 既存の取得元（Companion / Invidious プール / RapidAPI / Zernio / Sia /
-# yt-dlp）が全滅したときの予備。2026-12-07 23:50 JST に再確認した結果、
-# Piped 2件はサンプル動画では 200 を返すが他の動画ではほぼ全滅する
-# （HTTP 500「ANDROID player response is not valid」＝NewPipe 抽出器の
-# 故障。dQw4w9WgXcQ・jNQXAC9IVRw など一部動画では今も取得できる）。
-# そのため v1.7 では自前 Innertube を最優先に追加し、順番は
-# 自前 Innertube → Piped 2件 → Invidious 1件。各10秒タイムアウト。
-# - 自前 Innertube: サーバーから YouTube の player API へ直接 POST
-#   （ANDROID クライアント。/api/selfstream も参照）
-# - Piped: api.piped.private.coffee → pipedapi.ducks.party
+# yt-dlp）が全滅したときの予備。
+# v1.46 経路再設計：Piped を削除したため、順番は
+# 自前 Innertube → Invidious 1件。各10秒タイムアウト。
+# - 自前 Innertube: 選択された単一経路（Cloudflare / GAS / 直結）。
+#   自動時は Cloudflare → GAS → 直結の直列フェイルオーバー
+#   （/api/selfstream も参照）
 # - Invidious: yt.chocolatemoo53.com（API・CORS 公開あり。formatStreams は
 #   空で adaptiveFormats のみ返すため、前端は HQ モードで再生する）
-# 2026-12-08 追記：Piped private.coffee は 500 から復旧し本番でも 200 を
-# 返すようになった。ducks.party は逆に SignInConfirmNotBot
-# （LOGIN_REQUIRED「Sign in to confirm that you're not a bot」）で弾かれる
-# ようになった。順番は変えず private.coffee 優先のまま残す。
 # Worker API（ねむ）は /api/v1/videos で動画情報は返せるが
 # directStreamUrl が空で formatStreams も無いため、ストリーム取得元の
 # フォールバックには組み込めない（動画情報の取得元としては既に利用中）。
@@ -1243,7 +895,7 @@ _ALT_INVIDIOUS_INSTANCES = [
 _ALT_TIMEOUT = 10.0
 _ALT_CACHE: dict = {}
 # v1.45: 120秒→300秒。署名 URL の有効期限（約6時間）に対して十分短く、
-# 同じ動画を開き直したときの再取得（Piped／Invidious への往復）を減らす。
+# 同じ動画を開き直したときの再取得（Invidious への往復）を減らす。
 _ALT_TTL = 300
 _ALT_CACHE_MAX = 200
 
@@ -1261,10 +913,9 @@ _ALT_CACHE_MAX = 200
 # Render 上では PO 生成は実質不可（当初の「このホストでは生成できない」
 # という判断が正しかった）。残るサーバー側の切り札は GAS 中継
 # （GAS_INNERTUBE_URL 設定時に自前取得の経路として使う）。
-# なお現時点でも PCオフ時の読み込みは Piped（private.coffee）と
-# Invidious プールで成立している（altstream・/proxy/stream とも本番で
-# 200 を確認）。直接 YouTube へ行く経路（自前・yt-dlp・companion・
-# RapidAPI・Sia）は本番では全滅。
+# なお PCオフ時の読み込みは Invidious プールと abe Worker 経由の
+# 自前 Innertube で成立している。直接 YouTube へ行く経路（直結・
+# yt-dlp・companion・RapidAPI・Sia）は本番では全滅。
 # v1.8 の改善（Piped＝NewPipe 抽出器と同方式＋α）：
 # - httpx の既定 UA（python-httpx＝bot 丸出し）をやめ、実機の YouTube
 #   Android アプリ相当の UA＋X-YouTube-Client ヘッダを送る。
@@ -1272,7 +923,7 @@ _ALT_CACHE_MAX = 200
 #   リクエスト形にする。ANDROID は 20.10.38→20.09.36 の順に2世代試す。
 # - 失敗理由をログ＋502 の reason に出し、原因特定できるようにした。
 # - タイムアウト／LOGIN_REQUIRED が続いたら 5分間だけ自前取得を休止し、
-#   altstream がすぐ Piped へ行けるようにした（ネガティブキャッシュ）。
+#   altstream がすぐ次の経路へ行けるようにした（ネガティブキャッシュ）。
 #   追加サービスは立てない。帯域対策：結果を 30分キャッシュ（署名 URL の
 #   有効期限 ~6時間より十分短い）。再生自体はブラウザ→googlevideo 直通。
 _SELF_INNERTUBE_KEY = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
@@ -1323,7 +974,9 @@ async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
         # TLS ハンドシェイクからやり直しており、1回あたり 0.1〜0.3 秒の
         # 無駄があった（フォールバックの段数分だけ積み上がる）。
         cl = await get_client()
-        r = await cl.get(f"{WORKER_BASE_URL}/api/yt/player/{video_id}", timeout=httpx.Timeout(12.0))
+        # v1.46: Worker 側の上流リトライ強化（最大3ラウンド・最悪約14.5秒）
+        # に合わせ、タイムアウトを 12秒→16秒に広げた。
+        r = await cl.get(f"{WORKER_BASE_URL}/api/yt/player/{video_id}", timeout=httpx.Timeout(16.0))
         if r.status_code == 200:
             data = r.json()
             ps = data.get("playabilityStatus") or {}
@@ -1342,116 +995,62 @@ async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
     return None
 
 
-async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
-    """Vercel 予備ルートで取得する（v1.43。VERCEL_API_BASE_URL 設定時のみ）。"""
-    global _SELF_LAST_REASON
-    # Worker と同じ /api/yt/player 形を返す
-    # （vercel-edge/api/yt/player/[videoId].js 参照）。
-    try:
-        vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
-        if vercel_base:
-            # v1.45 高速化：_fetch_via_worker と同じく共有クライアントを使う。
-            cl = await get_client()
-            r = await cl.get(f"{vercel_base}/api/yt/player/{video_id}", timeout=httpx.Timeout(12.0))
-            if r.status_code == 200:
-                data = r.json()
-                ps = data.get("playabilityStatus") or {}
-                status = ps.get("status")
-                if status in ("OK", None):
-                    sd = data.get("streamingData") or {}
-                    if sd.get("formats") or sd.get("adaptiveFormats"):
-                        out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-vercel")
-                        if out["formatStreams"] or out["adaptiveFormats"]:
-                            out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-                            _self_cache_put(cache_key, out)
-                            _SELF_LAST_REASON = ""
-                            return out
-    except Exception:
-        pass
-    return None
-
-
-async def _first_success(coros) -> dict | None:
-    """複数の取得コルーチンを並列に走らせ、最初の成功（None でない結果）を
-    返す。全滅したら None。勝者が決まった時点で残りはキャンセルする
-    （api_video_info の Invidious／Piped レースと同じ方式）。
-    対象はいずれも冪等な GET 取得で、結果は同じ形に正規化されるため、
-    どれが勝っても後段の扱いは変わらない。"""
-    tasks = [asyncio.create_task(c) for c in coros]
-    try:
-        pending = set(tasks)
-        while pending:
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            for t in done:
-                try:
-                    r = t.result()
-                except Exception:
-                    r = None
-                if r is not None:
-                    return r
-        return None
-    finally:
-        for t in tasks:
-            if not t.done():
-                t.cancel()
-
-
 async def _fetch_self_innertube(video_id: str, route: str = "auto") -> dict | None:
     """自前 Innertube（ANDROID）でストリーム情報を取得する。v1.8で複数
     クライアント＋実機 UA ヘッダ＋失敗理由の記録を追加。
 
-    v1.71: route で優先経路を選べる（cloudflare／vercel／self の単一選択。
-    再生ページのラジオで指定）。選んだ経路を最初に試し、失敗したら従来の
-    順（Cloudflare → Vercel → GAS／直結）でフォールバックする。
-    route="auto"（未指定）は従来通り。キャッシュは経路ごとに分ける。
+    v1.46 経路再設計：
+    - 経路は単一選択（cloudflare／gas／self）。再生ページのラジオで
+      選んだ経路だけを使う（旧 v1.71 の「選択経路→旧順フォールバック」
+      は廃止）。route="auto"（API の既定・未指定時）は
+      Cloudflare → 直結 → GAS の直列フェイルオーバー。
+    - Vercel 経由は削除した（2026-12-11 実測で 4本中3本が恒常的に
+      no_streaming_data。出口 IP が bot 判定されている疑い）。
+    - GAS は動画依存の not playable があるため最終フォールバック位置。
+    - v1.45 の Cloudflare／Vercel 並列レースは廃止（並列は bot認証と
+      並列のみ、というユーザー方針）。代わりに、全経路が全滅したら
+      3秒空けて1回だけチェーン全体を再試行する（直列）。Worker の
+      未キャッシュ取得は bot 判定の揺れで間欠的に失敗し、時間を置くと
+      成功する実績があるため。
+    キャッシュは経路ごとに分ける。"""
+    out = await _fetch_self_innertube_once(video_id, route)
+    if out:
+        return out
+    await asyncio.sleep(3)
+    return await _fetch_self_innertube_once(video_id, route)
 
-    v1.45 高速安定化：auto のときは Cloudflare と Vercel を直列でなく
-    並列レースにする。従来は Worker がタイムアウト（12秒）まで沈黙すると
-    Vercel の開始自体が12秒遅れ、チェーン全体の最悪時間が膨らんでいた。
-    両方とも自前インフラへの冪等な GET で、返す形も同じため、速い方を
-    採用しても意味は変わらない。両方失敗したときだけ従来通り GAS／直結
-    （_fetch_via_self）へ進む。route を明示した場合はユーザーの選択を
-    尊重し、従来の直列順（選択経路→旧順）を維持する。"""
+
+async def _fetch_self_innertube_once(video_id: str, route: str = "auto") -> dict | None:
+    """_fetch_self_innertube の1回分。選んだ経路だけを使う。"""
     now = time.time()
     cache_key = video_id if route == "auto" else f"{video_id}|{route}"
     hit = _SELF_CACHE.get(cache_key)
     if hit and now - hit[0] < _SELF_TTL:
         return hit[1]
-    if route == "auto":
-        out = await _first_success([
-            _fetch_via_worker(video_id, cache_key),
-            _fetch_via_vercel(video_id, cache_key),
-        ])
-        if out:
-            return out
-        return await _fetch_via_self(video_id, cache_key)
-    order = ["cloudflare", "vercel", "self"]
-    order.remove(route)
-    order.insert(0, route)
-    for name in order:
-        if name == "cloudflare":
-            out = await _fetch_via_worker(video_id, cache_key)
-        elif name == "vercel":
-            out = await _fetch_via_vercel(video_id, cache_key)
-        else:
-            out = await _fetch_via_self(video_id, cache_key)
-        if out:
-            return out
-    return None
+    if route == "cloudflare":
+        return await _fetch_via_worker(video_id, cache_key)
+    if route == "gas":
+        return await _fetch_via_gas(video_id, cache_key)
+    if route == "self":
+        return await _fetch_via_direct(video_id, cache_key)
+    # auto: Cloudflare → 直結（自前） → GAS の直列フェイルオーバー。
+    out = await _fetch_via_worker(video_id, cache_key)
+    if out:
+        return out
+    out = await _fetch_via_direct(video_id, cache_key)
+    if out:
+        return out
+    return await _fetch_via_gas(video_id, cache_key)
 
 
-async def _fetch_via_self(video_id: str, cache_key: str) -> dict | None:
-    """GAS 中継／直結で取得する（従来の self-innertube 本体）。"""
-    global _SELF_LAST_REASON, _SELF_DISABLED_UNTIL
-    if _self_innertube_disabled():
-        _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
-        return None
+async def _fetch_via_gas(video_id: str, cache_key: str) -> dict | None:
+    """GAS 中継だけで取得する（v1.46 で _fetch_via_self から分離）。"""
+    global _SELF_LAST_REASON
     # v1.10: GAS 中継（Google Apps Script の UrlFetchApp から youtubei を叩く。
     # Render から youtubei への直結は接続層で遮断されるが、Google の IP からは
     # 通ると期待できる。Render 環境変数 GAS_INNERTUBE_URL にウェブアプリの
-    # exec URL を設定すると有効になる。未設定なら従来の直結を試す。
-    # GAS が設定済みのときは直結は試さない（Render からは通らないことが確定
-    # 済みのため、待たせない）。GAS の応答は既に _ny 互換の簡易形。
+    # exec URL を設定すると有効になる。未設定なら None。GAS の応答は
+    # 既に _ny 互換の簡易形。
     gas_url = os.environ.get("GAS_INNERTUBE_URL", "").strip().rstrip("/")
     if gas_url:
         try:
@@ -1485,6 +1084,19 @@ async def _fetch_via_self(video_id: str, cache_key: str) -> dict | None:
         except Exception as e:
             _SELF_LAST_REASON = f"gas_error_{type(e).__name__}"
             return None
+    _SELF_LAST_REASON = "gas_not_configured"
+    return None
+
+
+async def _fetch_via_direct(video_id: str, cache_key: str) -> dict | None:
+    """直結（Render から YouTube の player API へ直接 POST）で取得する
+    （v1.46 で _fetch_via_self から分離）。接続層で遮断されることが
+    確定済みのため、タイムアウト／bot 判定が続いたら5分間休止する
+    ネガティブキャッシュ（_SELF_DISABLED_UNTIL）は従来通り。"""
+    global _SELF_LAST_REASON, _SELF_DISABLED_UNTIL
+    if _self_innertube_disabled():
+        _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
+        return None
     last_reason = "unknown"
     # 試行順：youtube.com×20.10.38 → googleapis×20.10.38 → youtube.com×20.09.36
     attempts = [
@@ -1556,88 +1168,35 @@ async def _fetch_via_self(video_id: str, cache_key: str) -> dict | None:
     return None
 
 
+async def _effective_route(request: Request, route: str) -> str:
+    """経路の単一選択はプレミアム限定機能（v1.46 レベル確定仕様）。
+    プレミアム／owner 以外が route を指定しても auto（Cloudflare → 直結
+    → GAS の自動フェイルオーバー）に倒す。UI 側でも無効表示にするが、
+    最終的な担保はここ（サーバー側）で行う。"""
+    if route == "auto":
+        return "auto"
+    from routers.vip import _tier_of
+
+    tier = await _tier_of(request)
+    return route if tier in ("premium", "owner") else "auto"
+
+
 @router.get("/api/selfstream/{video_id}")
 async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     """自前 Innertube だけでストリームを取得する（診断・単体テスト用）。
-    v1.71: ?route=cloudflare|vercel|self で優先経路を指定できる。"""
+    v1.46: ?route=cloudflare|gas|self で単一経路を指定できる。
+    ただし経路の単一選択はプレミアム限定機能で、それ以外は auto に倒す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    if route not in ("auto", "cloudflare", "vercel", "self"):
+    if route not in ("auto", "cloudflare", "gas", "self"):
         route = "auto"
+    route = await _effective_route(request, route)
     out = await _fetch_self_innertube(video_id, route=route)
     if not out:
         return JSONResponse({"error": "self innertube fetch failed", "reason": _SELF_LAST_REASON or "unknown"}, status_code=502)
-    from routers.vip import _role_of
+    from routers.vip import _tier_of
 
-    return JSONResponse(_limit_formats_for_role(out, await _role_of(request), emergency=await is_emergency()), headers={"X-Instance-Used": out.get("_source") or "innertube-self"})
-
-
-def _piped_streams_to_invidious(data: dict) -> dict:
-    """Piped /streams レスポンスを Invidious 互換の形に変換する。"""
-    fs, af = [], []
-    _qo = {'144p': 7, '240p': 6, '360p': 5, '480p': 4, '720p': 3, '1080p': 2, '1440p': 1, '2160p': 0}
-    for s in data.get("videoStreams", []) or []:
-        url = s.get("url") or ""
-        if not url:
-            continue
-        fmt = (s.get("format") or "").upper()
-        mime = s.get("mimeType") or ""
-        quality = str(s.get("quality") or "")
-        h = s.get("height") or 0
-        w = s.get("width") or 0
-        ext = "mp4" if "mp4" in mime.lower() else ("m3u8" if fmt == "HLS" else (mime.split("/")[-1].split(";")[0] or "mp4"))
-        container = "mp4" if fmt in ("MP4", "MPEG_4", "MPEG4") else ("m3u8" if fmt == "HLS" else ext)
-        item = {
-            "url": url,
-            "itag": str(s.get("itag", "")),
-            "type": mime,
-            "quality": quality,
-            "qualityLabel": quality if quality else (f"{h}p" if h else ""),
-            "fps": s.get("fps") or 0,
-            "size": f"{w}x{h}" if w and h else "",
-            "bitrate": str(int(s.get("bitrate") or 0)),
-            "container": container,
-            "encoding": _sc(s.get("codec") or ""),
-        }
-        if fmt == "HLS":
-            item["isHls"] = True
-        if s.get("videoOnly"):
-            af.append(item)
-        else:
-            fs.append(item)
-    for s in data.get("audioStreams", []) or []:
-        url = s.get("url") or ""
-        if not url:
-            continue
-        mime = s.get("mimeType") or ""
-        af.append({
-            "url": url,
-            "itag": str(s.get("itag", "")),
-            "type": mime,
-            "quality": str(s.get("quality") or ""),
-            "qualityLabel": "",
-            "fps": 0,
-            "size": "",
-            "bitrate": str(int(s.get("bitrate") or 0)),
-            "container": "webm" if "webm" in mime else "m4a",
-            "encoding": _sc(s.get("codec") or ""),
-        })
-    if not fs and data.get("hls"):
-        fs.append({
-            "url": data["hls"],
-            "itag": "",
-            "type": "application/x-mpegurl",
-            "quality": "",
-            "qualityLabel": "",
-            "fps": 0,
-            "size": "",
-            "bitrate": "0",
-            "container": "m3u8",
-            "encoding": "",
-            "isHls": True,
-        })
-    fs.sort(key=lambda f: _qo.get(f.get("quality", ""), 9))
-    return {"formatStreams": fs, "adaptiveFormats": af, "_source": "piped-alt"}
+    return JSONResponse(_limit_formats_for_role(out, await _tier_of(request), emergency=await is_emergency()), headers={"X-Instance-Used": out.get("_source") or "innertube-self"})
 
 
 async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
@@ -1668,45 +1227,28 @@ async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
     return None, None
 
 
-async def _fetch_piped_alt_one(inst: str, video_id: str) -> dict | None:
-    """altstream 用に Piped 1件からストリームを取得する（v1.45で分離）。
-    失敗・形式なしは None。共有クライアントを使う。"""
-    try:
-        cl = await get_client()
-        r = await cl.get(f"{inst}/streams/{video_id}", timeout=httpx.Timeout(_ALT_TIMEOUT))
-        r.raise_for_status()
-        data = r.json()
-        if isinstance(data, dict) and data.get("error"):
-            return None
-        out = _piped_streams_to_invidious(data)
-        if not out["formatStreams"] and not out["adaptiveFormats"]:
-            return None
-        out["title"] = data.get("title") or ""
-        out["_invidious_instance"] = inst
-        return out
-    except Exception:
-        return None
-
-
 @router.get("/api/altstream/{video_id}")
 async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
-    """自前 Innertube → Piped → Invidious の順で試す代替ストリーム取得。
+    """自前 Innertube → Invidious の順で試す代替ストリーム取得。
     既存の取得元が失敗したときのフォールバック専用（前端の auto レース
-    から呼ぶ）。v1.7 で自前 Innertube を最優先に追加。"""
+    から呼ぶ）。v1.7 で自前 Innertube を最優先に追加。
+    v1.46: Piped を削除し、自前 Innertube の次は Invidious のみ。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    # v1.71: 再生ページのラジオで選んだ優先経路（cloudflare/vercel/self）
-    if route not in ("auto", "cloudflare", "vercel", "self"):
+    # v1.46: 再生ページのラジオで選んだ単一経路（cloudflare/gas/self）。
+    # ただし単一選択はプレミアム限定機能で、それ以外は auto に倒す。
+    if route not in ("auto", "cloudflare", "gas", "self"):
         route = "auto"
-    from routers.vip import _role_of
+    route = await _effective_route(request, route)
+    from routers.vip import _tier_of
 
-    role = await _role_of(request)
-    await _free_stream_delay(role)
+    tier = await _tier_of(request)
+    await _free_stream_delay(tier)
     now = time.time()
     alt_key = video_id if route == "auto" else f"{video_id}|{route}"
     hit = _ALT_CACHE.get(alt_key)
     if hit and now - hit[0] < _ALT_TTL:
-        return JSONResponse(_limit_formats_for_role(hit[1], role, emergency=await is_emergency()), headers={"X-Instance-Used": hit[2]})
+        return JSONResponse(_limit_formats_for_role(hit[1], tier, emergency=await is_emergency()), headers={"X-Instance-Used": hit[2]})
     # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
     self_out = await _fetch_self_innertube(video_id, route=route)
     if self_out:
@@ -1715,35 +1257,25 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
             _ALT_CACHE.pop(_oldest, None)
         _self_label = self_out.get("_source") or "innertube-self"
         _ALT_CACHE[alt_key] = (now, self_out, _self_label)
-        return JSONResponse(_limit_formats_for_role(self_out, role, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
-    # 1) Piped インスタンスを試す
-    # v1.45 高速化：従来は2件を直列に試しており、1件目がタイムアウト
-    # （10秒）すると2件目の開始がその分遅れていた。両方とも冪等な GET
-    # で結果の形も同じため、並列レースにして速い方を採用する（片方が
-    # 半死状態でも、生きている方の応答時間だけで済む）。
-    piped_out = await _first_success([
-        _fetch_piped_alt_one(inst, video_id) for inst in _PIPED_INSTANCES
-    ])
-    if piped_out:
-        inst = piped_out.get("_invidious_instance") or ""
-        if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
-            _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
-            _ALT_CACHE.pop(_oldest, None)
-        _ALT_CACHE[alt_key] = (now, piped_out, inst)
-        return JSONResponse(_limit_formats_for_role(piped_out, role, emergency=await is_emergency()), headers={"X-Instance-Used": inst})
-    # 2) Invidious（chocolatemoo53）を試す
+        return JSONResponse(_limit_formats_for_role(self_out, tier, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
+    # 1) Invidious（chocolatemoo53）を試す（インスタンスは内部で自動切替）
     out, used = await _fetch_alt_invidious(video_id)
     if out:
         if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
             _ALT_CACHE.pop(_oldest, None)
         _ALT_CACHE[alt_key] = (now, out, used)
-        return JSONResponse(_limit_formats_for_role(out, role, emergency=await is_emergency()), headers={"X-Instance-Used": used})
+        return JSONResponse(_limit_formats_for_role(out, tier, emergency=await is_emergency()), headers={"X-Instance-Used": used})
     return JSONResponse({"error": "no alternative stream source available"}, status_code=502)
 
 
-# v1.18 VIP 区別化（v1.21 で強化）：Free は 360p まで・音声は最低ビットレートのみ。
-_FREE_MAX_HEIGHT = 360
+# レベル別の形式制限（v1.18 VIP 区別化→v1.46 レベル確定仕様）。
+# 仕様の正は routers.users の LEVELS：
+#   一般      ：144p まで・音声は最低ビットレートのみ・通信制限（遅延）あり
+#   VIP       ：720p まで・音質は無制限
+#   プレミアム／owner：無制限
+# 引数の tier は routers.vip._tier_of の値（"general" / "vip" / "premium" /
+# "owner"）。旧来の role 表記（None / "free"）も受け付け、一般に倒す。
 
 
 def _fmt_height(fmt: dict) -> int:
@@ -1757,26 +1289,36 @@ def _fmt_height(fmt: dict) -> int:
     return int(m2.group(1)) if m2 else 0
 
 
-# v1.21: Free はわざと通信を遅くする（ストリーム取得の前に 1.5 秒待つ）。
-# 直接の googlevideo 再生はアプリ側で速度制限できないため、ストリーム情報の
-# 取得を遅らせることで「遅い回線」の体感にする。VIP/owner は待たせない。
-_FREE_STREAM_DELAY_SECONDS = 1.5
+def _tier_spec(tier: str | None) -> dict:
+    """ティア名からレベル仕様（routers.users の LEVELS）を引く。"""
+    from routers.users import spec_for_tier
+
+    return spec_for_tier(tier)
 
 
-async def _free_stream_delay(role: str | None) -> None:
-    if role is None:
-        await asyncio.sleep(_FREE_STREAM_DELAY_SECONDS)
+async def _free_stream_delay(tier: str | None) -> None:
+    """通信制限：レベル仕様の stream_delay_seconds だけストリーム取得の
+    前に待つ。一般は 1.5 秒（v1.21 で free に入れた遅延を一般レベルの
+    属性として明示）、VIP 以上は 0 で待たせない。直接の googlevideo
+    再生はアプリ側で速度制限できないため、取得を遅らせることで
+    「遅い回線」の体感にする。"""
+    delay = _tier_spec(tier).get("stream_delay_seconds") or 0
+    if delay > 0:
+        await asyncio.sleep(delay)
 
 
-def _limit_formats_for_role(data: dict, role: str | None, emergency: bool = False) -> dict:
-    """ストリーム一覧を権限に合わせて絞る。Free だけ制限する。
+def _limit_formats_for_role(data: dict, tier: str | None, emergency: bool = False) -> dict:
+    """ストリーム一覧をレベルに合わせて絞る。
     共有キャッシュを汚さないよう deep copy して返す。
     v1.29: 緊急帯域保護モードのときは全員が最低画質にする（映像は一番低い
     高さの 1 本だけ、音声は最低ビットレートの 1 本だけ。HLS は中で画質が
     変わるため使わない）。"""
     if not isinstance(data, dict):
         return data
-    if role is not None and not emergency:
+    spec = _tier_spec(tier)
+    max_height = spec.get("max_height")
+    audio_lowest_only = bool(spec.get("audio_lowest_only"))
+    if not emergency and max_height is None and not audio_lowest_only:
         return data
     out = copy.deepcopy(data)
     if emergency:
@@ -1810,9 +1352,9 @@ def _limit_formats_for_role(data: dict, role: str | None, emergency: bool = Fals
     kept_fs = []
     for f in out.get("formatStreams") or []:
         if (f.get("container") or "").lower() == "m3u8":
-            continue  # HLS マニフェストは中で画質が変わるため Free では使わない
+            continue  # HLS マニフェストは中で画質が変わるため、上限のあるレベルでは使わない
         h = _fmt_height(f)
-        if h and h > _FREE_MAX_HEIGHT:
+        if max_height is not None and h and h > max_height:
             continue
         kept_fs.append(f)
     out["formatStreams"] = kept_fs
@@ -1825,135 +1367,10 @@ def _limit_formats_for_role(data: dict, role: str | None, emergency: bool = Fals
             audios.append(f)
         else:
             others.append(f)
-    videos = [f for f in videos if not _fmt_height(f) or _fmt_height(f) <= _FREE_MAX_HEIGHT]
-    if audios:
-        # 音声は最低ビットレートの 1 本だけ残す（「音質もよくないやつ」）
+    if max_height is not None:
+        videos = [f for f in videos if not _fmt_height(f) or _fmt_height(f) <= max_height]
+    if audio_lowest_only and audios:
+        # 音声は最低ビットレートの 1 本だけ残す（一般の音質制限）
         audios = [min(audios, key=lambda f: int(f.get("bitrate") or 0))]
     out["adaptiveFormats"] = videos + audios + others
     return out
-
-
-# v1.51：/proxy/piped-stream の1リクエストあたり転送上限（64MB）。
-# HLSセグメントは通常数MBのため十分で、異常な長時間中継を防ぐ。
-_PIPED_STREAM_MAX_BYTES = 64 * 1024 * 1024
-
-
-def _is_piped_proxy_url_allowed(url: str) -> bool:
-    from urllib.parse import urlparse
-
-    parsed = urlparse(url)
-    hostname = parsed.hostname or ""
-    return (
-        hostname.startswith("pipedproxy.")
-        or hostname.startswith("proxy.")
-        or hostname in {"api.piped.private.coffee", "pipedapi.ducks.party", "piped-proxy.ducks.party"}
-        or hostname.endswith(".piped.private.coffee")
-        or hostname == "proxy.piped.private.coffee"
-        or hostname.endswith(".ducks.party")
-        or hostname.endswith(".googlevideo.com")
-        or hostname == "googlevideo.com"
-        or hostname.endswith(".youtube.com")
-        or hostname == "player.odycdn.com"
-        or hostname.endswith(".odycdn.com")
-        or hostname.endswith(".ggpht.com")
-    )
-
-
-def _rewrite_hls_manifest(body: str, base_url: str) -> str:
-    """m3u8 内の相対/絶対URLを自プロキシ経由のURLへ書き換える。"""
-    from urllib.parse import urljoin
-
-    lines = body.splitlines()
-    out_lines: list[str] = []
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            if stripped.startswith("#EXT-X-KEY") or stripped.startswith("#EXT-X-MEDIA"):
-                import re
-
-                def _repl(m: "re.Match") -> str:
-                    orig = m.group(1)
-                    absolute = urljoin(base_url, orig)
-                    return f'URI="/proxy/piped-stream?url={quote(absolute)}"'
-
-                line = re.sub(r'URI="([^"]+)"', _repl, line)
-            out_lines.append(line)
-            continue
-        absolute = urljoin(base_url, stripped)
-        out_lines.append(f"/proxy/piped-stream?url={quote(absolute)}")
-    return "\n".join(out_lines) + "\n"
-
-
-@router.get("/proxy/piped-stream")
-async def proxy_piped_stream(url: str, request: Request):
-    # v1.51：直接取得の可否を調査した結果、中継を残すことにした。
-    # Piped の HLS セグメントは piped-proxy.* / googlevideo.com 等から来るが、
-    # googlevideo は ACAO を返さず、piped-proxy は URL の有効期限が切れると
-    # 500 になるため、ブラウザ（hls.js の XHR）から直接取れる保証がない。
-    # oydcdn だけ ACAO:* を確認。直接化すると Chrome で再生が壊れる恐れが
-    # あるため、中継は残し、代わりに1リクエストの転送量と読取時間に上限を
-    # 付けて Render の帯域を抑える（セグメントは通常数MBのため 64MB で十分）。
-    from fastapi.responses import PlainTextResponse, StreamingResponse
-
-    if not _is_piped_proxy_url_allowed(url):
-        return JSONResponse({"error": "不正なURL"}, status_code=400)
-
-    req_headers: dict[str, str] = {}
-    range_val = request.headers.get("range")
-    if range_val:
-        req_headers["Range"] = range_val
-
-    cl = httpx.AsyncClient(
-        timeout=httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=5.0),
-        follow_redirects=True,
-    )
-    is_manifest = ".m3u8" in url or "/manifest/hls_" in url
-
-    if is_manifest:
-        try:
-            resp = await cl.get(url, headers=req_headers)
-        except Exception as e:
-            await cl.aclose()
-            return JSONResponse({"error": str(e)}, status_code=502)
-        try:
-            content_type = resp.headers.get("content-type", "application/vnd.apple.mpegurl")
-            rewritten = _rewrite_hls_manifest(resp.text, str(resp.url))
-            return PlainTextResponse(
-                rewritten,
-                status_code=resp.status_code,
-                media_type=content_type,
-                headers={"cache-control": "no-cache"},
-            )
-        finally:
-            await cl.aclose()
-
-    try:
-        req = cl.build_request("GET", url, headers=req_headers)
-        resp = await cl.send(req, stream=True)
-    except Exception as e:
-        await cl.aclose()
-        return JSONResponse({"error": str(e)}, status_code=502)
-
-    fwd: dict[str, str] = {}
-    for h in ("content-type", "content-length", "content-range", "accept-ranges", "cache-control"):
-        if h in resp.headers:
-            fwd[h] = resp.headers[h]
-    if "accept-ranges" not in fwd:
-        fwd["accept-ranges"] = "bytes"
-
-    async def _gen():
-        # v1.51：1リクエストの転送量に上限（64MB）。超えたら打ち切る。
-        sent = 0
-        try:
-            async for chunk in resp.aiter_bytes(65536):
-                sent += len(chunk)
-                if sent > _PIPED_STREAM_MAX_BYTES:
-                    break
-                yield chunk
-        finally:
-            await resp.aclose()
-            await cl.aclose()
-
-    return StreamingResponse(_gen(), status_code=resp.status_code, headers=fwd)
-
-

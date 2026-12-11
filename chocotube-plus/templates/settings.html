@@ -34,6 +34,10 @@
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M12 2l2.9 6.26L21.5 9.3l-4.75 4.4L18 20.5 12 17l-6 3.5 1.25-6.8L2.5 9.3l6.6-1.04z"/></svg>
       VIP
     </button>
+    <button class="settings-tab" data-tab="owner" role="tab" aria-selected="false" id="ownerTabBtn" hidden>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      管理
+    </button>
   </div>
 
   <div class="settings-body">
@@ -370,17 +374,6 @@
 
         <div class="settings-row">
           <div class="settings-row-info">
-            <div class="settings-row-label">検索取得ソース順序</div>
-            <div class="settings-row-desc">検索結果を取得するバックエンドの優先順（→ はフォールバック先）</div>
-          </div>
-          <select class="settings-select" id="searchSourceOrderSelect">
-            <option value="inv-piped">Invidious → Piped</option>
-            <option value="piped-inv">Piped → Invidious</option>
-          </select>
-        </div>
-
-        <div class="settings-row">
-          <div class="settings-row-info">
             <div class="settings-row-label">ショートを検索結果に含める</div>
             <div class="settings-row-desc">検索結果にショート動画（縦型・60秒未満）を表示する</div>
           </div>
@@ -493,226 +486,21 @@
           <button class="settings-danger-btn" id="vipDowngradeBtn" type="button">一般に戻る</button>
         </div>
 
-        <div class="settings-row settings-row--col" id="ownerForceLogoutRow" hidden>
-          <div class="settings-row-info">
-            <div class="settings-row-label">一括強制ログアウト（owner専用）</div>
-            <div class="settings-row-desc">ログイン中の全ユーザーを一斉にログアウトさせます。自分もログアウトされるので、もう一度ログインし直してください</div>
-          </div>
-          <div class="wallpaper-custom-row">
-            <button class="settings-danger-btn" id="ownerForceLogoutBtn" type="button">全員をログアウトさせる</button>
-          </div>
-          <div class="settings-row-desc" id="ownerMessage"></div>
-        </div>
 
-        <div id="ownerExtraRows" hidden>
-          <div class="settings-row">
-            <div class="settings-row-info">
-              <div class="settings-row-label">これまでのアクセス数</div>
-              <div class="settings-row-desc">ログインの回数を数えたものです。サーバーを再起動しても消えません</div>
-            </div>
-            <span class="settings-row-label" id="ownerTotalAccessLabel">—</span>
-          </div>
+      </section>
+    </div>
+
+    <!-- ===== 管理タブ（owner専用・ownerのときだけタブを表示） ===== -->
+    <div class="settings-tab-panel" data-panel="owner">
+      <div id="ownerExtraRows" hidden>
+
+        <section class="settings-section">
+          <div class="settings-section-title">ユーザー管理</div>
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
-              <div class="settings-row-label">帯域モード（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">節約：Render 経由の再生中継を VIP・owner だけに絞り、動画情報は Worker のキャッシュだけを使います。緩和：制限なしで、動画情報を Render から直接取りに行きます。通常：今まで通りです</div>
-            </div>
-            <div class="wallpaper-custom-row" id="ownerBandwidthRow">
-              <button class="settings-danger-btn" type="button" data-mode="normal">通常</button>
-              <button class="settings-danger-btn" type="button" data-mode="limited">節約</button>
-              <button class="settings-danger-btn" type="button" data-mode="relaxed">緩和</button>
-            </div>
-            <div class="settings-row-desc" id="ownerBandwidthMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">帯域の使用量（owner専用）</div>
-              <div class="settings-row-desc">このサーバーが起動から送った量です。Render の無料枠は月5GB。動画の本体は供給元へ直接飛ばすため数えていません。サーバーを再起動すると 0 から数え直します（正確な月合計は Render の管理画面で確認してください）</div>
-            </div>
-            <div class="settings-row-desc" id="ownerBandwidthLabel">—</div>
-            <div class="wallpaper-custom-row">
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerBandwidthRefreshBtn" type="button">表示を更新する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerBandwidthUsageMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">再生の取得元履歴（owner専用）</div>
-              <div class="settings-row-desc">この端末で再生したときの取得元（自宅PC／自作API／Piped 等）と成功／失敗を直近30件まで表示します。この端末だけの記録で、サーバーには送りません</div>
-            </div>
-            <div class="settings-row-desc" id="ownerFallbackHistoryList">まだ記録がありません</div>
-            <div class="wallpaper-custom-row">
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerFallbackHistoryRefreshBtn" type="button">表示を更新する</button>
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerFallbackHistoryClearBtn" type="button">履歴を消す</button>
-            </div>
-            <div class="settings-row-desc" id="ownerFallbackHistoryMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">緊急帯域保護モード（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">転送量が足りなくなりそうなときに使います。オンにすると全員が最低画質になり、一般のダウンロードは止まり、検索の先読みもしなくなります。落ち着いたらオフに戻してください</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <label class="settings-row-desc"><input type="checkbox" id="ownerEmergencyEnabled" /> 緊急帯域保護モードをオンにする</label>
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerEmergencySaveBtn" type="button">保存する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerEmergencyMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">サムネイル画質（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">一覧のサムネイルを Cloudflare のキャッシュから配信します。高画質は 480×360、標準は 320×180、節約は 120×90 の画像を使います。節約にするほど転送量が減ります</div>
-            </div>
-            <div class="wallpaper-custom-row" id="ownerThumbRow">
-              <button class="settings-danger-btn" type="button" data-quality="high">高画質</button>
-              <button class="settings-danger-btn" type="button" data-quality="standard">標準</button>
-              <button class="settings-danger-btn" type="button" data-quality="economy">節約</button>
-            </div>
-            <div class="settings-row-desc" id="ownerThumbMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">お知らせバナー（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">ホームと検索ページの一番上に表示するお知らせです。文面は200文字まで。表示するにチェックを入れて保存すると、全員に見えるようになります。空のまま保存すると表示されません</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <input type="text" class="settings-text-input" id="ownerAnnouncementInput" placeholder="お知らせの文面（200文字まで）" maxlength="200" autocomplete="off" />
-            </div>
-            <div class="wallpaper-custom-row">
-              <label class="settings-row-desc"><input type="checkbox" id="ownerAnnouncementEnabled" /> 表示する</label>
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerAnnouncementSaveBtn" type="button">保存する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerAnnouncementMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">検索で使う API の優先順位（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">検索のときにどの API から先に試すか決めます。1番目がダメなら2番目、2番目がダメなら3番目へ進みます。どれもダメなときは今まで通り別の方法で探します。同じものを2回選ぶことはできません</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <label class="settings-row-desc">1番目
-                <select class="settings-text-input" id="ownerSearchPriority1">
-                  <option value="self">自作API</option>
-                  <option value="worker">ねむのWorker</option>
-                  <option value="piped">Piped</option>
-                </select>
-              </label>
-              <label class="settings-row-desc">2番目
-                <select class="settings-text-input" id="ownerSearchPriority2">
-                  <option value="self">自作API</option>
-                  <option value="worker">ねむのWorker</option>
-                  <option value="piped">Piped</option>
-                </select>
-              </label>
-              <label class="settings-row-desc">3番目
-                <select class="settings-text-input" id="ownerSearchPriority3">
-                  <option value="self">自作API</option>
-                  <option value="worker">ねむのWorker</option>
-                  <option value="piped">Piped</option>
-                </select>
-              </label>
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerSearchPrioritySaveBtn" type="button">保存する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerSearchPriorityMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">キャッシュのヒット率と削除（owner専用）</div>
-              <div class="settings-row-desc">動画情報・動画のストリーム取得・検索結果を Cloudflare に保存しておいたものが、どれくらい使われたか見られます。ヒット率が高いほど、YouTube へ取りに行く回数が少なく速くなります。削除すると保存しておいた結果が全部消え、次からは取り直しになります（ヒット率の数え直しも最初からになります）</div>
-            </div>
-            <div class="settings-row-desc" id="ownerCacheStatsLabel">—</div>
-            <div class="wallpaper-custom-row">
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerCacheRefreshBtn" type="button">表示を更新する</button>
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerCacheClearBtn" type="button">キャッシュを削除する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerCacheMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">キャッシュの保持時間（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">動画情報・検索結果・サムネイルを保存しておく時間を決めます。長くすると YouTube へ取りに行く回数が減って速くなりますが、古い情報が残りやすくなります。短くすると新しい情報が早く出ますが、取りに行く回数が増えます</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <label class="settings-row-desc">動画情報
-                <input type="number" class="settings-text-input" id="ownerTtlVideoinfoHours" min="1" max="72" step="1" inputmode="numeric" /> 時間
-              </label>
-              <label class="settings-row-desc">検索結果
-                <input type="number" class="settings-text-input" id="ownerTtlSearchHours" min="1" max="24" step="1" inputmode="numeric" /> 時間
-              </label>
-              <label class="settings-row-desc">サムネイル
-                <input type="number" class="settings-text-input" id="ownerTtlThumbHours" min="1" max="168" step="1" inputmode="numeric" /> 時間
-              </label>
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerTtlSaveBtn" type="button">保存する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerTtlMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">ログインパスワードを変更（owner専用）</div>
-              <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <input type="password" class="settings-text-input" id="ownerLoginPasswordInput" placeholder="新しいログインパスワード" autocomplete="off" />
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerLoginPasswordBtn" type="button">変更する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerLoginPasswordMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">VIP合言葉を変更（owner専用）</div>
-              <div class="settings-row-desc">変えると今 VIP になっているブラウザはすべて VIP ではなくなります。合言葉は4〜64文字</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <input type="password" class="settings-text-input" id="ownerVipPassphraseInput" placeholder="新しいVIP合言葉" autocomplete="off" />
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerVipPassphraseBtn" type="button">変更する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerVipPassphraseMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">owner合言葉を変更（owner専用）</div>
-              <div class="settings-row-desc">変えると今 owner になっているブラウザはすべて owner ではなくなります。合言葉は4〜64文字</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <input type="password" class="settings-text-input" id="ownerOwnerPassphraseInput" placeholder="新しいowner合言葉" autocomplete="off" />
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerOwnerPassphraseBtn" type="button">変更する</button>
-            </div>
-            <div class="settings-row-desc" id="ownerOwnerPassphraseMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">固定壁紙（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">自分で壁紙を設定していない人の画面に、この壁紙が表示されます。色か画像URLのどちらかを入れてください。空にして保存すると固定壁紙をやめます</div>
-            </div>
-            <div class="wallpaper-custom-row">
-              <input type="color" id="ownerWallpaperColorInput" value="#0e7490" />
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerWallpaperColorBtn" type="button">この色にする</button>
-            </div>
-            <div class="wallpaper-custom-row">
-              <input type="url" class="settings-text-input" id="ownerWallpaperImageInput" placeholder="画像のURL（https://…）" autocomplete="off" />
-              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerWallpaperImageBtn" type="button">この画像にする</button>
-              <button class="settings-danger-btn" id="ownerWallpaperClearBtn" type="button">やめる</button>
-            </div>
-            <div class="settings-row-desc" id="ownerWallpaperMessage"></div>
-          </div>
-
-          <div class="settings-row settings-row--col">
-            <div class="settings-row-info">
-              <div class="settings-row-label">ユーザー管理（owner専用）</div>
-              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（視聴1日10回・画質360pまで・ダウンロード不可）／ VIP（視聴・画質は無制限、ダウンロード1日20回）／ プレミアム（視聴・画質は無制限、ダウンロード1日50回）から選べます。パスワードは作成したときに一度だけ表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません</div>
+              <div class="settings-row-label">ユーザー管理</div>
+              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（視聴1日5回・画質144pまで・最低音質・通信制限あり・ダウンロード不可）／ VIP（視聴1日50回・画質720pまで、ダウンロード1日10回）／ プレミアム（視聴・画質は無制限、ダウンロード1日30回、経路の単一選択などプレミアム限定機能あり）から選べます。パスワードは作成したときに一度だけ表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません</div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="text" class="settings-text-input" id="ownerUserNameInput" placeholder="名前（例：たろう）" maxlength="32" autocomplete="off" />
@@ -734,9 +522,255 @@
             <div class="settings-row-desc" id="ownerUserMessage"></div>
           </div>
 
+          <div class="settings-row settings-row--col" id="ownerForceLogoutRow" hidden>
+          <div class="settings-row-info">
+            <div class="settings-row-label">一括強制ログアウト</div>
+            <div class="settings-row-desc">ログイン中の全ユーザーを一斉にログアウトさせます。自分もログアウトされるので、もう一度ログインし直してください</div>
+          </div>
+          <div class="wallpaper-custom-row">
+            <button class="settings-danger-btn" id="ownerForceLogoutBtn" type="button">全員をログアウトさせる</button>
+          </div>
+          <div class="settings-row-desc" id="ownerMessage"></div>
+        </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-title">サイトの状態</div>
+
+          <div class="settings-row">
+            <div class="settings-row-info">
+              <div class="settings-row-label">これまでのアクセス数</div>
+              <div class="settings-row-desc">ログインの回数を数えたものです。サーバーを再起動しても消えません</div>
+            </div>
+            <span class="settings-row-label" id="ownerTotalAccessLabel">—</span>
+          </div>
+
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
-              <div class="settings-row-label">要望・お問い合わせ（owner専用）</div>
+              <div class="settings-row-label">帯域の使用量</div>
+              <div class="settings-row-desc">このサーバーが起動から送った量です。Render の無料枠は月5GB。動画の本体は供給元へ直接飛ばすため数えていません。サーバーを再起動すると 0 から数え直します（正確な月合計は Render の管理画面で確認してください）</div>
+            </div>
+            <div class="settings-row-desc" id="ownerBandwidthLabel">—</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerBandwidthRefreshBtn" type="button">表示を更新する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerBandwidthUsageMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">キャッシュのヒット率と削除</div>
+              <div class="settings-row-desc">動画情報・動画のストリーム取得・検索結果を Cloudflare に保存しておいたものが、どれくらい使われたか見られます。ヒット率が高いほど、YouTube へ取りに行く回数が少なく速くなります。削除すると保存しておいた結果が全部消え、次からは取り直しになります（ヒット率の数え直しも最初からになります）</div>
+            </div>
+            <div class="settings-row-desc" id="ownerCacheStatsLabel">—</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerCacheRefreshBtn" type="button">表示を更新する</button>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerCacheClearBtn" type="button">キャッシュを削除する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerCacheMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">再生の取得元履歴</div>
+              <div class="settings-row-desc">この端末で再生したときの取得元（自宅PC／自作API 等）と成功／失敗を直近30件まで表示します。この端末だけの記録で、サーバーには送りません</div>
+            </div>
+            <div class="settings-row-desc" id="ownerFallbackHistoryList">まだ記録がありません</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerFallbackHistoryRefreshBtn" type="button">表示を更新する</button>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerFallbackHistoryClearBtn" type="button">履歴を消す</button>
+            </div>
+            <div class="settings-row-desc" id="ownerFallbackHistoryMessage"></div>
+          </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">詳しい状態チェック</div>
+            <div class="settings-row-desc">Worker・検索・動画情報など、裏側の接続状態をまとめて確認できます</div>
+          </div>
+          <a class="settings-danger-btn wallpaper-apply-btn" href="/health" style="text-decoration:none">ヘルスページを開く</a>
+        </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-title">帯域と表示の設定（全員に適用）</div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">帯域モード</div>
+              <div class="settings-row-desc">節約：Render 経由の再生中継を VIP・owner だけに絞り、動画情報は Worker のキャッシュだけを使います。緩和：制限なしで、動画情報を Render から直接取りに行きます。通常：今まで通りです</div>
+            </div>
+            <div class="wallpaper-custom-row" id="ownerBandwidthRow">
+              <button class="settings-danger-btn" type="button" data-mode="normal">通常</button>
+              <button class="settings-danger-btn" type="button" data-mode="limited">節約</button>
+              <button class="settings-danger-btn" type="button" data-mode="relaxed">緩和</button>
+            </div>
+            <div class="settings-row-desc" id="ownerBandwidthMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">自動帯域ガード</div>
+              <div class="settings-row-desc">サーバーが送る量のペースから月間の使用量を推定し、予算を超えそうになったら帯域モードを自動で「節約」に切り替えます（手動で節約にしているときはそちらが優先）。ペースの推定は起動後6時間たってから始まります。サーバーを再起動すると数え直しになるため、長時間の使いすぎを止めるための仕組みです</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerBandwidthGuardEnabled" /> 自動帯域ガードをオンにする</label>
+              <label class="settings-row-desc">月の予算
+                <input type="number" class="settings-text-input" id="ownerBandwidthGuardBudgetMb" min="256" max="5120" step="1" inputmode="numeric" /> MB
+              </label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerBandwidthGuardSaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerBandwidthGuardState"></div>
+            <div class="settings-row-desc" id="ownerBandwidthGuardMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">緊急帯域保護モード</div>
+              <div class="settings-row-desc">転送量が足りなくなりそうなときに使います。オンにすると全員が最低画質になり、一般のダウンロードは止まり、検索の先読みもしなくなります。落ち着いたらオフに戻してください</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerEmergencyEnabled" /> 緊急帯域保護モードをオンにする</label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerEmergencySaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerEmergencyMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">サムネイル画質</div>
+              <div class="settings-row-desc">一覧のサムネイルを Cloudflare のキャッシュから配信します。高画質は 480×360、標準は 320×180、節約は 120×90 の画像を使います。節約にするほど転送量が減ります</div>
+            </div>
+            <div class="wallpaper-custom-row" id="ownerThumbRow">
+              <button class="settings-danger-btn" type="button" data-quality="high">高画質</button>
+              <button class="settings-danger-btn" type="button" data-quality="standard">標準</button>
+              <button class="settings-danger-btn" type="button" data-quality="economy">節約</button>
+            </div>
+            <div class="settings-row-desc" id="ownerThumbMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">キャッシュの保持時間</div>
+              <div class="settings-row-desc">動画情報・検索結果・サムネイルを保存しておく時間を決めます。長くすると YouTube へ取りに行く回数が減って速くなりますが、古い情報が残りやすくなります。短くすると新しい情報が早く出ますが、取りに行く回数が増えます</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc">動画情報
+                <input type="number" class="settings-text-input" id="ownerTtlVideoinfoHours" min="1" max="72" step="1" inputmode="numeric" /> 時間
+              </label>
+              <label class="settings-row-desc">検索結果
+                <input type="number" class="settings-text-input" id="ownerTtlSearchHours" min="1" max="24" step="1" inputmode="numeric" /> 時間
+              </label>
+              <label class="settings-row-desc">サムネイル
+                <input type="number" class="settings-text-input" id="ownerTtlThumbHours" min="1" max="168" step="1" inputmode="numeric" /> 時間
+              </label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerTtlSaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerTtlMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">検索で使う API の優先順位</div>
+              <div class="settings-row-desc">検索のときにどの API から先に試すか決めます。1番目がダメなら2番目へ進みます。どれもダメなときは今まで通り別の方法で探します。同じものを2回選ぶことはできません</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc">1番目
+                <select class="settings-text-input" id="ownerSearchPriority1">
+                  <option value="self">自作API</option>
+                  <option value="worker">ねむのWorker</option>
+                </select>
+              </label>
+              <label class="settings-row-desc">2番目
+                <select class="settings-text-input" id="ownerSearchPriority2">
+                  <option value="self">自作API</option>
+                  <option value="worker">ねむのWorker</option>
+                </select>
+              </label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerSearchPrioritySaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerSearchPriorityMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">お知らせバナー</div>
+              <div class="settings-row-desc">ホームと検索ページの一番上に表示するお知らせです。文面は200文字まで。表示するにチェックを入れて保存すると、全員に見えるようになります。空のまま保存すると表示されません</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="text" class="settings-text-input" id="ownerAnnouncementInput" placeholder="お知らせの文面（200文字まで）" maxlength="200" autocomplete="off" />
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerAnnouncementEnabled" /> 表示する</label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerAnnouncementSaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerAnnouncementMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">固定壁紙</div>
+              <div class="settings-row-desc">自分で壁紙を設定していない人の画面に、この壁紙が表示されます。色か画像URLのどちらかを入れてください。空にして保存すると固定壁紙をやめます</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="color" id="ownerWallpaperColorInput" value="#0e7490" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerWallpaperColorBtn" type="button">この色にする</button>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="url" class="settings-text-input" id="ownerWallpaperImageInput" placeholder="画像のURL（https://…）" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerWallpaperImageBtn" type="button">この画像にする</button>
+              <button class="settings-danger-btn" id="ownerWallpaperClearBtn" type="button">やめる</button>
+            </div>
+            <div class="settings-row-desc" id="ownerWallpaperMessage"></div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-title">セキュリティ</div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">ログインパスワードを変更</div>
+              <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="password" class="settings-text-input" id="ownerLoginPasswordInput" placeholder="新しいログインパスワード" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerLoginPasswordBtn" type="button">変更する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerLoginPasswordMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">VIP合言葉を変更</div>
+              <div class="settings-row-desc">変えると今 VIP になっているブラウザはすべて VIP ではなくなります。合言葉は4〜64文字</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="password" class="settings-text-input" id="ownerVipPassphraseInput" placeholder="新しいVIP合言葉" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerVipPassphraseBtn" type="button">変更する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerVipPassphraseMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">owner合言葉を変更</div>
+              <div class="settings-row-desc">変えると今 owner になっているブラウザはすべて owner ではなくなります。合言葉は4〜64文字</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="password" class="settings-text-input" id="ownerOwnerPassphraseInput" placeholder="新しいowner合言葉" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerOwnerPassphraseBtn" type="button">変更する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerOwnerPassphraseMessage"></div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-title">要望・お問い合わせ</div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">要望・お問い合わせ</div>
               <div class="settings-row-desc">サイトの要望フォームから届いた内容です。ここでだけ読めます（一般・VIPには見えません）。返信を書くこともできますが、返信もここでだけ見られ、送った人には見えません</div>
             </div>
             <div class="wallpaper-custom-row">
@@ -746,9 +780,9 @@
             <div id="ownerFeedbackList"></div>
             <div class="settings-row-desc" id="ownerFeedbackMessage"></div>
           </div>
-        </div>
+        </section>
 
-      </section>
+      </div>
     </div>
 
   </div>

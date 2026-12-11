@@ -8,12 +8,18 @@ choco_vip クッキー保持者はクッキーの有効期間（30日）の間�
 owner 合言葉は従来通りで、ここでは一切変更しない。
 
 レベル体系（表示名は格下感のない名称に統一。「free」という表示は廃止）：
-- レベル 0「一般」    ：視聴 1日10回まで・画質 360p まで・最低音質・
-                        再生開始に少し待ち時間・ダウンロード不可。
-                        従来の free と同じ制限。
-- レベル 1「VIP」     ：視聴・画質 無制限。ダウンロード 1日20回まで。
-- レベル 2「プレミアム」：視聴・画質 無制限。ダウンロード 1日50回まで。
+2026-12-11 にユーザーが確定した仕様（v1.46 で暫定値から差し替え）：
+- レベル 0「一般」    ：視聴 1日5回まで・画質 144p まで・最低音質・
+                        通信制限あり（再生開始に 1.5 秒の遅延）・
+                        ダウンロード不可。一般は意図的に強く制限する。
+- レベル 1「VIP」     ：視聴 1日50回まで・画質 720p まで・音質は無制限。
+                        ダウンロード 1日10回まで。
+- レベル 2「プレミアム」：視聴・画質・音質 無制限。ダウンロード 1日30回まで。
+                        プレミアム限定機能（自前Innertubeの経路の単一選択）が
+                        使える。
 - owner               ：無制限＋サイトのセキュリティ設定（従来通り別格）。
+共有 VIP 合言葉で入った人（移行期間中の choco_vip クッキー保持者を含む）は
+VIP レベル相当として扱う（視聴 1日50回・画質 720p まで・DL 1日10回）。
 
 上限の正はこのファイルの定数（LEVELS / SHARED_VIP_DL_DAILY_LIMIT）。
 実際のカウントと制限は Cloudflare Worker の KV が担うため、Worker 側の
@@ -39,8 +45,12 @@ USER_COOKIE_NAME = "choco_user"
 USER_COOKIE_MAX_AGE = 86400 * 30  # Worker の個人トークン有効期間（30日）と一致させる。
 
 # ── レベル体系と上限（このファイルが唯一の定義場所） ─────────────────────────
-# view_daily_limit / dl_daily_limit の None は「無制限」。
-# max_quality の None は「制限なし」。
+# view_daily_limit / dl_daily_limit / max_height の None は「無制限」。
+# max_quality は表示用の文字列（max_height と対応）。
+# audio_lowest_only: True なら音声は最低ビットレートの 1 本だけに絞る。
+# stream_delay_seconds: 通信制限として、ストリーム取得の前に待つ秒数。
+# route_select: True なら自前Innertubeの経路の単一選択（プレミアム限定機能）
+# が使える。False の人は auto（自動フェイルオーバー）固定。
 LEVEL_GENERAL = 0
 LEVEL_VIP = 1
 LEVEL_PREMIUM = 2
@@ -49,30 +59,66 @@ LEVELS: dict[int, dict] = {
     LEVEL_GENERAL: {
         "key": "general",
         "name": "一般",
-        "view_daily_limit": 10,
+        "view_daily_limit": 5,
         "dl_daily_limit": 0,
-        "max_quality": "360p",
+        "max_quality": "144p",
+        "max_height": 144,
+        "audio_lowest_only": True,
+        "stream_delay_seconds": 1.5,
+        "route_select": False,
     },
     LEVEL_VIP: {
         "key": "vip",
         "name": "VIP",
-        "view_daily_limit": None,
-        "dl_daily_limit": 20,
-        "max_quality": None,
+        "view_daily_limit": 50,
+        "dl_daily_limit": 10,
+        "max_quality": "720p",
+        "max_height": 720,
+        "audio_lowest_only": False,
+        "stream_delay_seconds": 0,
+        "route_select": False,
     },
     LEVEL_PREMIUM: {
         "key": "premium",
         "name": "プレミアム",
         "view_daily_limit": None,
-        "dl_daily_limit": 50,
+        "dl_daily_limit": 30,
         "max_quality": None,
+        "max_height": None,
+        "audio_lowest_only": False,
+        "stream_delay_seconds": 0,
+        "route_select": True,
     },
 }
 
-# 共有 VIP 合言葉で入った人（移行期間中の choco_vip クッキー保持者）の
-# ダウンロード上限。変更前は 1日5回だったものを 20 回に引き上げる。
-# Worker の DL_DAILY_LIMIT と必ず一致させること。
-SHARED_VIP_DL_DAILY_LIMIT = 20
+# 共有 VIP 合言葉で入った人（移行期間中の choco_vip クッキー保持者）は
+# VIP レベル相当として扱う。ダウンロード上限は Worker の DL_DAILY_LIMIT と、
+# 視聴上限は Worker の SHARED_VIP_VIEW_DAILY_LIMIT と必ず一致させること。
+SHARED_VIP_DL_DAILY_LIMIT = 10
+SHARED_VIP_VIEW_DAILY_LIMIT = 50
+
+# ティア名（制限適用の単位）。owner はプレミアム相当の無制限＋管理機能。
+TIER_GENERAL = "general"
+TIER_VIP = "vip"
+TIER_PREMIUM = "premium"
+TIER_OWNER = "owner"
+
+
+def tier_for_level(level) -> str:
+    """レベルをティア名に写す。不正な値は「一般」。"""
+    info = LEVELS.get(level) if valid_level(level) else None
+    return info["key"] if info else TIER_GENERAL
+
+
+def spec_for_tier(tier: str | None) -> dict:
+    """ティア名から LEVELS の仕様を引く。owner はプレミアムの仕様（無制限）
+    を使う。旧来の role 表記（None / "free"）は一般として扱う。"""
+    if tier == TIER_OWNER:
+        return LEVELS[LEVEL_PREMIUM]
+    for info in LEVELS.values():
+        if info["key"] == tier:
+            return info
+    return LEVELS[LEVEL_GENERAL]
 
 
 def valid_level(value) -> bool:

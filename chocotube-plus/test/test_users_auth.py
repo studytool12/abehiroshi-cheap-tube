@@ -33,8 +33,8 @@ from routers.videos import download as download_router
 
 SHARED_VIP_PASS = "shared-vip-pass"
 SHARED_OWNER_PASS = "shared-owner-pass"
-DL_LIMIT_BY_LEVEL = {0: 0, 1: 20, 2: 50}
-SHARED_VIP_DL_LIMIT = 20
+DL_LIMIT_BY_LEVEL = {0: 0, 1: 10, 2: 30}
+SHARED_VIP_DL_LIMIT = 10
 
 
 def _sha(text: str) -> str:
@@ -263,7 +263,7 @@ def main() -> int:
     st = c_legacy.get("/api/vip/status").json()
     check("既存 choco_vip クッキーはそのまま VIP", st["vip"] is True and st["role"] == "vip", str(st))
     dl = c_legacy.get("/api/dl/status").json()
-    check("共有VIPのDL上限は20に引き上げ", dl.get("limit") == 20, str(dl))
+    check("共有VIPのDL上限は10（VIPレベル相当）", dl.get("limit") == 10, str(dl))
 
     # ── 3. owner が個人ユーザーを作成 ──
     r = c_owner.post("/api/owner/users", json={"name": "たろう", "level": 1})
@@ -294,7 +294,7 @@ def main() -> int:
     st = c_taro.get("/api/vip/status").json()
     check("個人VIPの status", st["vip"] is True and st["user"]["name"] == "たろう" and st["plan"] == "VIP", str(st))
     dl = c_taro.get("/api/dl/status").json()
-    check("個人VIPのDL上限は20", dl.get("limit") == 20, str(dl))
+    check("個人VIPのDL上限は10", dl.get("limit") == 10, str(dl))
 
     c_hana = make_client(worker)
     r = upgrade(c_hana, hana_pw)
@@ -307,7 +307,7 @@ def main() -> int:
     r = upgrade(c_jiro, jiro_pw)
     check("個人パスワード（プレミアム）でログイン", r.status_code == 200 and r.json().get("plan") == "プレミアム", str(r.json()))
     dl = c_jiro.get("/api/dl/status").json()
-    check("プレミアムのDL上限は50", dl.get("limit") == 50, str(dl))
+    check("プレミアムのDL上限は30", dl.get("limit") == 30, str(dl))
 
     r = upgrade(make_client(worker), "no-such-password")
     check("違うパスワードは従来通りの合言葉エラー", r.status_code == 403 and r.json().get("message") == "合言葉が正しくありません", str(r.json()))

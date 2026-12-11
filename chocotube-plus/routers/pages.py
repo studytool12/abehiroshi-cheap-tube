@@ -13,7 +13,6 @@ from starlette.responses import RedirectResponse
 import core
 from core import templates
 from routers.links_data import CATEGORIES, DISTRIBUTION_LINKS, LINKS_CHECKED_DATE
-from routers.videos.watch import _EDU_PARAMS_CACHE
 from routers.vip import extract_youtube_video_id
 
 AUTH_COOKIE_NAME = "choco_auth"
@@ -109,7 +108,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.45"
+CURRENT_VERSION = "1.46"
 
 router = APIRouter()
 
@@ -139,40 +138,58 @@ async def dl_page(request: Request):
     return templates.TemplateResponse(request, "dl.html", {"active": "dl"})
 
 
-# v1.21: Free の視聴制限（1 日 10 回・IP 単位）。視聴ページを開くたびに
-# Worker で 1 回消費する。VIP/owner は無制限。Worker に届かないときは通す。
-_VIEW_LIMIT_HTML = """<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8" />
+# v1.21: 視聴制限。視聴ページを開くたびに Worker で 1 回消費する。
+# v1.46 レベル確定仕様：一般は 1 日 5 回まで、VIP（共有・個人とも）は
+# 1 日 50 回まで、プレミアム／owner は無制限で数えない。一般の個人
+# ユーザーは個人単位、それ以外は IP 単位、VIP はその人の単位で数える。
+# Worker に届かないときは通す。
+_VIEW_LIMIT_MESSAGES = {
+    "general": (
+        "一般プランは 1 日 5 回までです。明日また見られます。<br />"
+        "VIP にアップグレードすると 1 日 50 回まで、プレミアムなら無制限になります。"
+    ),
+    "vip": (
+        "VIPプランは 1 日 50 回までです。明日また見られます。<br />"
+        "プレミアムなら視聴は無制限になります。"
+    ),
+}
+
+
+def _view_limit_html(tier: str) -> str:
+    message = _VIEW_LIMIT_MESSAGES.get(tier, _VIEW_LIMIT_MESSAGES["general"])
+    return f"""<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>視聴回数を使い切りました</title>
-<style>body{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,Arial,sans-serif;background:#f8f9fa;color:#202124;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}
-.card{max-width:480px;background:#fff;border:1px solid #dadce0;border-radius:12px;padding:32px;text-align:center}
-h1{font-size:20px;margin-bottom:12px}p{font-size:15px;line-height:1.7;color:#5f6368;margin-bottom:24px}
-a{display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;border-radius:999px;padding:10px 24px;font-size:14px}</style>
+<style>body{{font-family:"Hiragino Kaku Gothic ProN","Yu Gothic",Meiryo,Arial,sans-serif;background:#f8f9fa;color:#202124;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:16px}}
+.card{{max-width:480px;background:#fff;border:1px solid #dadce0;border-radius:12px;padding:32px;text-align:center}}
+h1{{font-size:20px;margin-bottom:12px}}p{{font-size:15px;line-height:1.7;color:#5f6368;margin-bottom:24px}}
+a{{display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;border-radius:999px;padding:10px 24px;font-size:14px}}</style>
 </head><body><div class="card"><h1>今日の視聴回数を使い切りました</h1>
-<p>一般プランは 1 日 10 回までです。明日また見られます。<br />
-VIP にアップグレードすると、視聴は無制限になります。</p>
-<a href="/settings">設定で VIP にアップグレード</a></div></body></html>"""
+<p>{message}</p>
+<a href="/settings">設定でアップグレード</a></div></body></html>"""
 
 
-async def _free_view_allowed(request: Request) -> bool:
-    """一般の視聴回数を 1 回消費する。許可なら True。
-    v1.78：個人ユーザー（一般レベル）のときは個人トークンも一緒に送り、
-    Worker が対応していれば IP ではなくその人単位で数える。"""
-    from routers.users import USER_COOKIE_NAME, current_user
+async def _free_view_allowed(request: Request) -> tuple[bool, str]:
+    """視聴回数を 1 回消費し、(許可, ティア) を返す。
+    プレミアム／owner は無制限で消費しない。一般・VIP は Worker で
+    数える（個人ユーザーは個人単位、共有 VIP はその人の単位、一般の
+    未ログイン相当は IP 単位）。Worker に届かないときは通す。"""
+    from routers.users import USER_COOKIE_NAME
     from routers.videos.download import _worker_view_consume
-    from routers.vip import _role_of
+    from routers.vip import VIP_COOKIE_NAME, _tier_of
 
-    role = await _role_of(request)
-    if role is not None:
-        return True
+    tier = await _tier_of(request)
+    if tier in ("owner", "premium"):
+        return True, tier
     ip = _login_client_ip(request)
-    user_token = None
-    if await current_user(request) is not None:
-        user_token = request.cookies.get(USER_COOKIE_NAME)
-    res = await _worker_view_consume(ip, user_token=user_token)
+    res = await _worker_view_consume(
+        ip,
+        user_token=request.cookies.get(USER_COOKIE_NAME),
+        vip_token=request.cookies.get(VIP_COOKIE_NAME),
+    )
     if res is None:
-        return True
-    return bool(res.get("allowed"))
+        return True, tier
+    return bool(res.get("allowed")), tier
 
 
 @router.get("/watch")
@@ -183,10 +200,11 @@ async def watch_page(request: Request, url: str = "", v: str = ""):
         video_id = extract_youtube_video_id(url)
         if video_id:
             return RedirectResponse(url=f"/watch?v={video_id}", status_code=302)
-    if not await _free_view_allowed(request):
+    _view_ok, _view_tier = await _free_view_allowed(request)
+    if not _view_ok:
         from fastapi.responses import HTMLResponse
 
-        return HTMLResponse(_VIEW_LIMIT_HTML, status_code=403)
+        return HTMLResponse(_view_limit_html(_view_tier), status_code=403)
     # v1.64: サーバー側で動画情報を先取りし、タイトル等を HTML に埋め込む。
     # 取れなければクライアント側の取得（従来通り）に任せる。
     server_videoinfo = None
@@ -252,13 +270,15 @@ async def _server_videoinfo(video_id: str) -> dict | None:
 
 @router.get("/shorts/{video_id}")
 async def shorts_page(request: Request, video_id: str):
-    if not await _free_view_allowed(request):
+    _view_ok, _view_tier = await _free_view_allowed(request)
+    if not _view_ok:
         from fastapi.responses import HTMLResponse
 
-        return HTMLResponse(_VIEW_LIMIT_HTML, status_code=403)
-    cached = _EDU_PARAMS_CACHE.get("data")
-    edu_params_json = json.dumps(cached["json"] if cached else [])
-    return templates.TemplateResponse(request, "shorts.html", {"edu_params_json": edu_params_json})
+        return HTMLResponse(_view_limit_html(_view_tier), status_code=403)
+    # v1.46 経路再設計：edu 埋め込みを廃止し、ショートも通常の
+    # ストリーム再生（/api/altstream）に統一したため、edu パラメータの
+    # 埋め込みは不要になった。
+    return templates.TemplateResponse(request, "shorts.html", {})
 
 
 @router.get("/search")
@@ -353,7 +373,13 @@ async def contact_page(request: Request):
 
 @router.get("/login")
 async def login_page(request: Request):
-    return templates.TemplateResponse(request, "login.html")
+    # Turnstile が有効な環境だけウィジェット用のサイトキーを渡す。
+    # 未設定の環境では空文字になり、テンプレート側はウィジェットを出さない。
+    return templates.TemplateResponse(
+        request,
+        "login.html",
+        {"turnstile_site_key": core.TURNSTILE_SITE_KEY if core.turnstile_enabled() else ""},
+    )
 
 
 @router.post("/api/login")
@@ -370,6 +396,17 @@ async def api_login(request: Request):
             {"ok": False, "message": "しばらく時間をおいてからもう一度お試しください"},
             status_code=429,
         )
+
+    # Turnstile が有効な環境では、パスワード照合の前に bot 検証を通す。
+    # 未設定の環境では verify_turnstile が常に True を返し従来動作になる。
+    if core.turnstile_enabled():
+        turnstile_token = (data.get("turnstile_token") or "").strip()
+        if not await core.verify_turnstile(turnstile_token, ip):
+            _record_login_failure(ip)
+            return JSONResponse(
+                {"ok": False, "message": "認証に失敗しました。もう一度お試しください"},
+                status_code=403,
+            )
 
     if not await _check_password(password):
         _record_login_failure(ip)

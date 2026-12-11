@@ -216,9 +216,9 @@ async def api_owner_site_config(request: Request):
         prio = data["search_priority"]
         if (
             isinstance(prio, list)
-            and len(prio) == 3
-            and len(set(prio)) == 3
-            and all(name in ("self", "worker", "piped") for name in prio)
+            and len(prio) == 2
+            and len(set(prio)) == 2
+            and all(name in ("self", "worker") for name in prio)
         ):
             payload["search_priority"] = list(prio)
         else:
@@ -227,6 +227,23 @@ async def api_owner_site_config(request: Request):
         if not isinstance(data["emergency"], bool):
             return JSONResponse({"ok": False, "message": "緊急帯域保護モードの設定が正しくありません"}, status_code=400)
         payload["emergency"] = data["emergency"]
+    if "bandwidth_guard" in data:
+        guard = data["bandwidth_guard"]
+        if not isinstance(guard, dict):
+            return JSONResponse({"ok": False, "message": "自動帯域ガードの設定が正しくありません"}, status_code=400)
+        guard_payload: dict = {}
+        if "enabled" in guard:
+            if not isinstance(guard["enabled"], bool):
+                return JSONResponse({"ok": False, "message": "自動帯域ガードの設定が正しくありません"}, status_code=400)
+            guard_payload["enabled"] = guard["enabled"]
+        if "monthly_budget_mb" in guard:
+            mb = guard["monthly_budget_mb"]
+            if not isinstance(mb, int) or isinstance(mb, bool) or mb < 256 or mb > 5120:
+                return JSONResponse({"ok": False, "message": "月間予算は256〜5120MBで入力してください"}, status_code=400)
+            guard_payload["monthly_budget_mb"] = mb
+        if not guard_payload:
+            return JSONResponse({"ok": False, "message": "自動帯域ガードの設定が正しくありません"}, status_code=400)
+        payload["bandwidth_guard"] = guard_payload
     if "ttl" in data:
         t = data["ttl"]
         if not isinstance(t, dict):
@@ -271,6 +288,7 @@ async def api_owner_site_config(request: Request):
         "search_priority": result.get("search_priority"),
         "emergency": result.get("emergency"),
         "ttl": result.get("ttl"),
+        "bandwidth_guard": result.get("bandwidth_guard"),
     }
 
 
@@ -297,6 +315,11 @@ async def api_owner_bandwidth(request: Request):
     limit = int(core.BANDWIDTH_FREE_LIMIT_BYTES)
     by_path = dict(bw.get("by_path") or {})
     top = sorted(by_path.items(), key=lambda kv: kv[1].get("bytes", 0), reverse=True)[:8]
+    # v1.46 自動帯域ガードの状態：起動からのペースを月間に換算した推定と、
+    # ガードが今まさに発動しているかどうかを owner が確認できるようにする。
+    settings = await core.get_site_settings()
+    pace = core.estimate_bandwidth_pace()
+    guard = core._clean_bandwidth_guard(settings.get("bandwidth_guard"))
     return {
         "ok": True,
         "bytes": total,
@@ -305,7 +328,18 @@ async def api_owner_bandwidth(request: Request):
         "free_limit_bytes": limit,
         "percent_of_free_limit": round(total / limit * 100, 2) if limit else None,
         "by_path": [{"path": path, "bytes": int(v.get("bytes") or 0), "requests": int(v.get("requests") or 0)} for path, v in top],
-        "note": "このサーバーが起動から送った量（圧縮前）。動画の本体は供給元へ直接飛ばすため数えていません。正確な月合計は Render の管理画面で確認してください。",
+        "pace": {
+            "elapsed_seconds": pace["elapsed_seconds"],
+            "sample_ready": pace["sample_ready"],
+            "projected_monthly_bytes": pace["projected_monthly_bytes"],
+        },
+        "bandwidth_guard": {
+            "enabled": guard["enabled"],
+            "monthly_budget_mb": guard["monthly_budget_mb"],
+            "active": core.guard_wants_limited(settings, pace),
+            "effective_mode": core.effective_bandwidth_mode(settings.get("bandwidth_mode") or "normal", settings, pace),
+        },
+        "note": "このサーバーが起動から送った量（圧縮前）。動画の本体は供給元へ直接飛ばすため数えていません。正確な月合計は Render の管理画面で確認してください。月間ペースは起動からの平均を30日に換算した推定で、起動後6時間たつまでは判定に使いません。",
     }
 
 
@@ -698,14 +732,24 @@ async def api_feedback_relay(request: Request):
 @router.get("/api/site-settings")
 async def api_site_settings(request: Request):
     settings = await core.get_site_settings()
+    manual_mode = settings.get("bandwidth_mode") or "normal"
+    # v1.46: bandwidth_mode は実効値（自動帯域ガードで節約に倒れた場合は
+    # limited）を返す。前端（動画情報の取得・プリフェッチの判定）は今まで
+    # 通り bandwidth_mode だけを見れば、ガード発動中も節約動作になる。
+    # 手動で選んだ値は bandwidth_mode_manual に併記する（設定画面の表示用）。
+    pace = core.estimate_bandwidth_pace()
+    guard = core._clean_bandwidth_guard(settings.get("bandwidth_guard"))
     return {
         "ok": True,
-        "bandwidth_mode": settings.get("bandwidth_mode") or "normal",
+        "bandwidth_mode": core.effective_bandwidth_mode(manual_mode, settings, pace),
+        "bandwidth_mode_manual": manual_mode,
+        "bandwidth_guard": guard,
+        "bandwidth_guard_active": core.guard_wants_limited(settings, pace),
         "wallpaper": settings.get("wallpaper"),
         "total_access": settings.get("total_access") or 0,
         "thumb_quality": settings.get("thumb_quality") or "standard",
         "announcement": settings.get("announcement") or {"text": "", "enabled": False},
-        "search_priority": settings.get("search_priority") or ["self", "worker", "piped"],
+        "search_priority": settings.get("search_priority") or ["self", "worker"],
         "emergency": settings.get("emergency") is True,
         "ttl": settings.get("ttl") or {"videoinfo_hours": 24, "search_hours": 1, "thumb_max_age": 86400},
     }

@@ -322,14 +322,6 @@ function updateStreamSummary() {
     const v = vs && vs.selectedOptions.length ? vs.selectedOptions[0].textContent.trim() : '';
     const a = as && as.selectedOptions.length ? as.selectedOptions[0].textContent.trim() : '';
     detail = [v ? `映像 ${v}` : '', a ? `音声 ${a}` : ''].filter(Boolean).join(' / ') || '読み込み中...';
-  } else if (modeBtn && modeBtn.id === 'modeEdu') {
-    const es = document.getElementById('eduParamSelect');
-    const p = es && es.selectedOptions.length ? es.selectedOptions[0].textContent.trim() : '';
-    detail = p ? `パラメータ： ${p}` : '埋め込み再生';
-  } else if (modeBtn && modeBtn.id === 'modeNocookie') {
-    detail = '埋め込み再生（YouTube）';
-  } else if (modeBtn && modeBtn.id === 'modePiped') {
-    detail = 'Piped再生（音付き360p）';
   } else {
     // ストリームモード：形式（通常／音声のみ／映像のみ）＋画質［形式］
     const trackBtn = document.querySelector('#qualityBtns .quality-btn-track.active');

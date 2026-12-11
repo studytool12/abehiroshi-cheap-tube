@@ -11,11 +11,14 @@ Worker 未対応の間、アプリ側は 404 を検知して従来動作に倒�
 ## 制度と移行方針
 
 - レベル制：0=一般（旧 free 相当）／1=VIP／2=プレミアム。owner は別格。
-- 上限（アプリ側 `routers/users.py` の `LEVELS` と必ず一致させる）：
-  - 一般：視聴 1日10回・画質 360p まで・ダウンロード不可
-  - VIP：視聴・画質 無制限・ダウンロード 1日20回
-  - プレミアム：視聴・画質 無制限・ダウンロード 1日50回
-  - 共有 VIP 合言葉（移行期間）：ダウンロード 1日5回 → **20回に引き上げ**
+- 上限（アプリ側 `routers/users.py` の `LEVELS` と必ず一致させる。
+  2026-12-11 にユーザーが確定した仕様＝v1.46 で差し替え）：
+  - 一般：視聴 1日5回・画質 144p まで・最低音質・通信制限あり・ダウンロード不可
+  - VIP：視聴 1日50回・画質 720p まで・音質は無制限・ダウンロード 1日10回
+  - プレミアム：視聴・画質・音質 無制限・ダウンロード 1日30回・
+    プレミアム限定機能（自前Innertubeの経路の単一選択）の開放
+  - 共有 VIP 合言葉（移行期間）：VIP レベル相当（視聴 1日50回・
+    画質 720p まで・ダウンロード 1日10回）
 - 移行の安全策：
   - 共有のログインパスワード・VIP 合言葉・owner 合言葉と、そのハッシュ、
     既存の `vip_tokens:` は一切変更しない。
@@ -31,7 +34,8 @@ Worker 未対応の間、アプリ側は 404 を検知して従来動作に倒�
 | `users:<id>` | JSON（下記） | 個人ユーザーのレコード。永続（TTL なし） |
 | `user_tokens:<token>` | JSON `{userId, issuedAt, expiresAt}` | TTL 30日（`USER_TOKEN_TTL_SECONDS`） |
 | `dl:u:<userId>:<JST日付>` | 数値文字列 | 個人ユーザーの DL カウンタ。TTL 2日 |
-| `view:u:<userId>:<JST日付>` | 数値文字列 | 一般レベルの視聴カウンタ。TTL 2日 |
+| `view:u:<userId>:<JST日付>` | 数値文字列 | 個人ユーザーの視聴カウンタ（一般・VIP）。TTL 2日 |
+| `view:s:<token>:<JST日付>` | 数値文字列 | 共有 VIP の視聴カウンタ。TTL 2日 |
 | `user_rate:<ip>` | JSON `{count, firstAt}` | ログイン失敗のレート制限。既存ヘルパーを再利用 |
 
 `users:<id>` の JSON：
@@ -73,12 +77,12 @@ Worker 未対応の間、アプリ側は 404 を検知して従来動作に倒�
 
 ## 既存エンドポイントの変更
 
-1. **`DL_DAILY_LIMIT` を 5 → 20 に変更**（共有 VIP の引き上げ）。
+1. **`DL_DAILY_LIMIT` は 10**（共有 VIP は VIP レベル相当。v1.46 確定仕様）。
 2. **`/api/dl/consume` と `/api/dl/status`**：個人トークンも受け付ける。
    - 共有 VIP トークン：従来通り `dl:<token>:<日付>` を数え、上限は
-     `DL_DAILY_LIMIT`（20）。
+     `DL_DAILY_LIMIT`（10）。
    - 個人トークン：`dl:u:<userId>:<日付>` を数え、上限はレベル別
-     （一般 0＝不可／VIP 20／プレミアム 50）。owner は従来通り無制限。
+     （一般 0＝不可／VIP 10／プレミアム 30）。owner は従来通り無制限。
    - 応答の形（ok / allowed / used / remaining / limit / role）は変えない。
      個人の場合は `role` に `"vip"`（レベル1）または `"premium"`（レベル2）、
      追加で `level` を返す（アプリ側は used/remaining/limit しか読まない）。
@@ -138,7 +142,7 @@ Worker 未対応の間、アプリ側は 404 を検知して従来動作に倒�
 const USER_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 // レベルごとの 1 日あたりダウンロード上限。一般は 0（ダウンロード不可）。
 // アプリ側 routers/users.py の LEVELS と必ず一致させること。
-const DL_LIMIT_BY_LEVEL = { 0: 0, 1: 20, 2: 50 };
+const DL_LIMIT_BY_LEVEL = { 0: 0, 1: 10, 2: 30 };
 const USER_LEVELS = [0, 1, 2];
 
 /** 人が読み間違えにくい文字だけで個人パスワード（12文字）を生成する。 */
@@ -457,7 +461,7 @@ async function handleOwnerUsersResetPassword(request, env) {
 
 ## DL カウントの個人対応（既存ハンドラの差し替え）
 
-`DL_DAILY_LIMIT` の変更（5 → 20）に加えて、`handleDlConsume` /
+`DL_DAILY_LIMIT`（10・共有 VIP は VIP レベル相当）に加えて、`handleDlConsume` /
 `handleDlStatus` のトークン解決を次の `resolveDlIdentity` に置き換える。
 共有トークンのカウンタキーと応答形式は従来通り維持する。
 
@@ -498,17 +502,23 @@ async function resolveDlIdentity(env, token) {
   owner → 従来通り。 それ以外は identity.key の使用数と identity.limit
   から used / remaining / limit を返す。
 
-## 視聴カウントの個人対応（/api/view/consume の追加処理）
+## 視聴カウントのレベル対応（/api/view/consume・/api/view/status）
 
-ボディに `userToken` がある場合、その個人ユーザーを解決し、一般レベル
-（レベル0）のときだけ `view:u:<userId>:<JST日付>` を数える（上限は
-`VIEW_DAILY_LIMIT` のまま）。解決できない・一般レベルでない場合は
-従来通り IP で数える。応答形式は変えない。
+v1.46 確定仕様：上限はレベル別（一般 5回／VIP 50回／プレミアム・owner
+は無制限で数えない）。素性の解決は `resolveViewIdentity`：
+- ボディ（またはクエリ）に `userToken` があれば個人ユーザーを解決し、
+  その人の単位で `view:u:<userId>:<JST日付>` を数える
+  （上限は `VIEW_LIMIT_BY_LEVEL = { 0: 5, 1: 50, 2: null }`）。
+- `vipToken` があれば共有トークンを解決し、VIP はその人の単位で
+  `view:s:<token>:<JST日付>` を数える（上限 `SHARED_VIP_VIEW_DAILY_LIMIT`
+  = 50）。owner は無制限。
+- どちらも無ければ従来通り IP で数える（上限 `VIEW_DAILY_LIMIT` = 5）。
+応答形式は従来通り（無制限のときだけ `unlimited: true` を加える）。
 
 ## デプロイ手順と確認
 
-1. Worker にルーティングと実装コードを追加し、`DL_DAILY_LIMIT` を 20 に
-   変更してデプロイする（アプリ側は先にデプロイされていても安全）。
+1. Worker にルーティングと実装コードを追加し、`DL_DAILY_LIMIT` を 10 に
+   してデプロイする（アプリ側は先にデプロイされていても安全）。
 2. owner で設定画面を開き、「ユーザー管理」からテストユーザーを作成。
 3. 作成時に表示された個人パスワードで（別のブラウザ／シークレット
    ウィンドウで）アップグレードし、プラン名とレベルが合うか確認。

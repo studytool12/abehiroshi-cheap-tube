@@ -1884,6 +1884,21 @@ body.page-watch .pbset-radio input {
   accent-color: rgba(var(--w-a1), 0.85);
 }
 
+body.page-watch .pbset-radio input:disabled {
+  cursor: not-allowed;
+}
+
+body.page-watch .pbset-radio-row.route-locked .pbset-radio {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+body.page-watch .pbset-note {
+  font-size: 0.7rem;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
 body.page-watch .pbset-mode-btn {
   font-size: 0.74rem;
   font-weight: 600;

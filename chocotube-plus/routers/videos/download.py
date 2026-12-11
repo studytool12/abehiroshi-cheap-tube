@@ -14,8 +14,8 @@ from routers.vip import VIP_COOKIE_NAME, WORKER_BASE_URL, _role_of
 router = APIRouter()
 
 # v1.18 VIP 区別化：ダウンロードは VIP 以上だけ。一般は禁止、
-# VIP は 1 日 20 回まで（v1.78 で 5 回から引き上げ。回数は Cloudflare
-# Worker の KV で数える）、プレミアムは 1 日 50 回まで、owner は無制限。
+# VIP は 1 日 10 回まで、プレミアムは 1 日 30 回まで、owner は無制限
+# （v1.46 レベル確定仕様。回数は Cloudflare Worker の KV で数える）。
 # 上限の定義は routers.users の LEVELS / SHARED_VIP_DL_DAILY_LIMIT が正で、
 # Worker 側の定数と一致させる。サムネイル（ytimg）は画像のため対象外。
 _DL_UPGRADE_MESSAGE = (
@@ -123,15 +123,19 @@ async def api_dl_status(request: Request):
     return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0, "emergency": emergency}
 
 
-async def _worker_view_consume(ip: str, user_token: str | None = None) -> dict | None:
+async def _worker_view_consume(ip: str, user_token: str | None = None, vip_token: str | None = None) -> dict | None:
     """Worker の /api/view/consume を呼ぶ。失敗時は None（通す）。
     v1.79: consume は非冪等なので、未到達が確実な ConnectError のときだけ再試行。
-    v1.78: 個人ユーザー（一般レベル）のときは userToken も送る。Worker が
-    対応していればその人単位で数え、未対応なら従来通り IP 単位で数える
-    （余分なフィールドは Worker 側で無視される）。"""
+    v1.78: 個人ユーザーのときは userToken も送る。Worker が対応していれば
+    その人単位で数え、未対応なら従来通り IP 単位で数える
+    （余分なフィールドは Worker 側で無視される）。
+    v1.46: 共有 VIP のときは vipToken も送る。Worker はレベル別の上限で
+    数える（一般 5回／VIP 50回／プレミアム・owner は無制限で数えない）。"""
     payload: dict = {"ip": ip}
     if user_token:
         payload["userToken"] = user_token
+    if vip_token:
+        payload["vipToken"] = vip_token
     client = await core.get_client()
     for attempt in range(2):
         try:
@@ -153,15 +157,21 @@ async def _worker_view_consume(ip: str, user_token: str | None = None) -> dict |
     return None
 
 
-async def _worker_view_status(ip: str) -> dict | None:
+async def _worker_view_status(ip: str, user_token: str | None = None, vip_token: str | None = None) -> dict | None:
     """Worker の /api/view/status を呼ぶ。失敗時は None。
-    v1.79: GET は冪等なので一時的な失敗で1回だけ再試行する。"""
+    v1.79: GET は冪等なので一時的な失敗で1回だけ再試行する。
+    v1.46: 個人トークン・共有 VIP トークンも渡し、その人の単位の残りを引く。"""
+    params: dict = {"ip": ip}
+    if user_token:
+        params["userToken"] = user_token
+    if vip_token:
+        params["vipToken"] = vip_token
     client = await core.get_client()
     for attempt in range(2):
         try:
             resp = await client.get(
                 f"{WORKER_BASE_URL}/api/view/status",
-                params={"ip": ip},
+                params=params,
                 timeout=_DL_WORKER_TIMEOUT,
             )
             if resp.status_code == 200:
@@ -180,16 +190,27 @@ async def _worker_view_status(ip: str) -> dict | None:
 @router.get("/api/view/status")
 async def api_view_status(request: Request):
     """今日の視聴権限と残り回数を返す（画面表示用）。
-    VIP/owner は unlimited、Free は IP 単位で 1 日 10 回まで。"""
-    role = await _role_of(request)
-    if role is not None:
-        return {"ok": True, "role": role, "unlimited": True, "used": 0, "remaining": None, "limit": None}
+    v1.46 レベル確定仕様：一般は 1 日 5 回まで、VIP は 1 日 50 回まで、
+    プレミアム／owner は無制限。一般と VIP は Worker で数えた残りを返す。"""
+    from routers.users import LEVELS, LEVEL_GENERAL, LEVEL_VIP
+    from routers.vip import _tier_of
+
+    tier = await _tier_of(request)
+    if tier in ("owner", "premium"):
+        return {"ok": True, "role": tier, "unlimited": True, "used": 0, "remaining": None, "limit": None}
     forwarded = request.headers.get("x-forwarded-for")
     ip = forwarded.split(",")[0].strip() if forwarded else ((request.client.host if request.client else None) or "unknown")
-    data = await _worker_view_status(ip)
+    limit = LEVELS[LEVEL_VIP]["view_daily_limit"] if tier == "vip" else LEVELS[LEVEL_GENERAL]["view_daily_limit"]
+    data = await _worker_view_status(
+        ip,
+        user_token=request.cookies.get(USER_COOKIE_NAME),
+        vip_token=request.cookies.get(VIP_COOKIE_NAME),
+    )
     if data is None:
-        return {"ok": True, "role": "free", "used": 0, "remaining": 10, "limit": 10}
-    return {"ok": True, "role": "free", "used": data.get("used", 0), "remaining": data.get("remaining", 10), "limit": data.get("limit", 10)}
+        return {"ok": True, "role": tier, "used": 0, "remaining": limit, "limit": limit}
+    if data.get("unlimited"):
+        return {"ok": True, "role": tier, "unlimited": True, "used": 0, "remaining": None, "limit": None}
+    return {"ok": True, "role": tier, "used": data.get("used", 0), "remaining": data.get("remaining", limit), "limit": data.get("limit", limit)}
 
 # Public base URL of the user's PC download proxy (ngrok fixed domain).
 # When it is reachable, via=pc downloads are 302-redirected straight to the
