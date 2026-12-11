@@ -1591,3 +1591,209 @@ body.page-dl .dl-history-del:hover {
   color: var(--text);
   background: var(--surface2);
 }
+
+/* ===== SUBSCRIPTIONS PAGE（登録チャンネル専用ページ） ===== */
+body.page-subscriptions .subs-main {
+  max-width: 1300px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+}
+
+body.page-subscriptions .subs-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.5rem;
+}
+
+body.page-subscriptions .subs-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--text);
+  flex: 1;
+}
+
+body.page-subscriptions .subs-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.45rem 1rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+  white-space: nowrap;
+}
+
+body.page-subscriptions .subs-refresh-btn:hover {
+  background: var(--surface2);
+  border-color: var(--border-glow);
+}
+
+body.page-subscriptions .subs-section-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 1.8rem 0 0.9rem;
+}
+
+body.page-subscriptions .subs-count {
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 0.4rem;
+}
+
+/* 空状態 */
+body.page-subscriptions .subs-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.8rem;
+  padding: 4rem 1rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+body.page-subscriptions .subs-empty svg { opacity: 0.35; }
+body.page-subscriptions .subs-empty p { font-size: 1rem; }
+body.page-subscriptions .subs-empty-hint { font-size: 0.82rem; opacity: 0.7; line-height: 1.7; }
+body.page-subscriptions .subs-empty--small { padding: 2rem 1rem; }
+
+body.page-subscriptions .subs-empty-actions {
+  display: flex;
+  gap: 0.7rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  margin-top: 0.4rem;
+}
+
+body.page-subscriptions .subs-empty-btn {
+  display: inline-block;
+  padding: 0.55rem 1.3rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #0ea5a4, #0d9488);
+  color: #fff;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+body.page-subscriptions .subs-empty-btn--ghost {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+/* 登録チャンネル一覧 */
+body.page-subscriptions .subs-channel-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 1rem;
+}
+
+body.page-subscriptions .subs-channel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 1rem;
+  transition: border-color 0.18s, background 0.18s;
+}
+
+body.page-subscriptions .subs-channel-card:hover {
+  border-color: var(--border-glow);
+  background: var(--surface2);
+}
+
+body.page-subscriptions .subs-channel-link {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  text-decoration: none;
+  color: var(--text);
+  flex: 1;
+  min-width: 0;
+}
+
+body.page-subscriptions .subs-channel-avatar {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 0.3s;
+  background: var(--skeleton-base);
+}
+
+body.page-subscriptions .subs-channel-avatar.loaded { opacity: 1; }
+
+body.page-subscriptions .subs-channel-avatar-ph {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  background: var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.3rem;
+  font-weight: 700;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+body.page-subscriptions .subs-channel-info { min-width: 0; flex: 1; }
+
+body.page-subscriptions .subs-channel-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 0.2rem;
+}
+
+body.page-subscriptions .subs-channel-meta {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+body.page-subscriptions .subs-unsub-btn {
+  align-self: flex-end;
+  padding: 0.3rem 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  background: transparent;
+  color: #f87171;
+  font-size: 0.75rem;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+}
+
+body.page-subscriptions .subs-unsub-btn:hover {
+  background: rgba(248, 113, 113, 0.12);
+  border-color: #f87171;
+}
+
+/* 新着フィード */
+body.page-subscriptions .subs-feed-status {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 0.8rem;
+  min-height: 1em;
+}
+
+body.page-subscriptions .subs-feed-date {
+  font-size: 0.7rem;
+  color: var(--muted);
+  opacity: 0.7;
+  padding: 0 0.4rem 0.4rem;
+}

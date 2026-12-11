@@ -68,6 +68,10 @@
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
         <span>ライブラリ</span>
       </a>
+      <a href="/subscriptions" class="sidebar-nav-link{% if active == 'subscriptions' %} active{% endif %}">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+        <span>登録チャンネル</span>
+      </a>
       <a href="/chat" class="sidebar-nav-link{% if active == 'chat' %} active{% endif %}">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         <span>チャット</span>
@@ -141,6 +145,9 @@
           </a>
           <a href="/library" class="header-shortcut{% if active == 'library' %} active{% endif %}" title="ライブラリ">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          </a>
+          <a href="/subscriptions" class="header-shortcut{% if active == 'subscriptions' %} active{% endif %}" title="登録チャンネル">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           </a>
           <a href="/chat" class="header-shortcut{% if active == 'chat' %} active{% endif %}" title="チャット">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -252,6 +259,7 @@
   <script src="/static/js/watch/watch-gesture.js?v={{ static_ver }}"></script>
   <script src="/static/js/watch/watch-controls.js?v={{ static_ver }}"></script>
   <script src="/static/js/pages/page-library.js?v={{ static_ver }}"></script>
+  <script src="/static/js/pages/page-subscriptions.js?v={{ static_ver }}"></script>
   <script src="/static/js/pages/page-dl.js?v={{ static_ver }}"></script>
   <script src="/static/js/pages/page-settings.js?v={{ static_ver }}"></script>
   <script src="/static/js/core/background.js?v={{ static_ver }}"></script>

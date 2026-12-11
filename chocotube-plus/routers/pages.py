@@ -318,6 +318,14 @@ async def library_page(request: Request):
     return templates.TemplateResponse(request, "library.html", {"active": "library"})
 
 
+@router.get("/subscriptions")
+async def subscriptions_page(request: Request):
+    # 登録チャンネル専用ページ。登録リストと新着フィードはどちらも
+    # ブラウザの localStorage が正で、このサーバーはページ表示だけを担う
+    # （新着の取得もブラウザから既存の /api/channels/{id}/latest を叩く）。
+    return templates.TemplateResponse(request, "subscriptions.html", {"active": "subscriptions"})
+
+
 @router.get("/settings")
 async def settings_page(request: Request):
     return templates.TemplateResponse(request, "settings.html", {"active": "settings"})

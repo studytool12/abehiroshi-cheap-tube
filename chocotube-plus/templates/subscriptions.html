@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}登録チャンネル — abehiroshi-cheap{% endblock %}
+{% block body_class %}page-subscriptions{% endblock %}
+{% set active = "subscriptions" %}
+{% block content %}
+<main class="subs-main">
+    <div class="subs-header">
+      <h1 class="subs-title">登録チャンネル</h1>
+      <button class="subs-refresh-btn" id="subsRefreshBtn">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+        新着を更新
+      </button>
+    </div>
+
+    <!-- 登録チャンネルが無い場合の空状態 -->
+    <div class="subs-empty" id="subsEmpty" hidden>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="48" height="48"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <p>登録しているチャンネルはありません</p>
+      <p class="subs-empty-hint">チャンネルページや動画ページの「登録」ボタンで追加すると、<br />ここに新着動画が集まるようになります</p>
+      <div class="subs-empty-actions">
+        <a class="subs-empty-btn" href="/">ホームで動画を探す</a>
+        <a class="subs-empty-btn subs-empty-btn--ghost" href="/trending">トレンドを見る</a>
+      </div>
+    </div>
+
+    <!-- 登録チャンネル一覧 -->
+    <section class="subs-channels" id="subsChannelsSection" hidden>
+      <h2 class="subs-section-title">登録中のチャンネル <span class="subs-count" id="subsCount"></span></h2>
+      <div class="subs-channel-list" id="subsChannelList"></div>
+    </section>
+
+    <!-- 新着フィード -->
+    <section class="subs-feed" id="subsFeedSection" hidden>
+      <h2 class="subs-section-title">新着動画</h2>
+      <div class="subs-feed-status" id="subsFeedStatus"></div>
+      <div class="subs-empty subs-empty--small" id="subsFeedEmpty" hidden>
+        <p>新着動画はまだありません</p>
+        <p class="subs-empty-hint">時間をおいて「新着を更新」を押してみてください</p>
+      </div>
+      <div class="video-grid" id="subsFeedGrid"></div>
+    </section>
+  </main>
+{% endblock %}
