@@ -30,13 +30,18 @@ async function fetchZernioStreamData(videoId, extraSignal) {
 }
 
 async function fetchAltStream(videoId, extraSignal) {
-  // v1.6: Piped 2件 → Invidious 1件の代替ストリーム取得（サーバー側で
-  // 順に試す。各10秒タイムアウトで最悪約30秒のため前端は35秒で切る）
+  // v1.6: Piped 2件 → Invidious 1件の代替ストリーム取得
+  // v1.45: サーバー側は 自前Innertube（Cloudflare／Vercel並列→GAS／直結）
+  // → Piped並列 → Invidious の順で、最悪約45秒（各段のタイムアウト合計
+  // ＋free の遅延）。前端の打ち切りを 35秒→50秒 に広げ、最遅の正規
+  // 経路が「あと少しで成功」を前端都合で捨てないようにする。auto
+  // レースでは勝者が決まり次第こちらは中断されるため、通常再生の
+  // 体感は変わらない。
   // v1.71: 再生設定で選んだ自前Innertubeの優先経路をサーバーへ伝える
   const _selfRoute = (typeof getSettings === 'function')
     ? (getSettings().selfRoute || '') : '';
   const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}${_selfRoute ? `?route=${encodeURIComponent(_selfRoute)}` : ''}`, {
-    signal: combineAbortSignals(extraSignal, 35000)
+    signal: combineAbortSignals(extraSignal, 50000)
   });
   if (!res.ok) throw new Error(`AltStream HTTP ${res.status}`);
   const data = await res.json();

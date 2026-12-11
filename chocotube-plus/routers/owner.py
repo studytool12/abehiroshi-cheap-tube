@@ -14,6 +14,8 @@
   バナー・検索APIの優先順位・緊急帯域保護モード・キャッシュの保持時間（v1.30）
   を変える（全使用者に適用）。
 - GET /api/owner/stats：累計アクセス数を返す（owner 専用）。
+- /api/owner/users 系：個人ユーザーの一覧・作成・レベル変更・利用停止・
+  個別ログアウト・パスワード再発行（v1.78・owner 専用）。
 - GET /api/site-settings：帯域モード・固定壁紙・お知らせバナー・検索APIの優先順位・緊急帯域保護モード・キャッシュの保持時間・累計アクセス数を返す（公開）。
   固定壁紙と帯域モードとお知らせバナーは全員が読むものなので認証なし。
 """
@@ -456,6 +458,177 @@ async def api_owner_feedback_read(request: Request):
         message = "認証サーバーに接続できませんでした" if status == 502 else "既読に失敗しました"
         return JSONResponse({"ok": False, "message": message}, status_code=status)
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# 個人ユーザー管理（v1.78・owner 専用）
+# owner が使う人ごとに個人パスワードを発行し、レベル（0=一般 / 1=VIP /
+# 2=プレミアム）を選べる。実データ（名前・レベル・パスワードのハッシュ・
+# 活動記録）は Worker の KV にだけあり、このサーバーは中継するだけ。
+# パスワードは Worker が生成し、作成・再発行の応答で一度だけ返ってくる。
+# ここでは表示のためにそのまま返すだけで、保存もログ出力もしない。
+# Worker が個人ユーザー API に未対応（404・error "not_found"）の間は
+# 503「準備中」を返し、従来機能には一切影響しない。
+# 仕様と Worker 側の実装は cloudflare-worker/USERS_API_SPEC.md。
+# ---------------------------------------------------------------------------
+
+_USER_NOT_READY = "個人ユーザーはまだ準備中です（認証サーバーの対応待ち）"
+
+
+def _valid_user_id(value) -> bool:
+    """個人ユーザー ID の形式（英数字と _- のみ・64文字まで）。"""
+    import re
+
+    return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", value) is not None
+
+
+def _valid_user_name(value) -> bool:
+    """個人ユーザーの表示名（1〜32文字）。"""
+    return isinstance(value, str) and 1 <= len(value.strip()) <= 32
+
+
+def _users_worker_error(status: int, result: dict, fallback: str):
+    """Worker の個人ユーザー API のエラーを利用者向け応答に変換する。"""
+    if status == 404 and result.get("error") == "not_found":
+        return JSONResponse({"ok": False, "message": _USER_NOT_READY}, status_code=503)
+    if status == 404:
+        return JSONResponse({"ok": False, "message": "ユーザーが見つかりません"}, status_code=404)
+    if status == 502:
+        return JSONResponse({"ok": False, "message": "認証サーバーに接続できませんでした"}, status_code=502)
+    return JSONResponse({"ok": False, "message": fallback}, status_code=status)
+
+
+@router.get("/api/owner/users")
+async def api_owner_users(request: Request):
+    """個人ユーザーの一覧（レベル・最終ログイン・ログイン回数・今日の視聴回数）。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    status, result = await _worker_get("/api/owner/users", {"token": token})
+    if status != 200 or not result.get("ok"):
+        return _users_worker_error(status, result, "ユーザー一覧の読み込みに失敗しました")
+    return {"ok": True, "users": result.get("users") or []}
+
+
+@router.post("/api/owner/users")
+async def api_owner_users_create(request: Request):
+    """個人ユーザーを作る。パスワードは Worker が生成し、この応答で
+    一度だけ返す（owner はその場で本人に渡す）。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    from routers.users import valid_level
+
+    name = (data.get("name") or "").strip()
+    level = data.get("level")
+    if not _valid_user_name(name):
+        return JSONResponse({"ok": False, "message": "名前は1〜32文字で入力してください"}, status_code=400)
+    if not valid_level(level):
+        return JSONResponse({"ok": False, "message": "レベルが正しくありません"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/users", {"token": token, "name": name, "level": level}
+    )
+    if status != 200 or not result.get("ok"):
+        return _users_worker_error(status, result, "ユーザーの作成に失敗しました")
+    return {"ok": True, "user": result.get("user"), "password": result.get("password")}
+
+
+@router.post("/api/owner/users/update")
+async def api_owner_users_update(request: Request):
+    """個人ユーザーのレベル変更・利用停止／再開。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    from routers.users import clear_user_verify_cache, valid_level
+
+    user_id = data.get("id")
+    if not _valid_user_id(user_id):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    payload: dict = {"token": token, "id": user_id}
+    if "level" in data:
+        if not valid_level(data["level"]):
+            return JSONResponse({"ok": False, "message": "レベルが正しくありません"}, status_code=400)
+        payload["level"] = data["level"]
+    if "disabled" in data:
+        if not isinstance(data["disabled"], bool):
+            return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+        payload["disabled"] = data["disabled"]
+    if len(payload) == 2:
+        return JSONResponse({"ok": False, "message": "変更する項目がありません"}, status_code=400)
+    status, result = await _worker_post("/api/owner/users/update", payload)
+    if status != 200 or not result.get("ok"):
+        return _users_worker_error(status, result, "ユーザーの変更に失敗しました")
+    # 停止・レベル変更をこのプロセスの検証キャッシュへすぐ反映させる。
+    clear_user_verify_cache()
+    return {"ok": True, "user": result.get("user")}
+
+
+@router.post("/api/owner/users/revoke")
+async def api_owner_users_revoke(request: Request):
+    """個人ユーザーの個別ログアウト。その人のトークンだけを無効化し、
+    他の利用者には影響しない（全体の一括強制ログアウトとは別）。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    from routers.users import clear_user_verify_cache
+
+    user_id = data.get("id")
+    if not _valid_user_id(user_id):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/users/revoke", {"token": token, "id": user_id}
+    )
+    if status != 200 or not result.get("ok"):
+        return _users_worker_error(status, result, "ログアウトに失敗しました")
+    clear_user_verify_cache()
+    return {"ok": True, "revoked": result.get("revoked", 0)}
+
+
+@router.post("/api/owner/users/reset-password")
+async def api_owner_users_reset_password(request: Request):
+    """個人パスワードの再発行。新しいパスワードはこの応答で一度だけ返し、
+    その人の既存トークンはすべて無効化される（Worker 側）。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    from routers.users import clear_user_verify_cache
+
+    user_id = data.get("id")
+    if not _valid_user_id(user_id):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/users/reset-password", {"token": token, "id": user_id}
+    )
+    if status != 200 or not result.get("ok"):
+        return _users_worker_error(status, result, "パスワードの再発行に失敗しました")
+    clear_user_verify_cache()
+    return {"ok": True, "password": result.get("password")}
 
 
 # ---------------------------------------------------------------------------

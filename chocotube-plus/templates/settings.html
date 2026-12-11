@@ -475,11 +475,11 @@
 
         <div class="settings-row settings-row--col" id="vipUpgradeRow">
           <div class="settings-row-info">
-            <div class="settings-row-label">合言葉でアップグレード</div>
-            <div class="settings-row-desc">VIP合言葉でVIPに、owner合言葉でownerになります。合言葉はこの端末・サーバーには保存されません</div>
+            <div class="settings-row-label">個人パスワード・合言葉でアップグレード</div>
+            <div class="settings-row-desc">ownerから渡された個人パスワードを入れると、その人のレベル（VIP / プレミアム）になります。移行期間中は共有のVIP合言葉も使えます。owner合言葉でownerになります。パスワード・合言葉はこの端末・サーバーには保存されません</div>
           </div>
           <div class="wallpaper-custom-row">
-            <input type="password" class="settings-text-input" id="vipPassphraseInput" placeholder="合言葉を入力" autocomplete="off" />
+            <input type="password" class="settings-text-input" id="vipPassphraseInput" placeholder="個人パスワード／合言葉を入力" autocomplete="off" />
             <button class="settings-danger-btn wallpaper-apply-btn" id="vipUpgradeBtn" type="button">アップグレード</button>
           </div>
           <div class="settings-row-desc" id="vipMessage"></div>
@@ -488,9 +488,9 @@
         <div class="settings-row" id="vipDowngradeRow" hidden>
           <div class="settings-row-info">
             <div class="settings-row-label">プランをやめる</div>
-            <div class="settings-row-desc">このブラウザのVIP / owner状態だけを解除します（Freeに戻ります）</div>
+            <div class="settings-row-desc">このブラウザのVIP / owner状態だけを解除します（一般に戻ります）</div>
           </div>
-          <button class="settings-danger-btn" id="vipDowngradeBtn" type="button">Freeに戻る</button>
+          <button class="settings-danger-btn" id="vipDowngradeBtn" type="button">一般に戻る</button>
         </div>
 
         <div class="settings-row settings-row--col" id="ownerForceLogoutRow" hidden>
@@ -554,7 +554,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">緊急帯域保護モード（全員に適用・owner専用）</div>
-              <div class="settings-row-desc">転送量が足りなくなりそうなときに使います。オンにすると全員が最低画質になり、free のダウンロードは止まり、検索の先読みもしなくなります。落ち着いたらオフに戻してください</div>
+              <div class="settings-row-desc">転送量が足りなくなりそうなときに使います。オンにすると全員が最低画質になり、一般のダウンロードは止まり、検索の先読みもしなくなります。落ち着いたらオフに戻してください</div>
             </div>
             <div class="wallpaper-custom-row">
               <label class="settings-row-desc"><input type="checkbox" id="ownerEmergencyEnabled" /> 緊急帯域保護モードをオンにする</label>
@@ -711,8 +711,33 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">ユーザー管理（owner専用）</div>
+              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（視聴1日10回・画質360pまで・ダウンロード不可）／ VIP（視聴・画質は無制限、ダウンロード1日20回）／ プレミアム（視聴・画質は無制限、ダウンロード1日50回）から選べます。パスワードは作成したときに一度だけ表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="text" class="settings-text-input" id="ownerUserNameInput" placeholder="名前（例：たろう）" maxlength="32" autocomplete="off" />
+              <label class="settings-row-desc">レベル
+                <select class="settings-text-input" id="ownerUserLevelSelect">
+                  <option value="0">一般</option>
+                  <option value="1" selected>VIP</option>
+                  <option value="2">プレミアム</option>
+                </select>
+              </label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerUserCreateBtn" type="button">作成する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerUserCreated"></div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerUserRefreshBtn" type="button">一覧を読み込む</button>
+              <span class="settings-row-desc" id="ownerUserCount"></span>
+            </div>
+            <div id="ownerUserList"></div>
+            <div class="settings-row-desc" id="ownerUserMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">要望・お問い合わせ（owner専用）</div>
-              <div class="settings-row-desc">サイトの要望フォームから届いた内容です。ここでだけ読めます（free・VIPには見えません）。返信を書くこともできますが、返信もここでだけ見られ、送った人には見えません</div>
+              <div class="settings-row-desc">サイトの要望フォームから届いた内容です。ここでだけ読めます（一般・VIPには見えません）。返信を書くこともできますが、返信もここでだけ見られ、送った人には見えません</div>
             </div>
             <div class="wallpaper-custom-row">
               <button class="settings-danger-btn wallpaper-apply-btn" id="ownerFeedbackRefreshBtn" type="button">一覧を読み込む</button>

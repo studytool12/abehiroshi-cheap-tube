@@ -4,35 +4,40 @@
 :root {
   /* abehiroshi-cheap 標準テーマ v1.4: 白背景・黒文字・ティール×バイオレット。
      本家YouTubeの赤とは明確に違う配色。角丸・影・グラデーションは
-     ロゴとヘッダーのアクセントにだけ使う。 */
+     ロゴとヘッダーのアクセントにだけ使う。
+     v1.79: アクセントを v1.73 の再生画面と共通のティール
+     （#0ea5a4→#0d9488）に統一し、グレーの強い境界線（#808080）を
+     柔らかいスレートに変えて choco-tube-plus 由来の硬い見た目を脱ぐ。 */
   --bg: #ffffff;
   --surface: #ffffff;
-  --surface2: #f0f0f0;
-  --border: #808080;
-  --border-glow: #404040;
-  --accent: #0e7490;
-  --accent-bright: #155e75;
+  --surface2: #eef4f4;
+  --border: #d3dce1;
+  --border-glow: #8fa6b0;
+  --accent: #0ea5a4;
+  --accent-bright: #0d9488;
   --cyan: #0f766e;
   --pink: #be185d;
-  --text: #000000;
-  --muted: #444444;
+  --text: #0f172a;
+  --muted: #52606d;
   --card-bg: #ffffff;
   --glow: rgba(0, 0, 0, 0);
   --glow-purple: rgba(0, 0, 0, 0);
   --glow-cyan: rgba(0, 0, 0, 0);
   --glow-pink: rgba(0, 0, 0, 0);
-  --skeleton-base: #e8e8e8;
-  --skeleton-shine: #f6f6f6;
-  --accent-rgb: 14, 116, 144;
-  --accent2-rgb: 21, 94, 117;
+  --skeleton-base: #e6eded;
+  --skeleton-shine: #f6fafa;
+  --accent-rgb: 14, 165, 164;
+  --accent2-rgb: 13, 148, 136;
   --cyan-rgb: 15, 118, 110;
-  --accent-glow-rgb: 14, 116, 144;
+  --accent-glow-rgb: 14, 165, 164;
 }
 
 html { scroll-behavior: smooth; }
 
 body {
-  font-family: "MS PGothic", "ＭＳ Ｐゴシック", "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Yu Gothic", YuGothic, Meiryo, sans-serif;
+  /* v1.79: MS Pゴシック先頭の旧来フォント指定をやめ、現代的な
+     ゴシックスタックに変更（見た目の「古さ」の主因だった）。 */
+  font-family: "Hiragino Kaku Gothic ProN", "Hiragino Sans", "Noto Sans JP", "Yu Gothic", YuGothic, Meiryo, sans-serif;
   background: var(--bg);
   color: var(--text);
   min-height: 100vh;
@@ -50,7 +55,7 @@ a { color: var(--accent); }
   color: var(--muted);
   cursor: pointer;
   padding: 6px;
-  border-radius: 0;
+  border-radius: 999px;
   transition: color 0.2s, background 0.2s, transform 0.4s;
   flex-shrink: 0;
 }
@@ -63,7 +68,7 @@ a { color: var(--accent); }
   align-items: center;
   gap: 0.35rem;
   padding: 0.38rem 0.75rem;
-  border-radius: 0;
+  border-radius: 999px;
   border: 1px solid var(--border);
   background: transparent;
   color: var(--muted);

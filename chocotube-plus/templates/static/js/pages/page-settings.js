@@ -517,12 +517,17 @@ function initVip() {
       const role = data.role || 'free';
       const vip = !!data.vip;
       const owner = !!data.owner;
-      statusLabel.textContent = owner ? 'owner' : (vip ? 'VIP' : 'Free');
+      const user = data.user || null;
+      // v1.78：表示名は plan（一般 / VIP / プレミアム / owner）を使う。
+      // role の値（free / vip / owner）は互換のため従来通り。
+      statusLabel.textContent = data.plan || (owner ? 'owner' : (vip ? 'VIP' : '一般'));
       let desc = owner
         ? 'ownerです。VIPの機能に加えて、一括強制ログアウトが使えます。ダウンロードは無制限です。'
-        : (vip
-          ? 'VIPです。VIP専用機能が使えます。'
-          : '通常プランです。合言葉でアップグレードできます。ダウンロードはVIP専用で、画質は360pまで、視聴は1日10回までです。');
+        : (user
+          ? `${user.name} さんの個人アカウント（${data.plan || ''}）で使っています。`
+          : (vip
+            ? 'VIPです。VIP専用機能が使えます。'
+            : '一般プランです。個人パスワードか合言葉でアップグレードできます。ダウンロードはVIP専用で、画質は360pまで、視聴は1日10回までです。'));
       // v1.18：VIP の今日のダウンロード残り回数を表示する。
       if (vip && !owner) {
         try {
@@ -561,7 +566,9 @@ function initVip() {
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.ok) {
         input.value = '';
-        showMessage(data.role === 'owner' ? 'ownerになりました' : 'VIPになりました');
+        showMessage(data.personal
+          ? `${(data.user && data.user.name) || ''} さん、${data.plan || 'VIP'}になりました`
+          : (data.role === 'owner' ? 'ownerになりました' : 'VIPになりました'));
         await refreshStatus();
       } else {
         showMessage(data.message || '合言葉が正しくありません');
@@ -582,7 +589,7 @@ function initVip() {
       try {
         await fetch('/api/vip/downgrade', { method: 'POST', credentials: 'same-origin' });
       } catch (_e) { /* Cookie 削除はベストエフォート */ }
-      showMessage('Freeに戻りました');
+      showMessage('一般に戻りました');
       await refreshStatus();
     });
   }
@@ -1196,6 +1203,194 @@ function initOwnerPanel() {
     if (wpImageInput) wpImageInput.value = '';
     setWallpaper(null);
   });
+
+  /* ユーザー管理（v1.78・owner 専用）。
+   * 個人ユーザーの一覧・作成・レベル変更・停止・個別ログアウト・
+   * パスワード再発行。データは Worker の KV にあり、ここは
+   * /api/owner/users 系の中継を叩くだけ。名前などの表示は textContent
+   * で入れる（HTML として解釈させない）。
+   * パスワードは作成・再発行の応答で一度だけ返ってくるので、その場で
+   * 表示して owner に本人へ渡してもらう（再表示はできない）。 */
+  const userListEl = document.getElementById('ownerUserList');
+  const userCountEl = document.getElementById('ownerUserCount');
+  const userRefreshBtn = document.getElementById('ownerUserRefreshBtn');
+  const userCreateBtn = document.getElementById('ownerUserCreateBtn');
+  const userNameInput = document.getElementById('ownerUserNameInput');
+  const userLevelSelect = document.getElementById('ownerUserLevelSelect');
+  const userCreatedEl = document.getElementById('ownerUserCreated');
+  const userMessageEl = document.getElementById('ownerUserMessage');
+  const showUserMessage = (text) => { if (userMessageEl) userMessageEl.textContent = text; };
+  const USER_LEVEL_NAMES = { 0: '一般', 1: 'VIP', 2: 'プレミアム' };
+
+  function formatUserDate(iso) {
+    if (!iso) return 'まだログインしていません';
+    try {
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return '';
+      return d.toLocaleString('ja-JP', { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    } catch (_e) { return ''; }
+  }
+
+  async function postUserApi(path, payload) {
+    const res = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || '失敗しました');
+    return data;
+  }
+
+  function showCreatedPassword(name, password) {
+    if (!userCreatedEl) return;
+    userCreatedEl.textContent = '';
+    const label = document.createElement('div');
+    label.textContent = `${name} さんの個人パスワード（この一度だけ表示します。本人に渡してください）：`;
+    const pw = document.createElement('div');
+    pw.style.fontWeight = 'bold';
+    pw.style.fontSize = '18px';
+    pw.style.userSelect = 'all';
+    pw.textContent = password;
+    userCreatedEl.appendChild(label);
+    userCreatedEl.appendChild(pw);
+  }
+
+  function renderUserItem(user) {
+    const wrap = document.createElement('div');
+    wrap.className = 'settings-row settings-row--col';
+    wrap.style.marginBottom = '10px';
+
+    const head = document.createElement('div');
+    head.className = 'settings-row-info';
+    const headLabel = document.createElement('div');
+    headLabel.className = 'settings-row-label';
+    headLabel.textContent = `${user.name || ''}（${USER_LEVEL_NAMES[user.level] || '一般'}${user.disabled ? '・停止中' : ''}）`;
+    head.appendChild(headLabel);
+    const headDesc = document.createElement('div');
+    headDesc.className = 'settings-row-desc';
+    const views = (user.viewToday === null || user.viewToday === undefined) ? '—' : String(user.viewToday);
+    headDesc.textContent = `最終ログイン：${formatUserDate(user.lastLoginAt)}／ログイン ${user.loginCount ?? 0} 回／今日の視聴 ${views} 回／今日のDL ${user.dlToday ?? '—'} 回`;
+    head.appendChild(headDesc);
+    wrap.appendChild(head);
+
+    const row = document.createElement('div');
+    row.className = 'wallpaper-custom-row';
+    const levelSelect = document.createElement('select');
+    levelSelect.className = 'settings-text-input';
+    [0, 1, 2].forEach((lv) => {
+      const opt = document.createElement('option');
+      opt.value = String(lv);
+      opt.textContent = USER_LEVEL_NAMES[lv];
+      if (lv === user.level) opt.selected = true;
+      levelSelect.appendChild(opt);
+    });
+    row.appendChild(levelSelect);
+
+    const levelBtn = document.createElement('button');
+    levelBtn.type = 'button';
+    levelBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+    levelBtn.textContent = 'レベル変更';
+    levelBtn.addEventListener('click', async () => {
+      levelBtn.disabled = true;
+      try {
+        await postUserApi('/api/owner/users/update', { id: user.id, level: Number(levelSelect.value) });
+        showUserMessage(`${user.name} さんのレベルを ${USER_LEVEL_NAMES[Number(levelSelect.value)]} に変えました`);
+        await loadUsers();
+      } catch (e) { showUserMessage(e.message); } finally { levelBtn.disabled = false; }
+    });
+    row.appendChild(levelBtn);
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+    toggleBtn.textContent = user.disabled ? '再開する' : '停止する';
+    toggleBtn.addEventListener('click', async () => {
+      if (!user.disabled && !window.confirm(`${user.name} さんを停止します。その人はログインできなくなります。よろしいですか？`)) return;
+      toggleBtn.disabled = true;
+      try {
+        await postUserApi('/api/owner/users/update', { id: user.id, disabled: !user.disabled });
+        showUserMessage(user.disabled ? `${user.name} さんを再開しました` : `${user.name} さんを停止しました`);
+        await loadUsers();
+      } catch (e) { showUserMessage(e.message); } finally { toggleBtn.disabled = false; }
+    });
+    row.appendChild(toggleBtn);
+
+    const revokeBtn = document.createElement('button');
+    revokeBtn.type = 'button';
+    revokeBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+    revokeBtn.textContent = 'ログアウト';
+    revokeBtn.addEventListener('click', async () => {
+      if (!window.confirm(`${user.name} さんだけをログアウトさせます。よろしいですか？`)) return;
+      revokeBtn.disabled = true;
+      try {
+        await postUserApi('/api/owner/users/revoke', { id: user.id });
+        showUserMessage(`${user.name} さんをログアウトさせました`);
+      } catch (e) { showUserMessage(e.message); } finally { revokeBtn.disabled = false; }
+    });
+    row.appendChild(revokeBtn);
+
+    const resetBtn = document.createElement('button');
+    resetBtn.type = 'button';
+    resetBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+    resetBtn.textContent = 'パスワード再発行';
+    resetBtn.addEventListener('click', async () => {
+      if (!window.confirm(`${user.name} さんのパスワードを再発行します。古いパスワードは使えなくなり、その人はログアウトされます。よろしいですか？`)) return;
+      resetBtn.disabled = true;
+      try {
+        const data = await postUserApi('/api/owner/users/reset-password', { id: user.id });
+        showCreatedPassword(user.name, data.password);
+        showUserMessage('新しいパスワードを表示しました。本人に渡してください');
+      } catch (e) { showUserMessage(e.message); } finally { resetBtn.disabled = false; }
+    });
+    row.appendChild(resetBtn);
+
+    wrap.appendChild(row);
+    return wrap;
+  }
+
+  async function loadUsers() {
+    if (!userListEl) return;
+    showUserMessage('読み込み中…');
+    try {
+      const res = await fetch('/api/owner/users', { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showUserMessage(data.message || '一覧の読み込みに失敗しました');
+        return;
+      }
+      const users = Array.isArray(data.users) ? data.users : [];
+      userListEl.textContent = '';
+      users.forEach((user) => userListEl.appendChild(renderUserItem(user)));
+      if (userCountEl) userCountEl.textContent = users.length ? `${users.length} 人` : 'まだいません';
+      showUserMessage(users.length ? '' : 'まだ個人ユーザーはいません。下のフォームから作成できます');
+    } catch (_e) {
+      showUserMessage('認証サーバーに接続できませんでした');
+    }
+  }
+
+  if (userRefreshBtn) userRefreshBtn.addEventListener('click', loadUsers);
+  if (userCreateBtn) {
+    userCreateBtn.addEventListener('click', async () => {
+      const name = (userNameInput && userNameInput.value || '').trim();
+      if (!name) { showUserMessage('名前を入力してください'); return; }
+      const level = userLevelSelect ? Number(userLevelSelect.value) : 1;
+      userCreateBtn.disabled = true;
+      showUserMessage('作成中…');
+      try {
+        const data = await postUserApi('/api/owner/users', { name, level });
+        if (userNameInput) userNameInput.value = '';
+        showCreatedPassword(name, data.password);
+        showUserMessage(`${name} さんを作成しました。表示されているパスワードを本人に渡してください`);
+        await loadUsers();
+      } catch (e) {
+        showUserMessage(e.message);
+      } finally {
+        userCreateBtn.disabled = false;
+      }
+    });
+  }
 
   /* 要望・お問い合わせ（v1.25・owner 専用）。
    * 一覧は /api/owner/feedback 経由（Render が owner Cookie をつけて Worker へ）。

@@ -1,8 +1,6 @@
 import asyncio
 import io
-import json
 import os
-import pathlib
 import re
 import time
 
@@ -45,34 +43,6 @@ async def qr_code(v: str = ""):
         media_type="image/svg+xml",
         headers={"Cache-Control": "public, max-age=86400"},
     )
-
-
-# ── Choco chat (内蔵データ) ───────────────────────────────────────────────────
-# かつては本家リポジトリ（kuru-bana/choco-chat-tool）から最新URLと利用規約を
-# 取得していた。独立に伴い、最終時点の内容をアプリ内に内蔵して返す。
-
-_CHAT_SERVER_URL = "https://choco-chats-production.up.railway.app"
-_TOS_PATH = pathlib.Path(__file__).with_name("chat_tos.json")
-
-
-def _load_tos() -> dict:
-    try:
-        return json.loads(_TOS_PATH.read_text(encoding="utf-8"))
-    except Exception:
-        return {"lastUpdated": "", "blocks": []}
-
-
-_TOS_DATA = _load_tos()
-
-
-@router.get("/api/tos")
-async def api_tos():
-    return JSONResponse(_TOS_DATA)
-
-
-@router.get("/choco-chat-new")
-async def choco_chat_new():
-    return JSONResponse({"url": _CHAT_SERVER_URL})
 
 
 # ── Backend status ────────────────────────────────────────────────────────────

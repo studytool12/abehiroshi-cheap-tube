@@ -108,26 +108,44 @@ function renderSections(videoId, streamData, meta, dlStatus) {
   container.innerHTML = '';
   const safeTitle = (meta.title || videoId).replace(/[/\\?%*:|"<>]/g, '_').substring(0, 80);
 
-  // v1.18 VIP 区別化：Free はダウンロード禁止。形式一覧は出さずに
+  // v1.18 VIP 区別化：一般プランはダウンロード不可。形式一覧は出さずに
   // アップグレード案内を出す（サムネイルは画像のため対象外で残す）。
+  // v1.78：プラン体系は 一般（DL不可）／VIP（1日20回）／プレミアム（1日50回）。
   const canDownload = !dlStatus || dlStatus.role !== 'free';
   if (dlStatus && dlStatus.role === 'free') {
     const box = document.createElement('div');
     box.className = 'dl-upgrade-box';
     box.innerHTML = `
-      <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
-      <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日5回までダウンロードできます。</div>
+      <div class="dl-upgrade-title">ダウンロードはVIP・プレミアム専用です</div>
+      <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日20回まで、プレミアムなら1日50回までダウンロードできます。</div>
       <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
     container.appendChild(box);
-  } else if (dlStatus && dlStatus.role === 'vip') {
+  } else if (dlStatus && (dlStatus.role === 'vip' || dlStatus.role === 'premium')) {
     const banner = document.createElement('div');
     banner.className = 'dl-limit-banner';
-    banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 3}回まで）`;
+    banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 20}回まで）`;
     container.appendChild(banner);
   } else if (dlStatus && dlStatus.role === 'owner') {
     const banner = document.createElement('div');
     banner.className = 'dl-limit-banner';
     banner.textContent = 'ダウンロード無制限（owner）';
+    container.appendChild(banner);
+  }
+
+  // v1.45: companion 以外（サーバー側フォールバック）で取得したときは
+  // 取得元を表示する。dlProxyBase が無いのでリンクは googlevideo 直接。
+  if (streamData._source && streamData._source !== 'companion') {
+    const SRC_LABELS = {
+      'innertube-self-worker': 'Cloudflare',
+      'innertube-self-vercel': 'Vercel',
+      'innertube-self': '自前Innertube',
+      'gas-innertube': 'GAS中継',
+      'worker-videoinfo': 'Workerキャッシュ',
+      'invidious-alt': 'Invidious',
+    };
+    const banner = document.createElement('div');
+    banner.className = 'dl-limit-banner';
+    banner.textContent = `PC中継がオフのため、サーバー経由（${SRC_LABELS[streamData._source] || streamData._source}）で取得しました`;
     container.appendChild(banner);
   }
 
@@ -504,6 +522,27 @@ function initDlHistory() {
   }
 }
 
+/* ===== Section skeletons (v1.79) =====
+   形式一覧の取得中にセクションの骨組みを先に出し、体感速度と
+   レイアウトの安定（CLS）を改善する。renderSections が
+   container.innerHTML = '' で置き換えるため、消し忘れは起きない。 */
+function showDlSkeletons(container) {
+  container.innerHTML = '';
+  for (let s = 0; s < 2; s++) {
+    const sec = document.createElement('div');
+    sec.className = 'dls-section dl-sk-section';
+    sec.setAttribute('aria-hidden', 'true');
+    let rows = '';
+    for (let r = 0; r < 3; r++) {
+      rows += '<div class="dl-sk-row"><div class="dl-sk-line" style="width:26%"></div><div class="dl-sk-line dl-sk-pill"></div></div>';
+    }
+    sec.innerHTML = `
+      <div class="dls-section-header"><div class="dl-sk-line" style="width:38%"></div></div>
+      <div class="dls-list">${rows}</div>`;
+    container.appendChild(sec);
+  }
+}
+
 /* ===== Main fetch ===== */
 let currentFetch = null;
 
@@ -526,7 +565,7 @@ async function fetchAndRender(videoId) {
   result.removeAttribute('hidden');
   loading.removeAttribute('hidden');
   fetchErr.setAttribute('hidden', '');
-  sections.innerHTML = '';
+  showDlSkeletons(sections);
   infoIn.setAttribute('hidden', '');
   infoSk.removeAttribute('hidden');
   thumbEl.setAttribute('hidden', '');
@@ -558,6 +597,19 @@ async function fetchAndRender(videoId) {
   fetchEduChoco2();
   initThumbPlay(videoId);
 
+  // v1.79: ダウンロード権限（/api/dl/status）は動画IDに依存しないため、
+  // dlstream の取得と並行して先に投げる。以前はストリーム取得の完了後に
+  // 直列で待っていたため、その往復（Render→Worker）ぶん描画が遅れていた。
+  // 失敗しても null で進む（従来通りバナー無しで描画する）。
+  const statusPromise = (async () => {
+    try {
+      const sres = await fetch('/api/dl/status', { signal: AbortSignal.timeout(5000) });
+      return sres.ok ? await sres.json() : null;
+    } catch (_e) {
+      return null;
+    }
+  })();
+
   // v1.4 (#4): PC中継が原因で dlstream が失敗した場合は、その旨を
   // 覚えておき、最終的なエラー表示で原因と対処を噛み合わせる。
   let pcOffMsg = '';
@@ -584,13 +636,8 @@ async function fetchAndRender(videoId) {
     currentStreamData = streamData;
 
     // v1.18：ダウンロード権限と残り回数を取ってから一覧を描く。
-    let dlStatus = null;
-    try {
-      const sres = await fetch('/api/dl/status', { signal: AbortSignal.timeout(5000) });
-      if (sres.ok) dlStatus = await sres.json();
-    } catch (_e) {
-      dlStatus = null;
-    }
+    // v1.79：取得自体は冒頭で並行開始済み。ここでは結果を待つだけ。
+    const dlStatus = await statusPromise;
     document.title = `${meta.title || '動画'} のダウンロード - abehiroshi-cheap`;
     currentDlMeta = { videoId, title: meta.title || '', author: meta.author || '' };
 
@@ -614,6 +661,7 @@ async function fetchAndRender(videoId) {
   } catch (e) {
     if (ctx.cancelled) return;
     loading.setAttribute('hidden', '');
+    sections.innerHTML = '';
     infoSk.setAttribute('hidden', '');
     // v1.4 (#4): PC中継オフが原因ならサーバーからの文言をそのまま表示し、
     // そうでなければ従来の案内を表示する

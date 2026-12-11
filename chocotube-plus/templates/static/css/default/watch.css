@@ -1,9 +1,11 @@
 /* ===== WATCH PAGE THEME VARIABLES ===== */
 /* Override in pro/watch.css for pro theme */
 body.page-watch {
-  --w-a1:   0, 0, 238;      /* primary accent RGB (classic blue) */
-  --w-a2:   0, 0, 204;      /* secondary accent RGB */
-  --w-adk:  #00008b;             /* accent dark – active button end */
+  /* v1.79: choco-tube-plus 由来のクラシックブルー（0,0,238）を、
+     サイト共通のティール（#0ea5a4→#0d9488）に置き換えて統一。 */
+  --w-a1:   14, 165, 164;   /* primary accent RGB (teal #0ea5a4) */
+  --w-a2:   13, 148, 136;   /* secondary accent RGB (teal #0d9488) */
+  --w-adk:  #0f766e;             /* accent dark – active button end */
   --w-dbg:  5, 9, 20;       /* dark backdrop RGB */
   --w-ok:   #4ade80;        /* status ok */
   --w-fail: #f87171;        /* status fail */
@@ -3704,7 +3706,7 @@ body.page-watch .qr-modal-url {
   margin-bottom: 0.9rem;
 }
 body.page-watch .qr-modal-copy-btn {
-  background: var(--accent, #0e7490);
+  background: var(--accent, #0ea5a4);
   color: #fff;
   border: none;
   border-radius: 6px;

@@ -521,7 +521,7 @@ function initDownloadBtn(videoId, meta) {
       } else {
         box.innerHTML = `
           <div class="dl-upgrade-title">ダウンロードはVIP専用です</div>
-          <div class="dl-upgrade-text">Freeプランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日5回までダウンロードできます。</div>
+          <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は360pまでで、視聴は1日10回までです。VIPになると1日20回まで、プレミアムなら1日50回までダウンロードできます。</div>
           <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
       }
       body.appendChild(box);

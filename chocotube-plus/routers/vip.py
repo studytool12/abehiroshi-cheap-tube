@@ -1,4 +1,4 @@
-"""VIP / owner 昇格フロー（v2 Step 5＋owner）。
+"""VIP / owner 昇格フロー（v2 Step 5＋owner＋v1.78 個人パスワード）。
 
 設定画面から合言葉を入力すると、Cloudflare Worker
 （https://abe.abehiroshi-cheap.workers.dev）の /api/vip/upgrade へ
@@ -7,6 +7,15 @@ Worker が合言葉で role を判定する：VIP 合言葉なら "vip"、owner 
 "owner"。成功したら Worker が発行したトークンを HttpOnly Cookie
 （VIP は choco_vip、owner は choco_owner・どちらも 30 日）に保存する。
 owner は VIP の特典も使える（is_vip は owner でも True）。
+
+v1.78：共有合言葉で一致しなかった場合は、owner から渡された個人
+パスワードでもないか Worker の /api/users/login で試す（主軸は個人
+パスワードへ移行。共有 VIP 合言葉は移行期間として存続し、既存の
+choco_vip クッキー保持者は有効期間中そのまま VIP として扱う）。
+個人ログインの成功時は choco_user Cookie に個人トークンを保存し、
+共有側の Cookie は消して役割を1つに保つ。個人ユーザーのレベルと
+上限の定義は routers.users、Worker 側の仕様は
+cloudflare-worker/USERS_API_SPEC.md を参照。
 
 状態の確認は Worker の /api/vip/verify に問い合わせ、role を受け取る。
 確認結果はプロセス内で 5 分だけキャッシュし、専用ルートのたびに
@@ -165,13 +174,22 @@ async def _worker_verify(token: str) -> str | None:
 
 
 async def _role_of(request: Request) -> str | None:
-    """このブラウザの権限を返す。"owner" / "vip" / None（Free）。"""
+    """このブラウザの権限を返す。"owner" / "vip" / None（一般）。
+    判定順は 共有 owner 合言葉 → 共有 VIP 合言葉（移行期間中も有効）→
+    個人ユーザー（v1.78）の順。個人ユーザーはレベル 1（VIP）以上なら
+    "vip" として扱い、レベル 0（一般）は None（制限は従来の free と同じ）。
+    既存の共有クッキー保持者の扱いは一切変えていない。"""
     owner_token = request.cookies.get(OWNER_COOKIE_NAME)
     if owner_token and await _worker_verify(owner_token) == "owner":
         return "owner"
     vip_token = request.cookies.get(VIP_COOKIE_NAME)
     if vip_token and await _worker_verify(vip_token) in ("vip", "owner"):
         return "vip"
+    from routers.users import current_user, role_for_level
+
+    user = await current_user(request)
+    if user is not None:
+        return role_for_level(user.get("level"))
     return None
 
 
@@ -183,6 +201,52 @@ async def is_vip(request: Request) -> bool:
 async def is_owner(request: Request) -> bool:
     """owner 専用ルートから呼ぶ。owner トークンが有効なら True。"""
     return await _role_of(request) == "owner"
+
+
+async def _try_personal_upgrade(request: Request, passphrase: str):
+    """v1.78：個人パスワードでのログインを試す。
+    成功したら choco_user Cookie 付きの応答を返す。個人パスワードでも
+    なければ（または Worker 未対応なら）None を返し、呼び出し側は従来の
+    合言葉エラーを返す。個人トークンは共有トークンとは別物なので、
+    共有側の Cookie は消して役割を1つに保つ。"""
+    from routers.users import (
+        USER_COOKIE_NAME,
+        USER_COOKIE_MAX_AGE,
+        level_name,
+        prime_user_cache,
+        role_for_level,
+        worker_user_login,
+    )
+
+    status, result = await worker_user_login(passphrase)
+    if status != 200 or not result.get("ok") or not result.get("token"):
+        return None
+    user = result.get("user")
+    if not isinstance(user, dict) or not user.get("id"):
+        return None
+    level = user.get("level")
+    prime_user_cache(result["token"], user)
+    response = JSONResponse(
+        {
+            "ok": True,
+            "role": role_for_level(level) or "free",
+            "personal": True,
+            "plan": level_name(level),
+            "user": {"id": user.get("id"), "name": user.get("name"), "level": level},
+            "expiresAt": result.get("expiresAt"),
+        }
+    )
+    response.set_cookie(
+        USER_COOKIE_NAME,
+        result["token"],
+        httponly=True,
+        samesite="lax",
+        max_age=USER_COOKIE_MAX_AGE,
+        secure=request.url.scheme == "https",
+    )
+    response.delete_cookie(VIP_COOKIE_NAME, secure=request.url.scheme == "https")
+    response.delete_cookie(OWNER_COOKIE_NAME, secure=request.url.scheme == "https")
+    return response
 
 
 @router.post("/api/vip/upgrade")
@@ -206,6 +270,13 @@ async def api_vip_upgrade(request: Request):
 
     status, result = await _worker_upgrade(passphrase)
     if status != 200 or not result.get("ok") or not result.get("token"):
+        # v1.78：共有合言葉でなければ、owner から渡された個人パスワード
+        # かもしれないので個人ログインを試す。Worker が個人ユーザー API に
+        # 未対応（404）の間は失敗に倒れ、従来通りの合言葉エラーになる。
+        personal = await _try_personal_upgrade(request, passphrase)
+        if personal is not None:
+            _clear_rate_failures(ip)
+            return personal
         _record_rate_failure(ip)
         if status == 429:
             message = "しばらく時間をおいてからもう一度お試しください"
@@ -220,6 +291,10 @@ async def api_vip_upgrade(request: Request):
     _clear_rate_failures(ip)
     role = result.get("role") or "vip"
     response = JSONResponse({"ok": True, "role": role, "expiresAt": result.get("expiresAt")})
+    # 共有合言葉で入ったら個人ログインは解除し、役割を1つに保つ。
+    from routers.users import USER_COOKIE_NAME
+
+    response.delete_cookie(USER_COOKIE_NAME, secure=request.url.scheme == "https")
     if role == "owner":
         # owner 昇格：owner Cookie を発行し、VIP Cookie は消して役割を1つにする。
         response.set_cookie(
@@ -246,7 +321,25 @@ async def api_vip_upgrade(request: Request):
 @router.get("/api/vip/status")
 async def api_vip_status(request: Request):
     role = await _role_of(request)
-    return {"ok": True, "vip": role is not None, "owner": role == "owner", "role": role or "free"}
+    # v1.78：個人ユーザーなら識別情報と表示用プラン名も返す（追加フィールド
+    # のみで、従来の role / vip / owner の意味は変えていない）。
+    # role の値は互換のため従来通り "free" / "vip" / "owner"。
+    # 画面表示の名称は plan（一般 / VIP / プレミアム / owner）を使う。
+    from routers.users import current_user, plan_name
+
+    user = await current_user(request)
+    return {
+        "ok": True,
+        "vip": role is not None,
+        "owner": role == "owner",
+        "role": role or "free",
+        "plan": plan_name(role, user),
+        "user": (
+            {"id": user["id"], "name": user["name"], "level": user["level"]}
+            if user is not None
+            else None
+        ),
+    }
 
 
 @router.get("/api/vip/open-url")
@@ -273,7 +366,11 @@ async def api_vip_open_url(request: Request, url: str = Query(default="")):
 
 @router.post("/api/vip/downgrade")
 async def api_vip_downgrade(request: Request):
+    from routers.users import USER_COOKIE_NAME
+
     response = JSONResponse({"ok": True})
     response.delete_cookie(VIP_COOKIE_NAME, secure=request.url.scheme == "https")
     response.delete_cookie(OWNER_COOKIE_NAME, secure=request.url.scheme == "https")
+    # v1.78：個人ログインも一緒に解除する（この端末だけ。一般に戻る）。
+    response.delete_cookie(USER_COOKIE_NAME, secure=request.url.scheme == "https")
     return response

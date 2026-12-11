@@ -49,10 +49,17 @@
  *                                     Render からは接続層で弾かれるため、
  *                                     Cloudflare 経由が自作検索の本命ルート
  *   - POST /api/dl/consume          : ダウンロード回数の消費（v1.18）。
- *                                     VIP は 1 日 3 回まで。owner は無制限で
- *                                     数えない。Free はアプリ側で弾く。
+ *                                     共有 VIP は 1 日 20 回まで（v1.78 で
+ *                                     5 回から引き上げ）。個人ユーザーは
+ *                                     レベル別（一般 不可／VIP 20 回／
+ *                                     プレミアム 50 回）。owner は無制限で
+ *                                     数えない。一般はアプリ側でも弾く。
  *   - GET  /api/dl/status?token=... : 今日のダウンロード残り回数（v1.18）。
- *   - POST /api/view/consume          : 視聴回数の消費（v1.21・free は 1 日 10 回まで・IP 単位）。
+ *                                     共有 VIP トークンと個人トークンの両対応。
+ *   - POST /api/view/consume          : 視聴回数の消費（v1.21・一般は 1 日 10 回まで）。
+ *                                     原則 IP 単位。v1.78：ボディに個人の
+ *                                     userToken があれば、その個人（一般
+ *                                     レベル）単位で数える。
  *   - GET  /api/view/status?ip=...     : 今日の視聴残り回数（v1.21）。
  *                                     トークン無効なら Free として返す。
  *   - POST /api/feedback               : 要望の送信（v1.25・公開）。
@@ -64,6 +71,34 @@
  *   - POST /api/owner/feedback/reply  : 要望への返信（v1.25・owner 専用）。
  *                                     返信も owner だけが読める。
  *   - POST /api/owner/feedback/read   : 要望を既読にする（v1.25・owner 専用）。
+ *   - POST /api/users/login           : 個人ログイン（v1.78）。owner が発行した
+ *                                     個人パスワードを照合し、個人トークン
+ *                                     （30日）を発行する。パスワードは
+ *                                     SHA-256 ハッシュだけを KV に保存する。
+ *   - GET  /api/users/verify          : 個人トークンの検証（v1.78）。
+ *                                     アプリ側が role 判定に使う。
+ *   - GET  /api/owner/users           : 個人ユーザーの一覧（v1.78・owner 専用）。
+ *                                     今日の視聴・DL 回数つき。ハッシュは出さない。
+ *   - POST /api/owner/users           : 個人ユーザーの作成（v1.78・owner 専用）。
+ *                                     生成したパスワードはこの応答で一度だけ返す。
+ *   - POST /api/owner/users/update    : レベル変更・停止／再開（v1.78・owner 専用）。
+ *                                     停止時はその人のトークンも全て無効化する。
+ *   - POST /api/owner/users/revoke    : 個別ログアウト（v1.78・owner 専用）。
+ *                                     その人のトークンだけを全て削除する。
+ *   - POST /api/owner/users/reset-password : パスワード再発行（v1.78・owner 専用）。
+ *                                     新パスワードを一度だけ返し、旧トークンは
+ *                                     全て無効化する。
+ *   - GET  /api/chat                  : 独自チャットのメッセージ取得（ログイン必須）。
+ *                                     ブラウザから直接読む。Render は通らない。
+ *   - POST /api/chat                  : 独自チャットへの投稿（ログイン必須）。
+ *                                     VIP／owner は既存トークン、free はアプリが
+ *                                     発行する proof（セッション Cookie の
+ *                                     SHA-256）で認証する。v1.78：個人トークン
+ *                                     でも照合し、レベル1以上は VIP バッジ扱い。
+ *                                     メッセージは
+ *                                     KV（ABE_CONFIG）に chat:messages として
+ *                                     最新200件だけ保存する。IP ごとに
+ *                                     3秒の連投制限つき。
  *   - GET  /api/stats/cache           : キャッシュの HIT／MISS 数とヒット率
  *                                     （v1.28・owner 専用）。保存中の件数も返す。
  *   - POST /api/owner/cache/clear     : キャッシュを全部削除する（v1.28・owner 専用）。
@@ -112,8 +147,11 @@ const VIDEOINFO_STORE_SECONDS = 30 * 24 * 60 * 60;
 // を圧迫しない。cachedAt は変えないため、新鮮さの判定（既定24時間）は
 // そのままで、古いデータが新鮮扱いされることはない。
 const VIDEOINFO_REFRESH_AFTER_SECONDS = 3 * 24 * 60 * 60;
-// VIP の 1 日あたりダウンロード回数の上限（v1.18）。owner は無制限。
-const DL_DAILY_LIMIT = 5;
+// 共有 VIP の 1 日あたりダウンロード回数の上限（v1.18）。
+// v1.78 で 5 → 20 に引き上げ。owner は無制限。
+// 個人ユーザーのレベル別上限は DL_LIMIT_BY_LEVEL（下の個人ユーザー節）で持ち、
+// アプリ側 routers/users.py の LEVELS と必ず一致させること。
+const DL_DAILY_LIMIT = 20;
 // ダウンロード回数カウンタ（KV `dl:<token>:<JST日付>`）の保存期間（2日）。
 const DL_COUNT_TTL_SECONDS = 2 * 24 * 60 * 60;
 
@@ -217,6 +255,36 @@ export default {
       return handleViewStatus(request, env, url);
     }
 
+    // v1.78 個人ユーザー：owner が発行する個人パスワード＋レベル制。
+    // 仕様と設計は cloudflare-worker/USERS_API_SPEC.md を参照。
+    if (request.method === "POST" && url.pathname === "/api/users/login") {
+      return handleUserLogin(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/users/verify") {
+      return handleUserVerify(request, env, url);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/owner/users") {
+      return handleOwnerUsersList(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/users") {
+      return handleOwnerUsersCreate(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/users/update") {
+      return handleOwnerUsersUpdate(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/users/revoke") {
+      return handleOwnerUsersRevoke(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/users/reset-password") {
+      return handleOwnerUsersResetPassword(request, env);
+    }
+
     // v1.25 要望送信機能：ブラウザから直接送るため CORS（プリフライト）も受ける。
     if (request.method === "OPTIONS" && url.pathname === "/api/feedback") {
       return new Response(null, { status: 204, headers: corsHeaders() });
@@ -236,6 +304,19 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/owner/feedback/read") {
       return handleOwnerFeedbackRead(request, env);
+    }
+
+    // 独自チャット：ブラウザから直接読み書きするため CORS（プリフライト）も受ける。
+    if (request.method === "OPTIONS" && url.pathname === "/api/chat") {
+      return new Response(null, { status: 204, headers: chatCorsHeaders() });
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/chat") {
+      return handleChatList(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/chat") {
+      return handleChatPost(request, env);
     }
 
     // v1.28 キャッシュのヒット率と削除（owner 専用）。
@@ -376,11 +457,48 @@ async function dlTokenRole(env, token) {
 }
 
 /**
+ * ダウンロード用にトークンの素性を解決する（v1.78 で個人トークン対応）。
+ * 共有 owner → { kind: "owner" }（無制限）
+ * 共有 VIP   → { kind: "shared", limit: DL_DAILY_LIMIT, key: "dl:<token>:<日付>" }
+ * 個人       → { kind: "user", userId, level, limit: DL_LIMIT_BY_LEVEL[level],
+ *               key: "dl:u:<userId>:<日付>" }
+ * 無効       → null
+ * 共有トークンのカウンタキーと応答形式は従来通り維持する。
+ */
+async function resolveDlIdentity(env, token) {
+  if (!token) return null;
+  const sharedRole = await dlTokenRole(env, token);
+  if (sharedRole === "owner") return { kind: "owner" };
+  if (sharedRole === "vip") {
+    return { kind: "shared", limit: DL_DAILY_LIMIT, key: `dl:${token}:${jstToday()}` };
+  }
+  const rec = await resolveUserToken(env, token);
+  if (!rec) return null;
+  const level = USER_LEVELS.includes(rec.level) ? rec.level : 0;
+  return {
+    kind: "user",
+    userId: rec.id,
+    level,
+    limit: DL_LIMIT_BY_LEVEL[level],
+    key: `dl:u:${rec.id}:${jstToday()}`,
+  };
+}
+
+/** DL の応答に使う role 名。個人はレベルで出し分ける。 */
+function dlRoleName(identity) {
+  if (identity.kind === "user") {
+    return identity.level >= 2 ? "premium" : identity.level === 1 ? "vip" : "free";
+  }
+  return "vip";
+}
+
+/**
  * POST /api/dl/consume（v1.18）
- * リクエスト JSON: { "token": "VIP/owner トークン" }
- * VIP は 1 日 DL_DAILY_LIMIT 回まで。1 回消費して残りを返す。
- * 上限到達時は allowed:false。owner は数えずに常に許可。
- * トークン無効は 403。
+ * リクエスト JSON: { "token": "共有 VIP/owner トークン or 個人トークン" }
+ * 上限まで 1 回消費して残りを返す。上限到達時は allowed:false。
+ * owner は数えずに常に許可。トークン無効は 403。
+ * 上限は素性で決まる：共有 VIP は DL_DAILY_LIMIT（v1.78 で 20）、
+ * 個人はレベル別（一般 0＝常に不可／VIP 20／プレミアム 50）。
  */
 async function handleDlConsume(request, env) {
   let body = {};
@@ -390,45 +508,50 @@ async function handleDlConsume(request, env) {
     return jsonResponse({ ok: false, error: "invalid_request" }, 400);
   }
   const token = String(body.token || "").trim();
-  const role = await dlTokenRole(env, token);
-  if (!role) {
+  const identity = await resolveDlIdentity(env, token);
+  if (!identity) {
     return jsonResponse({ ok: false, error: "invalid_token" }, 403);
   }
-  if (role === "owner") {
+  if (identity.kind === "owner") {
     return jsonResponse({ ok: true, allowed: true, unlimited: true, role: "owner" });
   }
-  const key = `dl:${token}:${jstToday()}`;
-  const raw = await env.ABE_CONFIG.get(key);
+  const role = dlRoleName(identity);
+  const extra = identity.kind === "user" ? { level: identity.level } : {};
+  const raw = await env.ABE_CONFIG.get(identity.key);
   const used = raw === null ? 0 : Number(raw) || 0;
-  if (used >= DL_DAILY_LIMIT) {
-    return jsonResponse({ ok: true, allowed: false, used, remaining: 0, limit: DL_DAILY_LIMIT, role: "vip" });
+  if (used >= identity.limit) {
+    return jsonResponse({ ok: true, allowed: false, used, remaining: 0, limit: identity.limit, role, ...extra });
   }
-  await env.ABE_CONFIG.put(key, String(used + 1), { expirationTtl: DL_COUNT_TTL_SECONDS });
-  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: DL_DAILY_LIMIT - (used + 1), limit: DL_DAILY_LIMIT, role: "vip" });
+  await env.ABE_CONFIG.put(identity.key, String(used + 1), { expirationTtl: DL_COUNT_TTL_SECONDS });
+  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: identity.limit - (used + 1), limit: identity.limit, role, ...extra });
 }
 
 /**
  * GET /api/dl/status?token=...（v1.18）
  * 今日のダウンロード残り回数を返す。トークン無効・未指定は Free として返す。
+ * v1.78：個人トークンの場合はその人のレベル別上限で返す。
  */
 async function handleDlStatus(request, env, url) {
   const token = (url.searchParams.get("token") || "").trim();
-  const role = await dlTokenRole(env, token);
-  if (!role) {
+  const identity = await resolveDlIdentity(env, token);
+  if (!identity) {
     return jsonResponse({ ok: true, role: "free", used: 0, remaining: 0, limit: 0 });
   }
-  if (role === "owner") {
+  if (identity.kind === "owner") {
     return jsonResponse({ ok: true, role: "owner", unlimited: true, used: 0, remaining: null, limit: null });
   }
-  const raw = await env.ABE_CONFIG.get(`dl:${token}:${jstToday()}`);
+  const raw = await env.ABE_CONFIG.get(identity.key);
   const used = raw === null ? 0 : Number(raw) || 0;
-  return jsonResponse({ ok: true, role: "vip", used, remaining: Math.max(0, DL_DAILY_LIMIT - used), limit: DL_DAILY_LIMIT });
+  const extra = identity.kind === "user" ? { level: identity.level } : {};
+  return jsonResponse({ ok: true, role: dlRoleName(identity), used, remaining: Math.max(0, identity.limit - used), limit: identity.limit, ...extra });
 }
 
 /**
  * 視聴回数カウンタ（v1.21）
- * free は 1 日 VIEW_DAILY_LIMIT 回まで。IP 単位で数える
- * （free にはトークンがないため、アプリがクライアント IP を送る）。
+ * 一般は 1 日 VIEW_DAILY_LIMIT 回まで。原則は IP 単位で数える
+ * （一般には共有トークンがないため、アプリがクライアント IP を送る）。
+ * v1.78：個人ユーザーは userToken が来れば個人単位でも数える
+ * （一般レベルのときだけ。キーは view:u:<userId>:<日付>）。
  * VIP/owner は数えない。アプリ側は Worker に届かないとき通す。
  */
 const VIEW_DAILY_LIMIT = 10;
@@ -445,9 +568,23 @@ async function handleViewConsume(request, env) {
   } catch (_e) {
     return jsonResponse({ ok: false, error: "invalid_request" }, 400);
   }
-  const ip = String(body.ip || "").trim();
-  if (!ip) return jsonResponse({ ok: false, error: "invalid_ip" }, 400);
-  const key = _viewKey(ip);
+  // v1.78：ボディに個人トークン（userToken）があれば、その個人ユーザー
+  // （一般レベル）の単位で view:u:<userId>:<日付> を数える。解決できない・
+  // 一般レベルでない場合は従来通り IP 単位で数える。応答の形は変えない。
+  // （VIP 以上はアプリ側が consume 自体を呼ばない。）
+  let key = null;
+  const userToken = String(body.userToken || "").trim();
+  if (userToken) {
+    const rec = await resolveUserToken(env, userToken);
+    if (rec && (USER_LEVELS.includes(rec.level) ? rec.level : 0) === 0) {
+      key = `view:u:${rec.id}:${jstToday()}`;
+    }
+  }
+  if (!key) {
+    const ip = String(body.ip || "").trim();
+    if (!ip) return jsonResponse({ ok: false, error: "invalid_ip" }, 400);
+    key = _viewKey(ip);
+  }
   const raw = await env.ABE_CONFIG.get(key);
   const used = raw === null ? 0 : Number(raw) || 0;
   if (used >= VIEW_DAILY_LIMIT) {
@@ -463,6 +600,333 @@ async function handleViewStatus(request, env, url) {
   const raw = await env.ABE_CONFIG.get(_viewKey(ip));
   const used = raw === null ? 0 : Number(raw) || 0;
   return jsonResponse({ ok: true, used, remaining: Math.max(0, VIEW_DAILY_LIMIT - used), limit: VIEW_DAILY_LIMIT });
+}
+
+/**
+ * 個人ユーザー（v1.78）
+ * owner が使う人ごとに個人パスワードを発行し、レベル（0=一般 / 1=VIP /
+ * 2=プレミアム）を持たせる。パスワードは SHA-256 ハッシュだけを KV に
+ * 保存し、平文は保存しない。生成したパスワードは作成・再発行の応答で
+ * 一度だけ返し、それ以外では誰にも見せない（owner の一覧にも出さない）。
+ * 仕様は cloudflare-worker/USERS_API_SPEC.md を参照。
+ */
+const USER_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
+// レベルごとの 1 日あたりダウンロード上限。一般は 0（ダウンロード不可）。
+// アプリ側 routers/users.py の LEVELS と必ず一致させること。
+const DL_LIMIT_BY_LEVEL = { 0: 0, 1: 20, 2: 50 };
+const USER_LEVELS = [0, 1, 2];
+
+/** 人が読み間違えにくい文字だけで個人パスワード（12文字）を生成する。 */
+function generateUserPassword() {
+  const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const out = [];
+  while (out.length < 12) {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    for (const b of bytes) {
+      if (b >= 256 - (256 % alphabet.length)) continue; // 偏り防止の棄却サンプリング
+      out.push(alphabet[b % alphabet.length]);
+      if (out.length >= 12) break;
+    }
+  }
+  return out.join("");
+}
+
+/** 個人ユーザーのレコードを全件読む（数十人規模の想定）。 */
+async function listUserRecords(env) {
+  const records = [];
+  let cursor;
+  for (let page = 0; page < 5; page++) {
+    const listed = await env.ABE_CONFIG.list({ prefix: "users:", cursor, limit: 100 });
+    for (const entry of listed.keys || []) {
+      try {
+        const raw = await env.ABE_CONFIG.get(entry.name);
+        if (!raw) continue;
+        const rec = JSON.parse(raw);
+        if (rec && typeof rec.id === "string" && typeof rec.hash === "string") {
+          records.push(rec);
+        }
+      } catch (_e) { /* 壊れたレコードは飛ばす */ }
+    }
+    if (listed.list_complete || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  return records;
+}
+
+/** owner 向けに返す形（ハッシュは絶対に含めない）。 */
+function publicUser(rec, extra = {}) {
+  return {
+    id: rec.id,
+    name: rec.name,
+    level: USER_LEVELS.includes(rec.level) ? rec.level : 0,
+    disabled: rec.disabled === true,
+    createdAt: rec.createdAt || null,
+    lastLoginAt: rec.lastLoginAt || null,
+    loginCount: rec.loginCount || 0,
+    ...extra,
+  };
+}
+
+/** 個人トークンを検証し、ユーザーレコードを返す。無効・停止中は null。 */
+async function resolveUserToken(env, token) {
+  if (!token) return null;
+  const raw = await env.ABE_CONFIG.get(`user_tokens:${token}`);
+  if (!raw) return null;
+  let userId = "";
+  try {
+    userId = JSON.parse(raw).userId || "";
+  } catch (_e) {
+    return null;
+  }
+  if (!userId) return null;
+  const recRaw = await env.ABE_CONFIG.get(`users:${userId}`);
+  if (!recRaw) return null;
+  try {
+    const rec = JSON.parse(recRaw);
+    if (!rec || rec.disabled === true) return null;
+    return rec;
+  } catch (_e) {
+    return null;
+  }
+}
+
+/** その人の個人トークンをすべて削除する（個別ログアウト）。削除数を返す。 */
+async function revokeUserTokens(env, userId) {
+  let revoked = 0;
+  let cursor;
+  for (let page = 0; page < 5; page++) {
+    const listed = await env.ABE_CONFIG.list({ prefix: "user_tokens:", cursor, limit: 100 });
+    for (const entry of listed.keys || []) {
+      try {
+        const raw = await env.ABE_CONFIG.get(entry.name);
+        if (!raw) continue;
+        if (JSON.parse(raw).userId === userId) {
+          await env.ABE_CONFIG.delete(entry.name);
+          revoked++;
+        }
+      } catch (_e) { /* 壊れたトークンは飛ばす */ }
+    }
+    if (listed.list_complete || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  return revoked;
+}
+
+/**
+ * POST /api/users/login
+ * リクエスト JSON: { "passphrase": "個人パスワード" }
+ * 成功: { ok: true, token, expiresAt, user: { id, name, level } }
+ * 失敗（違う・停止中）: 403 { ok: false, error: "invalid_passphrase" }
+ * 短時間の連続失敗: 429 { ok: false, error: "rate_limited" }
+ * 最終ログイン日時とログイン回数をレコードに記録する（活動監視用）。
+ */
+async function handleUserLogin(request, env) {
+  const clientIp = getClientIp(request);
+  const rateKey = `user_rate:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  if (rate.count >= RATE_LIMIT_MAX_FAILURES) {
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const passphrase = body && typeof body.passphrase === "string" ? body.passphrase : "";
+  if (!passphrase) {
+    await recordRateFailure(env, rateKey, rate);
+    return jsonResponse({ ok: false, error: "invalid_passphrase" }, 403);
+  }
+  const inputHash = await sha256Hex(passphrase);
+  const records = await listUserRecords(env);
+  const rec = records.find((r) => timingSafeEqual(inputHash, String(r.hash).trim().toLowerCase()));
+  if (!rec || rec.disabled === true) {
+    await recordRateFailure(env, rateKey, rate);
+    return jsonResponse({ ok: false, error: "invalid_passphrase" }, 403);
+  }
+  const token = randomToken(32);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const expiresAt = nowSeconds + USER_TOKEN_TTL_SECONDS;
+  await env.ABE_CONFIG.put(
+    `user_tokens:${token}`,
+    JSON.stringify({ userId: rec.id, issuedAt: nowSeconds, expiresAt }),
+    { expirationTtl: USER_TOKEN_TTL_SECONDS },
+  );
+  rec.lastLoginAt = new Date().toISOString();
+  rec.loginCount = (rec.loginCount || 0) + 1;
+  await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
+  await env.ABE_CONFIG.delete(rateKey);
+  return jsonResponse({
+    ok: true,
+    token,
+    expiresAt,
+    user: { id: rec.id, name: rec.name, level: USER_LEVELS.includes(rec.level) ? rec.level : 0 },
+  });
+}
+
+/**
+ * GET /api/users/verify?token=...（Authorization: Bearer でも可）
+ * 有効: { ok: true, user: { id, name, level } } / 無効: 403。
+ */
+async function handleUserVerify(request, env, url) {
+  const auth = request.headers.get("Authorization") || "";
+  const bearer = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  const token = bearer || url.searchParams.get("token") || "";
+  const rec = await resolveUserToken(env, token);
+  if (!rec) {
+    return jsonResponse({ ok: false, error: "invalid_token" }, 403);
+  }
+  return jsonResponse({
+    ok: true,
+    user: { id: rec.id, name: rec.name, level: USER_LEVELS.includes(rec.level) ? rec.level : 0 },
+  });
+}
+
+/**
+ * GET /api/owner/users（owner 専用）
+ * 個人ユーザーの一覧を、今日の視聴・DL 回数つきで返す。ハッシュは出さない。
+ */
+async function handleOwnerUsersList(request, env, url) {
+  const token = await requireOwnerTokenFromQuery(request, env, url);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const records = await listUserRecords(env);
+  const today = jstToday();
+  const users = [];
+  for (const rec of records) {
+    const viewRaw = await env.ABE_CONFIG.get(`view:u:${rec.id}:${today}`);
+    const dlRaw = await env.ABE_CONFIG.get(`dl:u:${rec.id}:${today}`);
+    users.push(publicUser(rec, {
+      viewToday: viewRaw === null ? 0 : Number(viewRaw) || 0,
+      dlToday: dlRaw === null ? 0 : Number(dlRaw) || 0,
+    }));
+  }
+  users.sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+  return jsonResponse({ ok: true, users });
+}
+
+/**
+ * POST /api/owner/users（owner 専用）
+ * リクエスト JSON: { "token": "...", "name": "表示名", "level": 0|1|2 }
+ * パスワードを生成し、ハッシュだけを保存する。平文はこの応答で一度だけ返す。
+ * 成功: { ok: true, user: {...}, password: "<生成したパスワード>" }
+ */
+async function handleOwnerUsersCreate(request, env) {
+  const body = await readJsonBody(request);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const name = body && typeof body.name === "string" ? body.name.trim() : "";
+  const level = body ? body.level : null;
+  if (!name || name.length > 32 || !USER_LEVELS.includes(level)) {
+    return jsonResponse({ ok: false, error: "invalid_user" }, 400);
+  }
+  const password = generateUserPassword();
+  const rec = {
+    id: "u" + randomToken(8),
+    name,
+    hash: await sha256Hex(password),
+    level,
+    disabled: false,
+    createdAt: new Date().toISOString(),
+    lastLoginAt: null,
+    loginCount: 0,
+  };
+  await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
+  return jsonResponse({ ok: true, user: publicUser(rec), password });
+}
+
+/** 対象ユーザーを読む。なければ null。 */
+async function findUserRecord(env, userId) {
+  if (!userId || typeof userId !== "string") return null;
+  try {
+    const raw = await env.ABE_CONFIG.get(`users:${userId}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch (_e) {
+    return null;
+  }
+}
+
+/**
+ * POST /api/owner/users/update（owner 専用）
+ * リクエスト JSON: { "token": "...", "id": "...", "level"?: 0|1|2, "disabled"?: bool }
+ * 停止（disabled: true）にしたら、その人のトークンもすべて無効化する。
+ */
+async function handleOwnerUsersUpdate(request, env) {
+  const body = await readJsonBody(request);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const rec = await findUserRecord(env, body && body.id);
+  if (!rec) {
+    return jsonResponse({ ok: false, error: "user_not_found" }, 404);
+  }
+  if (body.level !== undefined) {
+    if (!USER_LEVELS.includes(body.level)) {
+      return jsonResponse({ ok: false, error: "invalid_user" }, 400);
+    }
+    rec.level = body.level;
+  }
+  if (body.disabled !== undefined) {
+    if (typeof body.disabled !== "boolean") {
+      return jsonResponse({ ok: false, error: "invalid_user" }, 400);
+    }
+    rec.disabled = body.disabled;
+  }
+  await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
+  if (rec.disabled === true) {
+    await revokeUserTokens(env, rec.id);
+  }
+  return jsonResponse({ ok: true, user: publicUser(rec) });
+}
+
+/**
+ * POST /api/owner/users/revoke（owner 専用）
+ * リクエスト JSON: { "token": "...", "id": "..." }
+ * その人のトークンだけをすべて削除する（個別ログアウト）。他の利用者や
+ * 共有トークンには影響しない。成功: { ok: true, revoked: <削除数> }
+ */
+async function handleOwnerUsersRevoke(request, env) {
+  const body = await readJsonBody(request);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const rec = await findUserRecord(env, body && body.id);
+  if (!rec) {
+    return jsonResponse({ ok: false, error: "user_not_found" }, 404);
+  }
+  const revoked = await revokeUserTokens(env, rec.id);
+  return jsonResponse({ ok: true, revoked });
+}
+
+/**
+ * POST /api/owner/users/reset-password（owner 専用）
+ * リクエスト JSON: { "token": "...", "id": "..." }
+ * 新しいパスワードを生成してハッシュを差し替え、その人のトークンを
+ * すべて無効化する。平文はこの応答で一度だけ返す。
+ * 成功: { ok: true, password: "<新しいパスワード>" }
+ */
+async function handleOwnerUsersResetPassword(request, env) {
+  const body = await readJsonBody(request);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const rec = await findUserRecord(env, body && body.id);
+  if (!rec) {
+    return jsonResponse({ ok: false, error: "user_not_found" }, 404);
+  }
+  const password = generateUserPassword();
+  rec.hash = await sha256Hex(password);
+  await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
+  await revokeUserTokens(env, rec.id);
+  return jsonResponse({ ok: true, password });
 }
 
 // v1.25 要望送信機能の設定：1件1000文字まで・IP ごとに1時間5件まで・90日保存。
@@ -645,6 +1109,161 @@ async function handleOwnerFeedbackRead(request, env) {
   rec.read = true;
   await env.ABE_CONFIG.put(key, JSON.stringify(rec), { expirationTtl: FEEDBACK_STORE_SECONDS });
   return jsonResponse({ ok: true });
+}
+
+// 独自チャットの設定：1件500文字まで・名前は20文字まで・最新200件を保持。
+// 連投制限は同一 IP から3秒に1件まで。
+const CHAT_MAX_TEXT_LENGTH = 500;
+const CHAT_MAX_NAME_LENGTH = 20;
+const CHAT_KEEP_MESSAGES = 200;
+const CHAT_RATE_INTERVAL_SECONDS = 3;
+const CHAT_MESSAGES_KEY = "chat:messages";
+
+/** チャット用の CORS ヘッダー（ブラウザから直接読み書きするため GET も許可）。 */
+function chatCorsHeaders() {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+  };
+}
+
+/** チャット用の JSON レスポンス（CORS つき・キャッシュ禁止）。 */
+function chatJsonResponse(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...chatCorsHeaders(),
+    },
+  });
+}
+
+/**
+ * チャットの認証を行う。戻り値は role（"owner" / "vip" / "free"）か null。
+ * - token があれば既存の VIP／owner トークンとして KV で照合する。
+ * - token が無ければ proof を見る。proof はアプリ（Render）の
+ *   /api/chat/bootstrap が、ログイン済みブラウザにだけ返す
+ *   sha256("chatproof:" + セッション Cookie 値) の16進文字列。
+ *   Cookie 値は公開の静的マーカー＋世代番号で、ここでは KV の現在の
+ *   世代番号から候補を組み立てて照合する（owner の一括ログアウトで
+ *   世代が上がると、古い proof は自動的に無効になる）。
+ *   これはサイト本体のログイン判定と同等の強さで、新しい認証は作らない。
+ */
+async function chatAuthRole(env, creds) {
+  if (creds && typeof creds.token === "string" && creds.token) {
+    const shared = await getTokenRole(env, creds.token);
+    if (shared) return shared;
+    // v1.78：個人トークンでも照合する。レベル1以上は VIP バッジ扱い、
+    // 一般レベルは free バッジ扱い。停止中・無効な個人トークンは null。
+    const rec = await resolveUserToken(env, creds.token);
+    if (rec) {
+      const level = USER_LEVELS.includes(rec.level) ? rec.level : 0;
+      return level >= 1 ? "vip" : "free";
+    }
+    return null;
+  }
+  const proof = creds && typeof creds.proof === "string" ? creds.proof : "";
+  if (!proof) return null;
+  let gen = 0;
+  try {
+    const raw = await env.ABE_CONFIG.get("session_generation");
+    const parsed = raw === null ? 0 : Number(raw);
+    if (Number.isFinite(parsed)) gen = parsed;
+  } catch (_e) {
+    gen = 0;
+  }
+  const candidates = [`${RENDER_AUTH_COOKIE_VALUE}:${gen}`, RENDER_AUTH_COOKIE_VALUE];
+  for (const value of candidates) {
+    const expected = await sha256Hex(`chatproof:${value}`);
+    if (timingSafeEqual(expected, proof)) return "free";
+  }
+  return null;
+}
+
+/** 保存済みメッセージ（古い順の配列）を読む。壊れていたら空配列。 */
+async function readChatMessages(env) {
+  try {
+    const raw = await env.ABE_CONFIG.get(CHAT_MESSAGES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_e) {
+    return [];
+  }
+}
+
+/**
+ * GET /api/chat?after=<id>&token=...&proof=...
+ * ログイン済みユーザーだけが読める。after より新しいメッセージだけを
+ * 古い順で返す（after 無しなら保持している全件）。
+ * 成功: { ok: true, role, messages: [{ id, name, role, text, ts }] }
+ * 未ログイン: 401 { ok: false, error: "login_required" }
+ */
+async function handleChatList(request, env, url) {
+  const role = await chatAuthRole(env, {
+    token: url.searchParams.get("token") || "",
+    proof: url.searchParams.get("proof") || "",
+  });
+  if (!role) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+  const after = url.searchParams.get("after") || "";
+  const all = await readChatMessages(env);
+  const messages = after ? all.filter((m) => String(m.id) > after) : all;
+  return chatJsonResponse({ ok: true, role, messages });
+}
+
+/**
+ * POST /api/chat
+ * リクエスト JSON: { "name": "表示名", "text": "本文", "token": "VIP/owner トークン（あれば）", "proof": "free 用 proof（あれば）" }
+ * 成功: { ok: true, message: { id, name, role, text, ts } }
+ * 未ログイン: 401 / 連投: 429 { ok: false, error: "too_fast" } / 入力不正: 400
+ */
+async function handleChatPost(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return chatJsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const role = await chatAuthRole(env, body);
+  if (!role) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+
+  const text = typeof body.text === "string" ? body.text.trim() : "";
+  if (!text || text.length > CHAT_MAX_TEXT_LENGTH) {
+    return chatJsonResponse({ ok: false, error: "invalid_text" }, 400);
+  }
+  let name = typeof body.name === "string" ? body.name.trim() : "";
+  if (name.length > CHAT_MAX_NAME_LENGTH) {
+    return chatJsonResponse({ ok: false, error: "invalid_name" }, 400);
+  }
+  if (!name) name = role === "owner" ? "owner" : role === "vip" ? "VIP" : "ゲスト";
+
+  // 連投制限：同一 IP の前回投稿から3秒未満なら 429。
+  const clientIp = getClientIp(request);
+  const rateKey = `chat_rate:${clientIp}`;
+  const nowMs = Date.now();
+  try {
+    const lastRaw = await env.ABE_CONFIG.get(rateKey);
+    const last = lastRaw === null ? 0 : Number(lastRaw) || 0;
+    if (nowMs - last < CHAT_RATE_INTERVAL_SECONDS * 1000) {
+      return chatJsonResponse({ ok: false, error: "too_fast" }, 429);
+    }
+  } catch (_e) {
+    // 読めないときは通す（制限はベストエフォート）。
+  }
+  await env.ABE_CONFIG.put(rateKey, String(nowMs), {
+    expirationTtl: CHAT_RATE_INTERVAL_SECONDS * 10,
+  });
+
+  const message = {
+    id: `${nowMs}:${randomToken(4)}`,
+    name,
+    role,
+    text,
+    ts: nowMs,
+  };
+  const messages = await readChatMessages(env);
+  messages.push(message);
+  const kept = messages.slice(-CHAT_KEEP_MESSAGES);
+  await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(kept));
+  return chatJsonResponse({ ok: true, message });
 }
 
 /**

@@ -448,14 +448,37 @@ async def _comp_player_ext_one(base_url: str, video_id: str):
 
 async def _comp_player_ext(video_id: str):
     """External companions (primary host, then the fallback host).
-    Returns the player JSON, or None when not configured / unreachable."""
+    Returns the player JSON, or None when not configured / unreachable.
+
+    v1.45 高速安定化：ホストを直列でなく並列に試す。死んだトンネルは
+    「速く失敗」せず応答が返るまで 15 秒以上ぶら下がることが実測で
+    分かっており（Funnel の 502 は約16秒、ngrok のエラー応答は約56秒。
+    アプリ側タイムアウトで打ち切っても1ホスト最悪約29秒）、直列だと
+    2ホスト全滅の判定だけで最悪約58秒かかり、その間ダウンロードも
+    再生も進まなかった。player POST は冪等なので並列化しても意味は
+    変わらず、全滅判定は最速のホスト基準（最悪約29秒）に縮む。
+    最初に成功したホストの結果を採用し、残りはキャンセルする。"""
     if not _COMP_EXT_URLS or not _COMP_EXT_SECRET:
         return None
-    for base_url in _COMP_EXT_URLS:
-        data = await _comp_player_ext_one(base_url, video_id)
-        if data is not None:
-            return data
-    return None
+    if len(_COMP_EXT_URLS) == 1:
+        return await _comp_player_ext_one(_COMP_EXT_URLS[0], video_id)
+    tasks = [asyncio.create_task(_comp_player_ext_one(base_url, video_id)) for base_url in _COMP_EXT_URLS]
+    try:
+        pending = set(tasks)
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                try:
+                    data = t.result()
+                except Exception:
+                    data = None
+                if data is not None:
+                    return data
+        return None
+    finally:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
 
 
 @router.get("/api/companionstream/{video_id}")
@@ -502,29 +525,142 @@ async def _comp0(video_id: str, local: bool = False, request: Request = None):
     return _limit_formats_for_role(out, role, emergency=await is_emergency())
 
 
+async def _dlstream_server_fallback(video_id: str) -> dict | None:
+    """v1.45: companion が使えないときのサーバー側フォールバック。
+
+    ダウンロードページは companion 専用設計だったため、自宅PCが落ちて
+    いると形式一覧が一切出なかった（要望「なんかダウンロードできない」
+    の主因）。ここでは既存の取得経路だけを再利用して形式一覧を組む：
+      1) 自前 Innertube チェーン（abe Worker player → Vercel → GAS／直結）。
+         _fetch_self_innertube が _ny 正規化済みの googlevideo URL を返す。
+      2) abe Worker の videoinfo KV キャッシュ（Invidious 互換形）。
+         _fetch_worker_videoinfo。形式一覧とメタデータの両方が入っている。
+      3) Invidious alt インスタンス（_fetch_alt_invidious）。
+    どの経路も返すのは小さな JSON だけで、ダウンロードリンクは
+    googlevideo 直接（/download の 302 方式）になる。dlProxyBase は
+    付けないためフロントは via=pc を付けず、バイト列が Render を
+    通ることはない（帯域原則）。全部失敗したら None。
+
+    v1.45 高速化：videoinfo（Worker の KV キャッシュ参照）は形式取得と
+    並行して先に投げる。従来は経路1の成功後に直列で待っており、形式が
+    取れていてもメタデータ分（最悪12秒）だけ表示が遅れていた。videoinfo
+    は分岐1（メタデータ補完）と分岐2（形式そのもの）の両方で使うため、
+    先行取得しても無駄にならない。分岐3へ落ちた場合だけキャンセルする。"""
+    info_task = asyncio.create_task(_fetch_worker_videoinfo(video_id))
+    self_out = await _fetch_self_innertube(video_id)
+    if self_out and (self_out.get("formatStreams") or self_out.get("adaptiveFormats")):
+        out = {
+            "formatStreams": self_out.get("formatStreams") or [],
+            "adaptiveFormats": self_out.get("adaptiveFormats") or [],
+            "_source": self_out.get("_source") or "innertube-self",
+            "title": self_out.get("title") or "",
+            "author": "",
+            "viewCount": 0,
+            "publishedText": "",
+            "videoThumbnails": [],
+            "storyboards": [],
+        }
+        # メタデータだけ videoinfo（KV キャッシュ）で補う。形式一覧は
+        # player 側の新しい署名 URL を優先するため取り込まない。
+        # v1.45: videoinfo は先行取得済み（info_task）の結果を使う。
+        info = await info_task
+        if info:
+            out["title"] = info.get("title") or out["title"]
+            out["author"] = info.get("author") or ""
+            try:
+                out["viewCount"] = int(info.get("viewCount") or 0)
+            except Exception:
+                out["viewCount"] = 0
+            out["publishedText"] = info.get("publishedText") or ""
+            out["videoThumbnails"] = info.get("videoThumbnails") or []
+            out["storyboards"] = info.get("storyboards") or []
+        return out
+    info = await info_task
+    if info:
+        fs = info.get("formatStreams") or []
+        af = info.get("adaptiveFormats") or []
+        if fs or af:
+            try:
+                view_count = int(info.get("viewCount") or 0)
+            except Exception:
+                view_count = 0
+            return {
+                "formatStreams": fs,
+                "adaptiveFormats": af,
+                "_source": "worker-videoinfo",
+                "title": info.get("title") or "",
+                "author": info.get("author") or "",
+                "viewCount": view_count,
+                "publishedText": info.get("publishedText") or "",
+                "videoThumbnails": info.get("videoThumbnails") or [],
+                "storyboards": info.get("storyboards") or [],
+            }
+    # 分岐3では videoinfo は使わない。まだ走っていたら止める。
+    if not info_task.done():
+        info_task.cancel()
+    alt_out, _used = await _fetch_alt_invidious(video_id)
+    if alt_out and (alt_out.get("formatStreams") or alt_out.get("adaptiveFormats")):
+        return {
+            "formatStreams": alt_out.get("formatStreams") or [],
+            "adaptiveFormats": alt_out.get("adaptiveFormats") or [],
+            "_source": alt_out.get("_source") or "invidious-alt",
+            "title": alt_out.get("title") or "",
+            "author": "",
+            "viewCount": 0,
+            "publishedText": "",
+            "videoThumbnails": [],
+            "storyboards": [],
+        }
+    return None
+
+
+async def _dlstream_respond(out: dict, request: Request):
+    """dlstream の共通の仕上げ：権限ディレイ＋形式制限をかけて返す。"""
+    from routers.vip import _role_of
+
+    role = await _role_of(request)
+    await _free_stream_delay(role)
+    return _limit_formats_for_role(out, role, emergency=await is_emergency())
+
+
 @router.get("/api/dlstream/{video_id}")
 async def _dlstream(video_id: str, request: Request):
     """Download-page data backed by the companion: stream formats plus the
     metadata the dl page renders (title/author/thumbnails). Used because the
-    public Invidious pool cannot serve most videos anymore."""
+    public Invidious pool cannot serve most videos anymore.
+    v1.45: companion が全滅した場合はサーバー側フォールバック
+    （_dlstream_server_fallback）で形式一覧を返す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     data = await _comp_player_ext(video_id)
+    comp_error = None
     if data is None:
         if _COMP_EXT_URLS:
-            return JSONResponse({"error": "companion hosts unreachable"}, status_code=502)
-        if not await _comp_ensure():
-            return JSONResponse({"error": "companion unavailable"}, status_code=502)
-        data = await _comp_player(video_id)
-    if not data:
-        return JSONResponse({"error": "companion request failed"}, status_code=502)
+            comp_error = "companion hosts unreachable"
+        elif not await _comp_ensure():
+            comp_error = "companion unavailable"
+        else:
+            data = await _comp_player(video_id)
+            if not data:
+                comp_error = "companion request failed"
+    if data is None:
+        # companion が全滅していても、サーバー側の取得経路で形式一覧を
+        # 返せるうちは返す。全部だめなときだけ従来の 502 を返す。
+        out = await _dlstream_server_fallback(video_id)
+        if out is None:
+            return JSONResponse({"error": comp_error or "companion request failed"}, status_code=502)
+        return await _dlstream_respond(out, request)
     ps = data.get("playabilityStatus") or {}
     if ps.get("status") not in ("OK", None):
         return JSONResponse({"error": f"not playable: {ps.get('reason') or ps.get('status')}"}, status_code=502)
     sd = data.get("streamingData") or {}
     out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="companion")
     if not out["formatStreams"] and not out["adaptiveFormats"]:
-        return JSONResponse({"error": "no streams"}, status_code=502)
+        # v1.45: companion が応答しても形式が空ならサーバー側も試す
+        out = await _dlstream_server_fallback(video_id)
+        if out is None:
+            return JSONResponse({"error": "no streams"}, status_code=502)
+        return await _dlstream_respond(out, request)
     vd = data.get("videoDetails") or {}
     out["title"] = vd.get("title") or ""
     out["author"] = vd.get("author") or ""
@@ -547,11 +683,7 @@ async def _dlstream(video_id: str, request: Request):
         # blocked by the user's web filter).
         out["dlProxyBase"] = _COMP_EXT_URL
         out["dlToken"] = _COMP_EXT_SECRET
-    from routers.vip import _role_of
-
-    role = await _role_of(request)
-    await _free_stream_delay(role)
-    return _limit_formats_for_role(out, role, emergency=await is_emergency())
+    return await _dlstream_respond(out, request)
 
 
 _EDU_PARAMS_URLS = [
@@ -783,19 +915,18 @@ def _piped_to_invidious(piped: dict) -> dict:
 
 
 async def _fetch_piped_info(video_id: str) -> dict | None:
+    # v1.45 高速化：共有クライアントを使う（理由は _fetch_via_worker と同じ）。
+    cl = await get_client()
     for instance in _PIPED_INSTANCES:
         try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(12.0), follow_redirects=True
-            ) as cl:
-                r = await cl.get(f"{instance}/streams/{video_id}")
-                r.raise_for_status()
-                data = r.json()
-                if isinstance(data, dict) and data.get("error"):
-                    continue
-                if not data.get("title"):
-                    continue
-                return _piped_to_invidious(data)
+            r = await cl.get(f"{instance}/streams/{video_id}", timeout=httpx.Timeout(12.0))
+            r.raise_for_status()
+            data = r.json()
+            if isinstance(data, dict) and data.get("error"):
+                continue
+            if not data.get("title"):
+                continue
+            return _piped_to_invidious(data)
         except Exception:
             continue
     return None
@@ -815,14 +946,13 @@ async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
     abe Worker が既定）を使う。"""
     base = os.environ.get("VIP_WORKER_URL", "").strip().rstrip("/") or "https://abe.abehiroshi-cheap.workers.dev"
     try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(12.0), follow_redirects=True
-        ) as cl:
-            r = await cl.get(f"{base}/api/cache/videoinfo/{video_id}")
-            r.raise_for_status()
-            data = r.json()
-            if isinstance(data, dict) and not data.get("error") and data.get("title"):
-                return data
+        # v1.45 高速化：共有クライアントを使う（理由は _fetch_via_worker と同じ）。
+        cl = await get_client()
+        r = await cl.get(f"{base}/api/cache/videoinfo/{video_id}", timeout=httpx.Timeout(12.0))
+        r.raise_for_status()
+        data = r.json()
+        if isinstance(data, dict) and not data.get("error") and data.get("title"):
+            return data
     except Exception:
         pass
     return None
@@ -1112,7 +1242,9 @@ _ALT_INVIDIOUS_INSTANCES = [
 ]
 _ALT_TIMEOUT = 10.0
 _ALT_CACHE: dict = {}
-_ALT_TTL = 120
+# v1.45: 120秒→300秒。署名 URL の有効期限（約6時間）に対して十分短く、
+# 同じ動画を開き直したときの再取得（Piped／Invidious への往復）を減らす。
+_ALT_TTL = 300
 _ALT_CACHE_MAX = 200
 
 
@@ -1186,21 +1318,25 @@ async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
     try:
         from routers.vip import WORKER_BASE_URL
 
-        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0), follow_redirects=True) as cl:
-            r = await cl.get(f"{WORKER_BASE_URL}/api/yt/player/{video_id}")
-            if r.status_code == 200:
-                data = r.json()
-                ps = data.get("playabilityStatus") or {}
-                status = ps.get("status")
-                if status in ("OK", None):
-                    sd = data.get("streamingData") or {}
-                    if sd.get("formats") or sd.get("adaptiveFormats"):
-                        out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-worker")
-                        if out["formatStreams"] or out["adaptiveFormats"]:
-                            out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-                            _self_cache_put(cache_key, out)
-                            _SELF_LAST_REASON = ""
-                            return out
+        # v1.45 高速化：リクエストごとに新規クライアントを作らず共有
+        # クライアント（core.get_client）を使う。従来は呼び出しのたびに
+        # TLS ハンドシェイクからやり直しており、1回あたり 0.1〜0.3 秒の
+        # 無駄があった（フォールバックの段数分だけ積み上がる）。
+        cl = await get_client()
+        r = await cl.get(f"{WORKER_BASE_URL}/api/yt/player/{video_id}", timeout=httpx.Timeout(12.0))
+        if r.status_code == 200:
+            data = r.json()
+            ps = data.get("playabilityStatus") or {}
+            status = ps.get("status")
+            if status in ("OK", None):
+                sd = data.get("streamingData") or {}
+                if sd.get("formats") or sd.get("adaptiveFormats"):
+                    out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-worker")
+                    if out["formatStreams"] or out["adaptiveFormats"]:
+                        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                        _self_cache_put(cache_key, out)
+                        _SELF_LAST_REASON = ""
+                        return out
     except Exception:
         pass
     return None
@@ -1214,24 +1350,50 @@ async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
     try:
         vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
         if vercel_base:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(12.0), follow_redirects=True) as cl:
-                r = await cl.get(f"{vercel_base}/api/yt/player/{video_id}")
-                if r.status_code == 200:
-                    data = r.json()
-                    ps = data.get("playabilityStatus") or {}
-                    status = ps.get("status")
-                    if status in ("OK", None):
-                        sd = data.get("streamingData") or {}
-                        if sd.get("formats") or sd.get("adaptiveFormats"):
-                            out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-vercel")
-                            if out["formatStreams"] or out["adaptiveFormats"]:
-                                out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-                                _self_cache_put(cache_key, out)
-                                _SELF_LAST_REASON = ""
-                                return out
+            # v1.45 高速化：_fetch_via_worker と同じく共有クライアントを使う。
+            cl = await get_client()
+            r = await cl.get(f"{vercel_base}/api/yt/player/{video_id}", timeout=httpx.Timeout(12.0))
+            if r.status_code == 200:
+                data = r.json()
+                ps = data.get("playabilityStatus") or {}
+                status = ps.get("status")
+                if status in ("OK", None):
+                    sd = data.get("streamingData") or {}
+                    if sd.get("formats") or sd.get("adaptiveFormats"):
+                        out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-vercel")
+                        if out["formatStreams"] or out["adaptiveFormats"]:
+                            out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                            _self_cache_put(cache_key, out)
+                            _SELF_LAST_REASON = ""
+                            return out
     except Exception:
         pass
     return None
+
+
+async def _first_success(coros) -> dict | None:
+    """複数の取得コルーチンを並列に走らせ、最初の成功（None でない結果）を
+    返す。全滅したら None。勝者が決まった時点で残りはキャンセルする
+    （api_video_info の Invidious／Piped レースと同じ方式）。
+    対象はいずれも冪等な GET 取得で、結果は同じ形に正規化されるため、
+    どれが勝っても後段の扱いは変わらない。"""
+    tasks = [asyncio.create_task(c) for c in coros]
+    try:
+        pending = set(tasks)
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for t in done:
+                try:
+                    r = t.result()
+                except Exception:
+                    r = None
+                if r is not None:
+                    return r
+        return None
+    finally:
+        for t in tasks:
+            if not t.done():
+                t.cancel()
 
 
 async def _fetch_self_innertube(video_id: str, route: str = "auto") -> dict | None:
@@ -1241,16 +1403,31 @@ async def _fetch_self_innertube(video_id: str, route: str = "auto") -> dict | No
     v1.71: route で優先経路を選べる（cloudflare／vercel／self の単一選択。
     再生ページのラジオで指定）。選んだ経路を最初に試し、失敗したら従来の
     順（Cloudflare → Vercel → GAS／直結）でフォールバックする。
-    route="auto"（未指定）は従来通り。キャッシュは経路ごとに分ける。"""
+    route="auto"（未指定）は従来通り。キャッシュは経路ごとに分ける。
+
+    v1.45 高速安定化：auto のときは Cloudflare と Vercel を直列でなく
+    並列レースにする。従来は Worker がタイムアウト（12秒）まで沈黙すると
+    Vercel の開始自体が12秒遅れ、チェーン全体の最悪時間が膨らんでいた。
+    両方とも自前インフラへの冪等な GET で、返す形も同じため、速い方を
+    採用しても意味は変わらない。両方失敗したときだけ従来通り GAS／直結
+    （_fetch_via_self）へ進む。route を明示した場合はユーザーの選択を
+    尊重し、従来の直列順（選択経路→旧順）を維持する。"""
     now = time.time()
     cache_key = video_id if route == "auto" else f"{video_id}|{route}"
     hit = _SELF_CACHE.get(cache_key)
     if hit and now - hit[0] < _SELF_TTL:
         return hit[1]
+    if route == "auto":
+        out = await _first_success([
+            _fetch_via_worker(video_id, cache_key),
+            _fetch_via_vercel(video_id, cache_key),
+        ])
+        if out:
+            return out
+        return await _fetch_via_self(video_id, cache_key)
     order = ["cloudflare", "vercel", "self"]
-    if route in order:
-        order.remove(route)
-        order.insert(0, route)
+    order.remove(route)
+    order.insert(0, route)
     for name in order:
         if name == "cloudflare":
             out = await _fetch_via_worker(video_id, cache_key)
@@ -1278,13 +1455,14 @@ async def _fetch_via_self(video_id: str, cache_key: str) -> dict | None:
     gas_url = os.environ.get("GAS_INNERTUBE_URL", "").strip().rstrip("/")
     if gas_url:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(10.0), follow_redirects=True) as cl:
-                r = await cl.get(gas_url, params={"videoId": video_id})
-                if r.status_code == 429:
-                    _SELF_LAST_REASON = "gas_http_429"
-                    return None
-                r.raise_for_status()
-                data = r.json()
+            # v1.45 高速化：共有クライアントを使う（理由は _fetch_via_worker と同じ）。
+            cl = await get_client()
+            r = await cl.get(gas_url, params={"videoId": video_id}, timeout=httpx.Timeout(10.0))
+            if r.status_code == 429:
+                _SELF_LAST_REASON = "gas_http_429"
+                return None
+            r.raise_for_status()
+            data = r.json()
             if isinstance(data, dict) and data.get("error"):
                 _SELF_LAST_REASON = f"gas_{data.get('error')}"
                 return None
@@ -1314,31 +1492,33 @@ async def _fetch_via_self(video_id: str, cache_key: str) -> dict | None:
         (_SELF_HOSTS[1], *_SELF_CLIENTS[0]),
         (_SELF_HOSTS[0], *_SELF_CLIENTS[1]),
     ]
+    # v1.45 高速化：試行ごとにクライアントを作らず共有クライアントを使う。
+    cl = await get_client()
     for url, client_name, client_ver, ua in attempts:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(_SELF_ATTEMPT_TIMEOUT), follow_redirects=True) as cl:
-                r = await cl.post(
-                    url,
-                    params={"key": _SELF_INNERTUBE_KEY},
-                    json={
-                        "context": {"client": {"clientName": client_name, "clientVersion": client_ver, "androidSdkVersion": 30, "hl": "en", "gl": "US"}},
-                        "videoId": video_id,
-                        "contentCheckOk": True,
-                        "racyCheckOk": True,
-                    },
-                    headers={
-                        "Content-Type": "application/json",
-                        "User-Agent": ua,
-                        "Accept-Language": "en-US,en;q=0.9",
-                        "X-YouTube-Client-Name": "3",
-                        "X-YouTube-Client-Version": client_ver,
-                    },
-                )
-                if r.status_code == 429:
-                    last_reason = "http_429_rate_limited"
-                    continue
-                r.raise_for_status()
-                data = r.json()
+            r = await cl.post(
+                url,
+                params={"key": _SELF_INNERTUBE_KEY},
+                json={
+                    "context": {"client": {"clientName": client_name, "clientVersion": client_ver, "androidSdkVersion": 30, "hl": "en", "gl": "US"}},
+                    "videoId": video_id,
+                    "contentCheckOk": True,
+                    "racyCheckOk": True,
+                },
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": ua,
+                    "Accept-Language": "en-US,en;q=0.9",
+                    "X-YouTube-Client-Name": "3",
+                    "X-YouTube-Client-Version": client_ver,
+                },
+                timeout=httpx.Timeout(_SELF_ATTEMPT_TIMEOUT),
+            )
+            if r.status_code == 429:
+                last_reason = "http_429_rate_limited"
+                continue
+            r.raise_for_status()
+            data = r.json()
             ps = data.get("playabilityStatus") or {}
             status = ps.get("status")
             if status == "LOGIN_REQUIRED":
@@ -1461,30 +1641,51 @@ def _piped_streams_to_invidious(data: dict) -> dict:
 
 
 async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
+    # v1.45 高速化：共有クライアントを使う（理由は _fetch_via_worker と同じ）。
+    cl = await get_client()
     for base in _ALT_INVIDIOUS_INSTANCES:
         try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(_ALT_TIMEOUT), follow_redirects=True) as cl:
-                r = await cl.get(f"{base}/api/v1/videos/{video_id}")
-                r.raise_for_status()
-                data = r.json()
-                if isinstance(data, dict) and data.get("error"):
-                    continue
-                fs = data.get("formatStreams") or []
-                af = data.get("adaptiveFormats") or []
-                if not fs and not af:
-                    continue
-                out = {
-                    "formatStreams": fs,
-                    "adaptiveFormats": af,
-                    "_source": "invidious-alt",
-                    "_invidious_instance": base,
-                }
-                if data.get("title"):
-                    out["title"] = data["title"]
-                return out, base
+            r = await cl.get(f"{base}/api/v1/videos/{video_id}", timeout=httpx.Timeout(_ALT_TIMEOUT))
+            r.raise_for_status()
+            data = r.json()
+            if isinstance(data, dict) and data.get("error"):
+                continue
+            fs = data.get("formatStreams") or []
+            af = data.get("adaptiveFormats") or []
+            if not fs and not af:
+                continue
+            out = {
+                "formatStreams": fs,
+                "adaptiveFormats": af,
+                "_source": "invidious-alt",
+                "_invidious_instance": base,
+            }
+            if data.get("title"):
+                out["title"] = data["title"]
+            return out, base
         except Exception:
             continue
     return None, None
+
+
+async def _fetch_piped_alt_one(inst: str, video_id: str) -> dict | None:
+    """altstream 用に Piped 1件からストリームを取得する（v1.45で分離）。
+    失敗・形式なしは None。共有クライアントを使う。"""
+    try:
+        cl = await get_client()
+        r = await cl.get(f"{inst}/streams/{video_id}", timeout=httpx.Timeout(_ALT_TIMEOUT))
+        r.raise_for_status()
+        data = r.json()
+        if isinstance(data, dict) and data.get("error"):
+            return None
+        out = _piped_streams_to_invidious(data)
+        if not out["formatStreams"] and not out["adaptiveFormats"]:
+            return None
+        out["title"] = data.get("title") or ""
+        out["_invidious_instance"] = inst
+        return out
+    except Exception:
+        return None
 
 
 @router.get("/api/altstream/{video_id}")
@@ -1515,27 +1716,21 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
         _self_label = self_out.get("_source") or "innertube-self"
         _ALT_CACHE[alt_key] = (now, self_out, _self_label)
         return JSONResponse(_limit_formats_for_role(self_out, role, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
-    # 1) Piped インスタンスを順に試す
-    for inst in _PIPED_INSTANCES:
-        try:
-            async with httpx.AsyncClient(timeout=httpx.Timeout(_ALT_TIMEOUT), follow_redirects=True) as cl:
-                r = await cl.get(f"{inst}/streams/{video_id}")
-                r.raise_for_status()
-                data = r.json()
-                if isinstance(data, dict) and data.get("error"):
-                    continue
-                out = _piped_streams_to_invidious(data)
-                if not out["formatStreams"] and not out["adaptiveFormats"]:
-                    continue
-                out["title"] = data.get("title") or ""
-                out["_invidious_instance"] = inst
-                if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
-                    _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
-                    _ALT_CACHE.pop(_oldest, None)
-                _ALT_CACHE[alt_key] = (now, out, inst)
-                return JSONResponse(_limit_formats_for_role(out, role, emergency=await is_emergency()), headers={"X-Instance-Used": inst})
-        except Exception:
-            continue
+    # 1) Piped インスタンスを試す
+    # v1.45 高速化：従来は2件を直列に試しており、1件目がタイムアウト
+    # （10秒）すると2件目の開始がその分遅れていた。両方とも冪等な GET
+    # で結果の形も同じため、並列レースにして速い方を採用する（片方が
+    # 半死状態でも、生きている方の応答時間だけで済む）。
+    piped_out = await _first_success([
+        _fetch_piped_alt_one(inst, video_id) for inst in _PIPED_INSTANCES
+    ])
+    if piped_out:
+        inst = piped_out.get("_invidious_instance") or ""
+        if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
+            _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
+            _ALT_CACHE.pop(_oldest, None)
+        _ALT_CACHE[alt_key] = (now, piped_out, inst)
+        return JSONResponse(_limit_formats_for_role(piped_out, role, emergency=await is_emergency()), headers={"X-Instance-Used": inst})
     # 2) Invidious（chocolatemoo53）を試す
     out, used = await _fetch_alt_invidious(video_id)
     if out:

@@ -1,3 +1,4 @@
+import asyncio
 import os
 import time
 from urllib.parse import quote, urlparse
@@ -7,19 +8,24 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 import core
+from routers.users import SHARED_VIP_DL_DAILY_LIMIT, USER_COOKIE_NAME
 from routers.vip import VIP_COOKIE_NAME, WORKER_BASE_URL, _role_of
 
 router = APIRouter()
 
-# v1.18 VIP 区別化：ダウンロードは VIP 以上だけ。Free は禁止、
-# VIP は 1 日 5 回まで（v1.21 で 3 回から変更。回数は Cloudflare Worker
-# の KV で数える）、owner は無制限。サムネイル（ytimg）は画像のため対象外。
+# v1.18 VIP 区別化：ダウンロードは VIP 以上だけ。一般は禁止、
+# VIP は 1 日 20 回まで（v1.78 で 5 回から引き上げ。回数は Cloudflare
+# Worker の KV で数える）、プレミアムは 1 日 50 回まで、owner は無制限。
+# 上限の定義は routers.users の LEVELS / SHARED_VIP_DL_DAILY_LIMIT が正で、
+# Worker 側の定数と一致させる。サムネイル（ytimg）は画像のため対象外。
 _DL_UPGRADE_MESSAGE = (
     "ダウンロードはVIP専用です。設定のVIPタブから合言葉で"
     "アップグレードしてください。"
 )
+# 上限回数はレベルで違うため、文面に回数は書かない（実際の残り回数は
+# /api/dl/status が Worker の値で返す）。
 _DL_LIMIT_MESSAGE = (
-    "今日のダウンロード回数を使い切りました（1日5回まで）。"
+    "今日のダウンロード回数を使い切りました。"
     "明日またお試しください。"
 )
 # v1.29 緊急帯域保護モード：free のダウンロードは止まる。
@@ -29,90 +35,145 @@ _DL_EMERGENCY_MESSAGE = (
 )
 
 
+# v1.79 安定化：Worker 呼び出しの一時的なネットワーク失敗で全体を
+# 落とさないためのリトライ方針。
+# - 状態取得（GET）は冪等なので、接続系・プロトコル系の失敗で1回だけ再試行。
+# - consume（POST）は回数を消費する非冪等な操作なので、リクエストが
+#   サーバーに届いていないことが確実な ConnectError のときだけ1回再試行する
+#   （応答ロスト時に再試行すると二重消費になるため、それ以外は再試行しない）。
+_DL_WORKER_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
+_DL_GET_RETRYABLE = (httpx.ConnectError, httpx.RemoteProtocolError, httpx.PoolTimeout, httpx.ReadTimeout)
+
+
 async def _worker_dl_consume(token: str) -> tuple[bool, dict]:
     """Worker の /api/dl/consume を呼ぶ。戻り値：(通信成功, JSON)。"""
-    try:
-        client = await core.get_client()
-        resp = await client.post(
-            f"{WORKER_BASE_URL}/api/dl/consume",
-            json={"token": token},
-            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
-        )
+    client = await core.get_client()
+    for attempt in range(2):
         try:
-            return resp.status_code == 200, resp.json()
+            resp = await client.post(
+                f"{WORKER_BASE_URL}/api/dl/consume",
+                json={"token": token},
+                timeout=_DL_WORKER_TIMEOUT,
+            )
+            try:
+                return resp.status_code == 200, resp.json()
+            except Exception:
+                return False, {}
+        except httpx.ConnectError:
+            if attempt == 0:
+                await asyncio.sleep(0.3)
+                continue
+            return False, {}
         except Exception:
             return False, {}
-    except Exception:
-        return False, {}
+    return False, {}
 
 
 async def _worker_dl_status(token: str) -> dict:
     """Worker の /api/dl/status を呼ぶ。失敗時は Free 扱いで返す。"""
-    try:
-        client = await core.get_client()
-        resp = await client.get(
-            f"{WORKER_BASE_URL}/api/dl/status",
-            params={"token": token},
-            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
-        )
-        if resp.status_code == 200:
-            return resp.json()
-    except Exception:
-        pass
+    client = await core.get_client()
+    for attempt in range(2):
+        try:
+            resp = await client.get(
+                f"{WORKER_BASE_URL}/api/dl/status",
+                params={"token": token},
+                timeout=_DL_WORKER_TIMEOUT,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            break
+        except _DL_GET_RETRYABLE:
+            if attempt == 0:
+                await asyncio.sleep(0.3)
+                continue
+        except Exception:
+            break
     return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0}
+
+
+def _dl_token_of(request: Request) -> str:
+    """ダウンロード回数のカウントに使うトークン。
+    共有 VIP クッキーか、個人ユーザー（v1.78）のクッキーのどちらか。
+    Worker はどちらのトークンでも、その人のレベルに応じた上限で数える。"""
+    return (
+        request.cookies.get(VIP_COOKIE_NAME)
+        or request.cookies.get(USER_COOKIE_NAME)
+        or ""
+    )
 
 
 @router.get("/api/dl/status")
 async def api_dl_status(request: Request):
     """今日のダウンロード権限と残り回数を返す（画面表示用）。
-    Free は limit 0、owner は unlimited。"""
+    一般は limit 0、owner は unlimited。"""
     role = await _role_of(request)
     emergency = await core.is_emergency()
     if role == "owner":
         return {"ok": True, "role": "owner", "unlimited": True, "used": 0, "remaining": None, "limit": None, "emergency": emergency}
     if role == "vip":
-        token = request.cookies.get(VIP_COOKIE_NAME) or ""
-        data = await _worker_dl_status(token)
+        data = await _worker_dl_status(_dl_token_of(request))
         return {
             "ok": True,
             "role": "vip",
             "used": data.get("used", 0),
             "remaining": data.get("remaining", 0),
-            "limit": data.get("limit", 3),
+            "limit": data.get("limit", SHARED_VIP_DL_DAILY_LIMIT),
             "emergency": emergency,
         }
     return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0, "emergency": emergency}
 
 
-async def _worker_view_consume(ip: str) -> dict | None:
-    """Worker の /api/view/consume を呼ぶ。失敗時は None（通す）。"""
-    try:
-        client = await core.get_client()
-        resp = await client.post(
-            f"{WORKER_BASE_URL}/api/view/consume",
-            json={"ip": ip},
-            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
-        )
-        if resp.status_code == 200:
-            return resp.json()
-    except Exception:
-        pass
+async def _worker_view_consume(ip: str, user_token: str | None = None) -> dict | None:
+    """Worker の /api/view/consume を呼ぶ。失敗時は None（通す）。
+    v1.79: consume は非冪等なので、未到達が確実な ConnectError のときだけ再試行。
+    v1.78: 個人ユーザー（一般レベル）のときは userToken も送る。Worker が
+    対応していればその人単位で数え、未対応なら従来通り IP 単位で数える
+    （余分なフィールドは Worker 側で無視される）。"""
+    payload: dict = {"ip": ip}
+    if user_token:
+        payload["userToken"] = user_token
+    client = await core.get_client()
+    for attempt in range(2):
+        try:
+            resp = await client.post(
+                f"{WORKER_BASE_URL}/api/view/consume",
+                json=payload,
+                timeout=_DL_WORKER_TIMEOUT,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            return None
+        except httpx.ConnectError:
+            if attempt == 0:
+                await asyncio.sleep(0.3)
+                continue
+            return None
+        except Exception:
+            return None
     return None
 
 
 async def _worker_view_status(ip: str) -> dict | None:
-    """Worker の /api/view/status を呼ぶ。失敗時は None。"""
-    try:
-        client = await core.get_client()
-        resp = await client.get(
-            f"{WORKER_BASE_URL}/api/view/status",
-            params={"ip": ip},
-            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
-        )
-        if resp.status_code == 200:
-            return resp.json()
-    except Exception:
-        pass
+    """Worker の /api/view/status を呼ぶ。失敗時は None。
+    v1.79: GET は冪等なので一時的な失敗で1回だけ再試行する。"""
+    client = await core.get_client()
+    for attempt in range(2):
+        try:
+            resp = await client.get(
+                f"{WORKER_BASE_URL}/api/view/status",
+                params={"ip": ip},
+                timeout=_DL_WORKER_TIMEOUT,
+            )
+            if resp.status_code == 200:
+                return resp.json()
+            return None
+        except _DL_GET_RETRYABLE:
+            if attempt == 0:
+                await asyncio.sleep(0.3)
+                continue
+            return None
+        except Exception:
+            return None
     return None
 
 
@@ -168,6 +229,21 @@ async def _dl_public_alive() -> bool:
 # large-file streams.
 _DL_TIMEOUT = httpx.Timeout(connect=20.0, read=60.0, write=20.0, pool=20.0)
 
+# v1.79: 中継用クライアントはリクエストごとに作らず共有する。以前は
+# /download のたびに新規クライアントを作っていたため、PC中継
+# （Funnel / ngrok）への TLS ハンドシェイクが毎回発生し、接続の
+# 張り直しが不安定さと遅さの原因になっていた。共有クライアントでは
+# keepalive で接続を再利用する。ストリーム終了時に閉じるのは
+# レスポンスだけで、クライアント自体は閉じない。
+_dl_relay_client: httpx.AsyncClient | None = None
+
+
+def _get_dl_relay_client() -> httpx.AsyncClient:
+    global _dl_relay_client
+    if _dl_relay_client is None or _dl_relay_client.is_closed:
+        _dl_relay_client = httpx.AsyncClient(timeout=_DL_TIMEOUT, follow_redirects=True)
+    return _dl_relay_client
+
 # This proxy exists so browsers save files with a proper name instead of
 # playing them. Only allow the media hosts the app actually produces URLs
 # for, so the endpoint cannot be abused as an open proxy.
@@ -205,8 +281,7 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 status_code=403,
             )
         if role == "vip":
-            token = request.cookies.get(VIP_COOKIE_NAME) or ""
-            ok, data = await _worker_dl_consume(token)
+            ok, data = await _worker_dl_consume(_dl_token_of(request))
             if not ok:
                 return JSONResponse(
                     {"error": "download_unavailable", "message": "認証サーバーに接続できませんでした。しばらく経ってからもう一度お試しください。"},
@@ -256,7 +331,7 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
             f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}"
             for base in _COMP_EXT_URLS
         ]
-    client = httpx.AsyncClient(timeout=_DL_TIMEOUT, follow_redirects=True)
+    client = _get_dl_relay_client()
     try:
         headers = {}
         range_header = request.headers.get("range")
@@ -276,7 +351,6 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
             last_status = candidate.status_code
             await candidate.aclose()
         if upstream is None:
-            await client.aclose()
             if via == "pc":
                 # v1.4 (#4): PC中継のホストに届かなかった = PCオフ・中継停止が原因
                 return JSONResponse(
@@ -302,12 +376,11 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 async for chunk in upstream.aiter_bytes():
                     yield chunk
             finally:
+                # 共有クライアントは閉じない（次のダウンロードで再利用）。
                 await upstream.aclose()
-                await client.aclose()
 
         return StreamingResponse(stream_body(), status_code=upstream.status_code, headers=response_headers)
     except Exception:
-        await client.aclose()
         if via == "pc":
             # v1.4 (#4): 原因がPC中継側であることを明示する
             return JSONResponse(

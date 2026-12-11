@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.44"
+APP_VERSION = "1.45"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -260,7 +260,16 @@ async def record_access() -> None:
         )
     except Exception:
         pass
-_CLIENT_LIMITS = httpx.Limits(max_keepalive_connections=20, keepalive_expiry=30.0)
+# v1.79: max_connections を明示して上限を引き上げる。proxy_parallel は
+# 1リクエストで十数インスタンスへ並列接続し、同時アクセスが重なると
+# 既定上限（100）に当たって PoolTimeout で一斉に失敗することがあった。
+# keepalive はホスト別に効くため、母数の多い Invidious 宛てでも
+# 接続の再利用が効くよう 50 本まで保持する。
+_CLIENT_LIMITS = httpx.Limits(
+    max_connections=200,
+    max_keepalive_connections=50,
+    keepalive_expiry=30.0,
+)
 
 http_client: httpx.AsyncClient = None
 
@@ -416,6 +425,10 @@ async def _try_instance(base: str, invidious_path: str) -> dict:
             return {"data": resp.json(), "used_instance": base}
         except _RETRYABLE:
             if attempt == 0:
+                # v1.79: 即時リトライだと、相手側の一時的な切断や
+                # keepalive の半死接続をそのまま踏み直すことがある。
+                # 短い待機を挟んでから張り直す。
+                await asyncio.sleep(0.3)
                 continue
             raise
 

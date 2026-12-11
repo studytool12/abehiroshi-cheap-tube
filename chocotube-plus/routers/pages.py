@@ -109,7 +109,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.44"
+CURRENT_VERSION = "1.45"
 
 router = APIRouter()
 
@@ -149,13 +149,16 @@ _VIEW_LIMIT_HTML = """<!DOCTYPE html><html lang="ja"><head><meta charset="UTF-8"
 h1{font-size:20px;margin-bottom:12px}p{font-size:15px;line-height:1.7;color:#5f6368;margin-bottom:24px}
 a{display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;border-radius:999px;padding:10px 24px;font-size:14px}</style>
 </head><body><div class="card"><h1>今日の視聴回数を使い切りました</h1>
-<p>Free プランは 1 日 10 回までです。明日また見られます。<br />
+<p>一般プランは 1 日 10 回までです。明日また見られます。<br />
 VIP にアップグレードすると、視聴は無制限になります。</p>
 <a href="/settings">設定で VIP にアップグレード</a></div></body></html>"""
 
 
 async def _free_view_allowed(request: Request) -> bool:
-    """Free の視聴回数を 1 回消費する。許可なら True。"""
+    """一般の視聴回数を 1 回消費する。許可なら True。
+    v1.78：個人ユーザー（一般レベル）のときは個人トークンも一緒に送り、
+    Worker が対応していれば IP ではなくその人単位で数える。"""
+    from routers.users import USER_COOKIE_NAME, current_user
     from routers.videos.download import _worker_view_consume
     from routers.vip import _role_of
 
@@ -163,7 +166,10 @@ async def _free_view_allowed(request: Request) -> bool:
     if role is not None:
         return True
     ip = _login_client_ip(request)
-    res = await _worker_view_consume(ip)
+    user_token = None
+    if await current_user(request) is not None:
+        user_token = request.cookies.get(USER_COOKIE_NAME)
+    res = await _worker_view_consume(ip, user_token=user_token)
     if res is None:
         return True
     return bool(res.get("allowed"))
@@ -399,18 +405,19 @@ async def logout(request: Request):
     response = RedirectResponse(url="/login")
     response.delete_cookie(AUTH_COOKIE_NAME, secure=request.url.scheme == "https")
     # VIP クッキーも一緒に消す。消さないと再ログイン時に VIP が残ったままになる。
+    from routers.users import USER_COOKIE_NAME
     from routers.vip import OWNER_COOKIE_NAME, VIP_COOKIE_NAME
 
     response.delete_cookie(VIP_COOKIE_NAME, secure=request.url.scheme == "https")
     response.delete_cookie(OWNER_COOKIE_NAME, secure=request.url.scheme == "https")
+    # v1.78：個人ログインのクッキーも一緒に消す。
+    response.delete_cookie(USER_COOKIE_NAME, secure=request.url.scheme == "https")
     return response
 
 
 @router.get("/chat")
 async def chat_page():
-    return FileResponse("templates/chat-page.html")
-
-
-@router.get("/chat-raw")
-async def chat_raw():
-    return FileResponse("templates/chat-test.html")
+    # 独自チャット（旧「ちょこちゃっと」は外部サービス依存のため廃止）。
+    # メッセージの読み書きはブラウザから Cloudflare Worker へ直接行い、
+    # このサーバーはページ表示だけを担う。
+    return FileResponse("templates/chat.html")
