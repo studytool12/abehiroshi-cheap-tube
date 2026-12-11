@@ -73,6 +73,9 @@ async def _check_nemu() -> dict:
         t0 = time.monotonic()
         resp = await client.get(base.rstrip("/"), timeout=httpx.Timeout(_CHECK_TIMEOUT))
         ms = int((time.monotonic() - t0) * 1000)
+        # v1.77: レート制限中は「応答あり」とせず、制限中と明示する。
+        if resp.status_code == 429:
+            return {"name": "ねむのWorker", "ok": False, "detail": "制限中（HTTP 429）", "ms": ms}
         return {"name": "ねむのWorker", "ok": True, "detail": f"応答あり（HTTP {resp.status_code}）", "ms": ms}
     except Exception:
         return {"name": "ねむのWorker", "ok": False, "detail": "応答なし", "ms": None}

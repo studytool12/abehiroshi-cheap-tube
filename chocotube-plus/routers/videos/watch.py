@@ -801,62 +801,19 @@ async def _fetch_piped_info(video_id: str) -> dict | None:
     return None
 
 
-def _worker_to_invidious_videoinfo(data: dict, video_id: str) -> dict:
-    """Worker /api/v1/videos/{id} レスポンスを Invidious 互換の形式に変換する。"""
-    related = []
-    for v in data.get("recommendedVideos") or []:
-        vid = v.get("videoId", "")
-        if not vid:
-            continue
-        v_thumbs = v.get("videoThumbnails") or (
-            [{"url": v["thumbnail"], "width": 0, "height": 0}]
-            if v.get("thumbnail")
-            else []
-        )
-        related.append({
-            "videoId": vid,
-            "title": v.get("title", ""),
-            "author": v.get("author", ""),
-            "authorId": v.get("authorId", ""),
-            "authorThumbnails": [],
-            "lengthSeconds": v.get("lengthSeconds", 0) or 0,
-            "viewCount": v.get("viewCount", 0) or 0,
-            "publishedText": v.get("publishedText", ""),
-            "videoThumbnails": v_thumbs,
-        })
-
-    author_id = data.get("authorId", "") or ""
-    return {
-        "videoId": video_id,
-        "title": data.get("title", ""),
-        "description": data.get("description", ""),
-        "descriptionHtml": data.get("descriptionHtml", ""),
-        "viewCount": data.get("viewCount", 0) or 0,
-        "likeCount": 0,
-        "publishedText": data.get("publishedText", ""),
-        "lengthSeconds": data.get("lengthSeconds", 0) or 0,
-        "author": data.get("author", ""),
-        "authorId": author_id,
-        "authorUrl": data.get("authorUrl", "")
-        or (f"/channel/{author_id}" if author_id else ""),
-        "authorThumbnails": data.get("authorThumbnails", []) or [],
-        "subCountText": data.get("subCountText", ""),
-        "subCount": 0,
-        "videoThumbnails": data.get("videoThumbnails", []) or [],
-        "recommendedVideos": related,
-        "_source": "worker",
-    }
-
-
 async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
-    """Worker API から動画情報を取得する。未設定・失敗時は None を返す。
+    """Worker API から動画情報を取得する。失敗時は None を返す。
     v1.64 修正：従来は存在しない `/api/v1/videos/:id` を呼んでいたため
     常に 404 で None になっていた（Worker にそのルートは無い）。
     実際に動く `/api/cache/videoinfo/:id`（KV キャッシュ・Invidious 互換形）
-    を使うように直す。返すのは Invidious 互換の辞書そのまま。"""
-    base = os.environ.get("WORKER_API_BASE_URL", "").strip().rstrip("/")
-    if not base:
-        return None
+    を使うように直す。返すのは Invidious 互換の辞書そのまま。
+    2026-12-11 修正：向き先を WORKER_API_BASE_URL（ねむの Worker）から
+    abe Worker に変更。`/api/cache/videoinfo/:id` は abe Worker にしか
+    存在せず、ねむ側では汎用 JSON が返り title が無いため常に None に
+    なってフォールバックが死んでいた。ベース URL は search.py の
+    _self_worker_base_url と同じ解決（VIP_WORKER_URL、未設定時は
+    abe Worker が既定）を使う。"""
+    base = os.environ.get("VIP_WORKER_URL", "").strip().rstrip("/") or "https://abe.abehiroshi-cheap.workers.dev"
     try:
         async with httpx.AsyncClient(
             timeout=httpx.Timeout(12.0), follow_redirects=True
@@ -1213,18 +1170,19 @@ def _self_innertube_disabled() -> bool:
     return time.time() < _SELF_DISABLED_UNTIL
 
 
-async def _fetch_self_innertube(video_id: str) -> dict | None:
-    """自前 Innertube（ANDROID）でストリーム情報を取得する。v1.8で複数
-    クライアント＋実機 UA ヘッダ＋失敗理由の記録を追加。"""
-    global _SELF_LAST_REASON, _SELF_DISABLED_UNTIL
-    now = time.time()
-    hit = _SELF_CACHE.get(video_id)
-    if hit and now - hit[0] < _SELF_TTL:
-        return hit[1]
-    # v1.22: Worker 経由の自作プレイヤー API を最優先で試す。Render からは
-    # YouTube へ直結できないため、Cloudflare 経由で Innertube を叩く。
-    # Worker がダメなら従来の GAS／直結へフォールバックする。
-    # 直結の休止フラグとは別系統なので、ここでは休止を無視して試す。
+def _self_cache_put(cache_key: str, out: dict) -> None:
+    """自前 Innertube の結果キャッシュへ保存する（上限超過時は最古を削除）。"""
+    if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
+        _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
+        _SELF_CACHE.pop(_oldest, None)
+    _SELF_CACHE[cache_key] = (time.time(), out)
+
+
+async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
+    """Cloudflare Worker 経由の自作プレイヤー API で取得する（v1.22）。"""
+    global _SELF_LAST_REASON
+    # Render からは YouTube へ直結できないため、Cloudflare 経由で
+    # Innertube を叩く。直結の休止フラグとは別系統なので無視して試す。
     try:
         from routers.vip import WORKER_BASE_URL
 
@@ -1240,19 +1198,19 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
                         out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-worker")
                         if out["formatStreams"] or out["adaptiveFormats"]:
                             out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-                            if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
-                                _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
-                                _SELF_CACHE.pop(_oldest, None)
-                            _SELF_CACHE[video_id] = (now, out)
+                            _self_cache_put(cache_key, out)
                             _SELF_LAST_REASON = ""
                             return out
     except Exception:
         pass
-    # v1.43: Worker がダメなら Vercel 予備ルートを試す（設定済みのときだけ）。
-    # 検索（routers/videos/search.py の /api/selfsearch）と同じ
-    # Worker → Vercel → GAS／直結 の順。Vercel は Worker と同じ
-    # /api/yt/player 形を返す（vercel-edge/api/yt/player/[videoId].js 参照）。
-    # 環境変数 VERCEL_API_BASE_URL が未設定ならこの経路は動かない。
+    return None
+
+
+async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
+    """Vercel 予備ルートで取得する（v1.43。VERCEL_API_BASE_URL 設定時のみ）。"""
+    global _SELF_LAST_REASON
+    # Worker と同じ /api/yt/player 形を返す
+    # （vercel-edge/api/yt/player/[videoId].js 参照）。
     try:
         vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
         if vercel_base:
@@ -1268,14 +1226,46 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
                             out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-vercel")
                             if out["formatStreams"] or out["adaptiveFormats"]:
                                 out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-                                if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
-                                    _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
-                                    _SELF_CACHE.pop(_oldest, None)
-                                _SELF_CACHE[video_id] = (now, out)
+                                _self_cache_put(cache_key, out)
                                 _SELF_LAST_REASON = ""
                                 return out
     except Exception:
         pass
+    return None
+
+
+async def _fetch_self_innertube(video_id: str, route: str = "auto") -> dict | None:
+    """自前 Innertube（ANDROID）でストリーム情報を取得する。v1.8で複数
+    クライアント＋実機 UA ヘッダ＋失敗理由の記録を追加。
+
+    v1.71: route で優先経路を選べる（cloudflare／vercel／self の単一選択。
+    再生ページのラジオで指定）。選んだ経路を最初に試し、失敗したら従来の
+    順（Cloudflare → Vercel → GAS／直結）でフォールバックする。
+    route="auto"（未指定）は従来通り。キャッシュは経路ごとに分ける。"""
+    now = time.time()
+    cache_key = video_id if route == "auto" else f"{video_id}|{route}"
+    hit = _SELF_CACHE.get(cache_key)
+    if hit and now - hit[0] < _SELF_TTL:
+        return hit[1]
+    order = ["cloudflare", "vercel", "self"]
+    if route in order:
+        order.remove(route)
+        order.insert(0, route)
+    for name in order:
+        if name == "cloudflare":
+            out = await _fetch_via_worker(video_id, cache_key)
+        elif name == "vercel":
+            out = await _fetch_via_vercel(video_id, cache_key)
+        else:
+            out = await _fetch_via_self(video_id, cache_key)
+        if out:
+            return out
+    return None
+
+
+async def _fetch_via_self(video_id: str, cache_key: str) -> dict | None:
+    """GAS 中継／直結で取得する（従来の self-innertube 本体）。"""
+    global _SELF_LAST_REASON, _SELF_DISABLED_UNTIL
     if _self_innertube_disabled():
         _SELF_LAST_REASON = "temporarily_disabled_ip_block_suspected"
         return None
@@ -1305,10 +1295,7 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
                 return None
             out = {"formatStreams": fs, "adaptiveFormats": af, "_source": "gas-innertube",
                    "title": data.get("title") or ""}
-            if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
-                _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
-                _SELF_CACHE.pop(_oldest, None)
-            _SELF_CACHE[video_id] = (now, out)
+            _self_cache_put(cache_key, out)
             _SELF_LAST_REASON = ""
             return out
         except httpx.TimeoutException:
@@ -1369,10 +1356,7 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
                 last_reason = "no_playable_formats_after_normalize"
                 continue
             out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
-            if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
-                _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
-                _SELF_CACHE.pop(_oldest, None)
-            _SELF_CACHE[video_id] = (now, out)
+            _self_cache_put(cache_key, out)
             _SELF_LAST_REASON = ""
             return out
         except httpx.TimeoutException:
@@ -1386,23 +1370,26 @@ async def _fetch_self_innertube(video_id: str) -> dict | None:
     if last_reason in ("timeout", "login_required_sign_in_to_confirm_not_bot", "http_429_rate_limited", "http_403"):
         _SELF_DISABLED_UNTIL = time.time() + _SELF_DISABLE_SECS
     try:
-        print(f"[self-innertube] {video_id} failed: {last_reason}", flush=True)
+        print(f"[innertube-self] {video_id} failed: {last_reason}", flush=True)
     except Exception:
         pass
     return None
 
 
 @router.get("/api/selfstream/{video_id}")
-async def api_self_stream(video_id: str, request: Request):
-    """自前 Innertube だけでストリームを取得する（診断・単体テスト用）。"""
+async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
+    """自前 Innertube だけでストリームを取得する（診断・単体テスト用）。
+    v1.71: ?route=cloudflare|vercel|self で優先経路を指定できる。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    out = await _fetch_self_innertube(video_id)
+    if route not in ("auto", "cloudflare", "vercel", "self"):
+        route = "auto"
+    out = await _fetch_self_innertube(video_id, route=route)
     if not out:
         return JSONResponse({"error": "self innertube fetch failed", "reason": _SELF_LAST_REASON or "unknown"}, status_code=502)
     from routers.vip import _role_of
 
-    return JSONResponse(_limit_formats_for_role(out, await _role_of(request), emergency=await is_emergency()), headers={"X-Instance-Used": "self-innertube"})
+    return JSONResponse(_limit_formats_for_role(out, await _role_of(request), emergency=await is_emergency()), headers={"X-Instance-Used": out.get("_source") or "innertube-self"})
 
 
 def _piped_streams_to_invidious(data: dict) -> dict:
@@ -1501,28 +1488,33 @@ async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
 
 
 @router.get("/api/altstream/{video_id}")
-async def api_alt_stream(video_id: str, request: Request):
+async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
     """自前 Innertube → Piped → Invidious の順で試す代替ストリーム取得。
     既存の取得元が失敗したときのフォールバック専用（前端の auto レース
     から呼ぶ）。v1.7 で自前 Innertube を最優先に追加。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
+    # v1.71: 再生ページのラジオで選んだ優先経路（cloudflare/vercel/self）
+    if route not in ("auto", "cloudflare", "vercel", "self"):
+        route = "auto"
     from routers.vip import _role_of
 
     role = await _role_of(request)
     await _free_stream_delay(role)
     now = time.time()
-    hit = _ALT_CACHE.get(video_id)
+    alt_key = video_id if route == "auto" else f"{video_id}|{route}"
+    hit = _ALT_CACHE.get(alt_key)
     if hit and now - hit[0] < _ALT_TTL:
         return JSONResponse(_limit_formats_for_role(hit[1], role, emergency=await is_emergency()), headers={"X-Instance-Used": hit[2]})
     # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
-    self_out = await _fetch_self_innertube(video_id)
+    self_out = await _fetch_self_innertube(video_id, route=route)
     if self_out:
         if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
             _ALT_CACHE.pop(_oldest, None)
-        _ALT_CACHE[video_id] = (now, self_out, "self-innertube")
-        return JSONResponse(_limit_formats_for_role(self_out, role, emergency=await is_emergency()), headers={"X-Instance-Used": "self-innertube"})
+        _self_label = self_out.get("_source") or "innertube-self"
+        _ALT_CACHE[alt_key] = (now, self_out, _self_label)
+        return JSONResponse(_limit_formats_for_role(self_out, role, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
     # 1) Piped インスタンスを順に試す
     for inst in _PIPED_INSTANCES:
         try:
@@ -1540,7 +1532,7 @@ async def api_alt_stream(video_id: str, request: Request):
                 if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
                     _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
                     _ALT_CACHE.pop(_oldest, None)
-                _ALT_CACHE[video_id] = (now, out, inst)
+                _ALT_CACHE[alt_key] = (now, out, inst)
                 return JSONResponse(_limit_formats_for_role(out, role, emergency=await is_emergency()), headers={"X-Instance-Used": inst})
         except Exception:
             continue
@@ -1550,7 +1542,7 @@ async def api_alt_stream(video_id: str, request: Request):
         if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
             _ALT_CACHE.pop(_oldest, None)
-        _ALT_CACHE[video_id] = (now, out, used)
+        _ALT_CACHE[alt_key] = (now, out, used)
         return JSONResponse(_limit_formats_for_role(out, role, emergency=await is_emergency()), headers={"X-Instance-Used": used})
     return JSONResponse({"error": "no alternative stream source available"}, status_code=502)
 

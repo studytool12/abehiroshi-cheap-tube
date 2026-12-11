@@ -116,6 +116,23 @@ function initPlaybackSettingsPanel() {
     });
   });
 
+  // Settings tab: self-innertube route (v1.71: Cloudflare / Vercel /
+  // 自前Innertube の3択ラジオ。選んだ経路が優先され、失敗時は従来順に
+  // フォールバックする。未設定時は Cloudflare 優先＝従来動作)
+  const _selfRouteRadios = document.querySelectorAll('input[name="pbsetSelfRoute"]');
+  if (_selfRouteRadios.length) {
+    const _curSelfRoute = (typeof getSettings === 'function')
+      ? (getSettings().selfRoute || 'cloudflare') : 'cloudflare';
+    _selfRouteRadios.forEach(r => { r.checked = (r.value === _curSelfRoute); });
+    _selfRouteRadios.forEach(r => {
+      r.addEventListener('change', () => {
+        if (r.checked && typeof saveSettings === 'function') {
+          saveSettings({ ...getSettings(), selfRoute: r.value });
+        }
+      });
+    });
+  }
+
   // Settings tab: volume
   const pbsetVolSlider = document.getElementById('pbsetVolSlider');
   const pbsetMuteBtn   = document.getElementById('pbsetMuteBtn');

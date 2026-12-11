@@ -1,5 +1,9 @@
 function instanceHostname(invInstance) {
   if (!invInstance) return '';
+  if (invInstance === 'innertube-self-worker') return 'Cloudflare';
+  if (invInstance === 'innertube-self-vercel') return 'Vercel';
+  if (invInstance === 'innertube-self') return '自前Innertube';
+  if (invInstance === 'gas-innertube') return 'GAS中継';
   if (invInstance === 'rapidapi') return 'RapidAPI';
   if (invInstance === 'zernio') return 'Zernio';
   if (invInstance === 'sia') return 'Sia';
@@ -28,7 +32,10 @@ async function fetchZernioStreamData(videoId, extraSignal) {
 async function fetchAltStream(videoId, extraSignal) {
   // v1.6: Piped 2件 → Invidious 1件の代替ストリーム取得（サーバー側で
   // 順に試す。各10秒タイムアウトで最悪約30秒のため前端は35秒で切る）
-  const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}`, {
+  // v1.71: 再生設定で選んだ自前Innertubeの優先経路をサーバーへ伝える
+  const _selfRoute = (typeof getSettings === 'function')
+    ? (getSettings().selfRoute || '') : '';
+  const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}${_selfRoute ? `?route=${encodeURIComponent(_selfRoute)}` : ''}`, {
     signal: combineAbortSignals(extraSignal, 35000)
   });
   if (!res.ok) throw new Error(`AltStream HTTP ${res.status}`);
