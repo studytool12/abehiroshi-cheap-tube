@@ -108,7 +108,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.46"
+CURRENT_VERSION = "1.47"
 
 router = APIRouter()
 
@@ -221,14 +221,20 @@ async def watch_page(request: Request, url: str = "", v: str = ""):
     })
 
 
-_SERVER_VIDEOINFO_TIMEOUT = 2.0
+_SERVER_VIDEOINFO_TIMEOUT = 0.9
 
 
 async def _server_videoinfo(video_id: str) -> dict | None:
     """v1.64: 視聴ページの初回表示用に動画情報をサーバー側で先取りする。
-    サーバー側キャッシュか Worker KV の当たれば速い。2秒で取れなければ
+    サーバー側キャッシュか Worker KV の当たれば速い。取れなければ
     諦めてクライアント側の取得（従来通り）に任せる。ストリームURLは
-    含まない（動画メタデータだけ）。表示に必要な項目だけに絞る。"""
+    含まない（動画メタデータだけ）。表示に必要な項目だけに絞る。
+    v1.47: 待機の上限を 2.0秒→0.9秒に短縮。動画情報は再生開始を
+    ブロックしない（前端は情報なしでもストリーム取得を進める）一方、
+    ここで待つ時間はそのまま HTML の TTFB になり、スクリプト読込と
+    ストリーム取得の開始を遅らせる。Worker KV ヒットは実測約0.6秒で
+    0.9秒に収まるが、ミス時は Worker が Invidious へ取りに行くため
+    数秒かかるのが普通で、2秒待ち切る利益が薄かった。"""
     from routers.videos.watch import (
         _VIDEOINFO_CACHE,
         _VIDEOINFO_TTL,

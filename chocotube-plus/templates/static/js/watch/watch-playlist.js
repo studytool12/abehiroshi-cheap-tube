@@ -292,6 +292,12 @@ async function reloadAll(videoId) {
   } catch (e) {
     if (!_genOk()) return;
     console.error(e);
+    // v1.47: 取得に失敗したらスケルトンを回し続けず、最終エラー表示に
+    // する（従来は console.error のみで無限に読み込み中表示だった）。
+    skeleton.hidden = true;
+    errorEl.hidden = false;
+    document.getElementById('playerErrorMsg').textContent = '動画の取得に失敗しました。しばらく経ってから再試行してください。';
+    reloadBtn.hidden = false;
   }
 
   if (!_genOk()) return;

@@ -4,6 +4,18 @@ Cloudflare Worker（`abe.abehiroshi-cheap.workers.dev`）が死んだ／学校�
 ブロックされたときの予備として、同じ自作 API を Vercel Edge Functions
 でも動かすための準備。Cloudflare が主、Vercel は予備の位置づけは変えない。
 
+## 現状（v1.46 時点・2026-12-11 確認）
+
+- **再生チェーンからは v1.46 で除外済み**（Vercel の player は YouTube の
+  bot 判定でほぼ使えないため）。下記の「Worker → Vercel → GAS」の
+  フォールバック記述は再生については旧仕様。
+- **検索の予備ルートとしては現役**：`/api/selfsearch` の
+  Worker → Vercel → GAS の2番手として配線されたまま。
+  2026-12-11 に `abehiroshi-search.vercel.app/api/yt/search` を実測し、
+  実データが正常に返ることを確認した（複数クエリ・絞り込み付きとも 200）。
+- **このフォルダは削除しない**：新 Vercel アカウントへ移行する際の
+  デプロイ元ソースになるため残置している。
+
 ## 無料枠の条件（2026-12-10 再確認）
 
 - Hobby（$0）：個人・非商用のみ。クレカ不要。

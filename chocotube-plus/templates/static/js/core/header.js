@@ -32,35 +32,70 @@ function initHeaderSearch(options) {
     return el.value;
   }
 
-  async function fetchSuggestions(q) {
-    if (!q) return [];
-    // v1.46: Piped を削除したため、候補は Invidious と Google Suggest
-    // （/api/suggestions）の2系統から取る。
-    const [invResult, suggResult] = await Promise.allSettled([
-      fetchMain(`/api/search/suggestions?q=${encodeURIComponent(q)}`),
-      fetch(`/api/suggestions?q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) }).then(r => r.ok ? r.json() : { suggestions: [] }),
-    ]);
-    const invSugg = invResult.status === 'fulfilled'
-      ? (invResult.value.suggestions || (Array.isArray(invResult.value) ? invResult.value : []))
-      : [];
-    const gsSugg = suggResult.status === 'fulfilled'
-      ? (suggResult.value.suggestions || [])
-      : [];
+  // v1.47 体感速度改善：候補表示を段階表示にする。
+  // 以前は Promise.allSettled で2系統の遅い方に合わせていたうえ、Invidious
+  // 候補は fetchMain（20秒タイムアウト＋リトライ）経由だったため、候補が
+  // 出るまで最悪で数十秒待たされることがあった。Google Suggest が返った
+  // 時点でまず表示し、Invidious 側が返ったらマージして差し替える。
+  // Invidious 候補は候補表示専用の単発・短めタイムアウトで取る（失敗して
+  // も Google Suggest 側で補えるので、リトライはしない）。
+  let _suggestSeq = 0;
+
+  function fetchInvSuggestions(q) {
+    return fetch(`/proxy/main/api/search/suggestions?q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(4000) })
+      .then(r => (r.ok ? r.json() : null))
+      .then(v => {
+        if (!v) return [];
+        const s = v.suggestions || (Array.isArray(v) ? v : []);
+        return Array.isArray(s) ? s : [];
+      })
+      .catch(() => []);
+  }
+
+  function fetchGoogleSuggestions(q) {
+    return fetch(`/api/suggestions?q=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(6000) })
+      .then(r => (r.ok ? r.json() : { suggestions: [] }))
+      .then(v => (v && Array.isArray(v.suggestions)) ? v.suggestions : [])
+      .catch(() => []);
+  }
+
+  function mergeSuggestions(invSugg, gsSugg) {
     const seen = new Set();
     const merged = [];
     for (const s of [...invSugg, ...gsSugg]) {
       if (typeof s === 'string' && !seen.has(s)) { seen.add(s); merged.push(s); }
     }
-    // v1.61: サーバー側の候補が取れないとき（学校のi-Filter等でブロック
-    // された環境）は、端末の検索履歴から候補を出す。履歴がなければ静かに終わる。
-    if (!merged.length) {
-      try {
-        const hist = (typeof getSearchHistory === 'function' ? getSearchHistory() : []);
-        const lower = q.toLowerCase();
-        return hist.filter(t => typeof t === 'string' && t.toLowerCase().includes(lower)).slice(0, 8);
-      } catch (e) { return []; }
-    }
     return merged;
+  }
+
+  function requestSuggestions(q, render) {
+    if (!q) { render([]); return; }
+    const seq = ++_suggestSeq;
+    let invSugg = null;
+    let gsSugg = null;
+    let lastKey = null;
+    const emit = () => {
+      if (seq !== _suggestSeq) return;
+      const merged = mergeSuggestions(invSugg || [], gsSugg || []);
+      if (merged.length) {
+        const key = merged.join('\n');
+        if (key === lastKey) return;
+        lastKey = key;
+        render(merged);
+        return;
+      }
+      if (invSugg !== null && gsSugg !== null) {
+        // v1.61: サーバー側の候補が取れないとき（学校のi-Filter等でブロック
+        // された環境）は、端末の検索履歴から候補を出す。履歴がなければ静かに終わる。
+        try {
+          const hist = (typeof getSearchHistory === 'function' ? getSearchHistory() : []);
+          const lower = q.toLowerCase();
+          render(hist.filter(t => typeof t === 'string' && t.toLowerCase().includes(lower)).slice(0, 8));
+        } catch (e) { render([]); }
+      }
+    };
+    fetchGoogleSuggestions(q).then(s => { gsSugg = s; emit(); });
+    fetchInvSuggestions(q).then(s => { invSugg = s; emit(); });
   }
 
   const IC_SEARCH = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
@@ -197,10 +232,14 @@ function initHeaderSearch(options) {
     const q = searchInput.value.trim();
     if (!q) { if (suggestionsEnabled()) showHistorySuggestions(); else hideSuggestions(); return; }
     if (!suggestionsEnabled()) { hideSuggestions(); return; }
-    suggestTimer = setTimeout(async () => {
-      const items = await fetchSuggestions(q);
-      showSuggestions(items, searchInput.value.trim());
-    }, 280);
+    // v1.47: デバウンスを 280ms → 200ms に短縮。/api/suggestions は
+    // サーバー側キャッシュ＋ブラウザキャッシュ（max-age=120）が効くため、
+    // 早めてもリクエスト増はほぼ吸収される。
+    suggestTimer = setTimeout(() => {
+      requestSuggestions(q, items => {
+        if (searchInput.value.trim() === q) showSuggestions(items, q);
+      });
+    }, 200);
   });
 
   searchInput.addEventListener('keydown', (e) => {
@@ -231,9 +270,10 @@ function initHeaderSearch(options) {
     const q = searchInput.value.trim();
     if (q) {
       clearTimeout(suggestTimer);
-      suggestTimer = setTimeout(async () => {
-        const items = await fetchSuggestions(q);
-        showSuggestions(items, searchInput.value.trim());
+      suggestTimer = setTimeout(() => {
+        requestSuggestions(q, items => {
+          if (searchInput.value.trim() === q) showSuggestions(items, q);
+        });
       }, 100);
     } else {
       showHistorySuggestions();

@@ -516,6 +516,16 @@ function renderRegularResults(results, q) {
   });
   if (missingIcons.length > 0) fillMissingIcons(missingIcons);
 
+  // v1.47 体感速度改善：先頭の数件（最初の表示行）のサムネイルだけ
+  // 遅延読み込みを外して優先度を上げる。残りは従来通り lazy のまま
+  // （帯域と回線への配慮）。サムネイルは Worker 経由配信で Render の
+  // 帯域には影響しない。
+  grid.querySelectorAll('.thumb-img').forEach((img, i) => {
+    if (i >= 4) return;
+    img.loading = 'eager';
+    try { img.fetchPriority = 'high'; } catch (_) {}
+  });
+
   const info = document.getElementById('resultInfo');
   info.textContent = `「${q}」の検索結果 — ${results.length}件`;
   document.getElementById('resultHeader').hidden = false;
@@ -894,6 +904,13 @@ function init() {
   restoreFilters();
   bindEvents();
   initHeaderSearch({ onSubmit: () => doSearch(true) });
+  // v1.47 体感速度改善：検索バックエンドの設定（/api/search-config）を
+  // ページ表示直後に先読みしておく。doSearch はこの設定の確定を待って
+  // から最初の検索リクエストを出すため、セッション初回だけ設定取得の
+  // 往復（Render 1往復分）が検索のクリティカルパスに乗っていた。
+  // 先読みしても結果は sessionStorage に1時間キャッシュされる既存仕様の
+  // 範囲で、余分なリクエストは増えない。
+  getSearchConfig();
 
   const q = params.get('q');
   if (q) doSearch(false);

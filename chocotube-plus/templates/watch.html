@@ -2,6 +2,11 @@
 {% block title %}{% if server_videoinfo %}{{ server_videoinfo.title }} - abehiroshi-cheap{% else %}視聴中 - abehiroshi-cheap{% endif %}{% endblock %}
 {% block body_class %}page-watch{% endblock %}
 {% block head %}
+<!-- v1.47: 再生開始の高速化。動画情報の取得先（Worker）とポスター等の
+     画像プロキシ（wsrv.nl）へ先行接続し、初回リクエストの DNS+TLS
+     ハンドシェイクを HTML パース中に済ませる。 -->
+<link rel="preconnect" href="https://abe.abehiroshi-cheap.workers.dev">
+<link rel="preconnect" href="https://wsrv.nl">
 <!-- v1.73: 再生画面だけの軽い独自デザイン（CSSのみ・新規アセットなし）。
      YouTube風の角ばった見た目から、丸み＋ティール（#0ea5a4）のアクセントへ。
      既存の id / クラス名・配置・機能は一切変えていない。 -->

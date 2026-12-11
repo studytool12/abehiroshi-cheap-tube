@@ -53,7 +53,10 @@ async def api_search_config():
 # ── Search suggestions ─────────────────────────────────────────────
 
 _SUGGEST_CACHE: dict = {}
-_SUGGEST_TTL = 30
+# v1.47: ブラウザ側の max-age=120（_SEARCH_CACHE_HEADERS）と揃え、他ユーザー・
+# 他セッションからの同一プレフィックスでも Google Suggest を叩き直さない
+# ようにする。候補は数分単位では変わらないため鮮度の問題はない。
+_SUGGEST_TTL = 120
 _SUGGEST_MAX = 200
 
 

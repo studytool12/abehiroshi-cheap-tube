@@ -34,6 +34,8 @@
  *   - POST /api/owner/site-config   : owner 専用。帯域モード・固定壁紙・
  *                                     サムネイル画質・お知らせバナーを変更する
  *   - POST /api/stats/access        : 累計アクセス数を増やす（ログイン時にアプリが呼ぶ）
+ *   - GET  /api/stats/bandwidth     : 帯域の月次累積を返す（v1.47）
+ *   - POST /api/stats/bandwidth     : 帯域の月次累積を記録する（v1.47・アプリが定期的に呼ぶ）
  *   - GET  /api/cache/videoinfo/:id : 動画情報の KV キャッシュ（Step 6・8.2）
  *   - GET  /api/thumb/:video_id      : サムネイルの Cloudflare Cache 配信（8.4）
  *                                     owner の画質設定（高画質・標準・節約）で
@@ -227,6 +229,14 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/stats/access") {
       return handleStatsAccess(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/stats/bandwidth") {
+      return handleStatsBandwidthGet(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/stats/bandwidth") {
+      return handleStatsBandwidthPost(request, env);
     }
 
     const thumbMatch = url.pathname.match(/^\/api\/thumb\/([A-Za-z0-9_-]{11})$/);
@@ -2133,6 +2143,145 @@ async function handleStatsAccess(request, env) {
   const next = (Number.isFinite(current) ? current : 0) + delta;
   await env.ABE_CONFIG.put("total_access", String(next));
   return jsonResponse({ ok: true, total_access: next });
+}
+
+/**
+ * 帯域の月次累積（v1.47）：アプリが送った量の当月累積を KV に永続化する。
+ * キーは bandwidth_usage:<YYYY-MM>（JST の月）で、値は
+ * {bytes, requests, by_path:{<group>:{bytes,requests}}, updated_at} の JSON。
+ * アプリは「KV 記録済み分＋自プロセスの未記録分」の絶対値スナップショットを
+ * POST してくるので、Worker は項目ごとの最大値を残す（再起動直後で古い
+ * base しか知らないプロセスが、新しい累積を巻き戻さないため）。
+ * アプリ側のプロセス内カウンタは再起動で 0 に戻るが、この記録は残るため、
+ * 自動帯域ガードが月を通した実績で判定できるようになる。
+ */
+const BANDWIDTH_USAGE_MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const BANDWIDTH_USAGE_MAX_GROUPS = 64;
+const BANDWIDTH_USAGE_RATE_MAX = 120;
+
+function jstMonth() {
+  return jstToday().slice(0, 7);
+}
+
+function cleanBandwidthUsageValue(v) {
+  return Number.isSafeInteger(v) && v > 0 ? v : 0;
+}
+
+function cleanBandwidthUsageByPath(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  for (const [group, v] of Object.entries(raw)) {
+    if (typeof group !== "string" || group.length === 0 || group.length > 64) continue;
+    if (!v || typeof v !== "object") continue;
+    out[group] = {
+      bytes: cleanBandwidthUsageValue(v.bytes),
+      requests: cleanBandwidthUsageValue(v.requests),
+    };
+    if (Object.keys(out).length >= BANDWIDTH_USAGE_MAX_GROUPS) break;
+  }
+  return out;
+}
+
+function cleanBandwidthUsageRecord(raw) {
+  if (!raw || typeof raw !== "object") return { bytes: 0, requests: 0, by_path: {} };
+  return {
+    bytes: cleanBandwidthUsageValue(raw.bytes),
+    requests: cleanBandwidthUsageValue(raw.requests),
+    by_path: cleanBandwidthUsageByPath(raw.by_path),
+  };
+}
+
+async function readBandwidthUsage(env, month) {
+  try {
+    const raw = await env.ABE_CONFIG.get(`bandwidth_usage:${month}`);
+    if (!raw) return { bytes: 0, requests: 0, by_path: {}, updated_at: null };
+    const parsed = JSON.parse(raw);
+    const rec = cleanBandwidthUsageRecord(parsed);
+    rec.updated_at =
+      parsed && typeof parsed.updated_at === "string" ? parsed.updated_at : null;
+    return rec;
+  } catch (_e) {
+    return { bytes: 0, requests: 0, by_path: {}, updated_at: null };
+  }
+}
+
+function bandwidthUsageResponse(month, rec) {
+  return jsonResponse({
+    ok: true,
+    month,
+    bytes: rec.bytes,
+    requests: rec.requests,
+    by_path: rec.by_path,
+    updated_at: rec.updated_at || null,
+  });
+}
+
+/**
+ * GET /api/stats/bandwidth?month=YYYY-MM
+ * 当月（JST）の累積送信量を返す。month 省略時は今月。
+ * アプリが起動時に読み戻して、再起動前の累積を引き継ぐために使う。
+ */
+async function handleStatsBandwidthGet(request, env, url) {
+  const monthParam = url.searchParams.get("month");
+  const month =
+    monthParam && BANDWIDTH_USAGE_MONTH_RE.test(monthParam) ? monthParam : jstMonth();
+  const rec = await readBandwidthUsage(env, month);
+  return bandwidthUsageResponse(month, rec);
+}
+
+/**
+ * POST /api/stats/bandwidth
+ * リクエスト JSON: { "month": "YYYY-MM", "bytes": 累積バイト数,
+ *                    "requests": 累積リクエスト数,
+ *                    "by_path": { "<group>": {"bytes":n, "requests":n} } }。
+ * アプリが定期的に当月累積の絶対値を送り、KV に項目ごとの最大値を残す。
+ * IP 単位で 60 秒に 120 回までのレートリミットつき。
+ * （KV に原子加算はないため読み書きの競合で多少の誤差が出る。目安の数値。）
+ */
+async function handleStatsBandwidthPost(request, env) {
+  const clientIp = getClientIp(request);
+  const rateKey = `stats_rate:bw:${clientIp}`;
+  const rate = await readRateCounter(env, rateKey);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
+  const effectiveCount = inWindow ? rate.count : 0;
+  if (effectiveCount >= BANDWIDTH_USAGE_RATE_MAX) {
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+  }
+  await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
+  const body = await readJsonBody(request);
+  if (!body || typeof body !== "object") {
+    return jsonResponse({ ok: false, error: "invalid_body" }, 400);
+  }
+  const month =
+    typeof body.month === "string" && BANDWIDTH_USAGE_MONTH_RE.test(body.month)
+      ? body.month
+      : null;
+  if (!month) {
+    return jsonResponse({ ok: false, error: "invalid_month" }, 400);
+  }
+  const incoming = cleanBandwidthUsageRecord(body);
+  const current = await readBandwidthUsage(env, month);
+  const mergedByPath = {};
+  for (const group of new Set([
+    ...Object.keys(current.by_path),
+    ...Object.keys(incoming.by_path),
+  ])) {
+    const c = current.by_path[group] || { bytes: 0, requests: 0 };
+    const i = incoming.by_path[group] || { bytes: 0, requests: 0 };
+    mergedByPath[group] = {
+      bytes: Math.max(c.bytes, i.bytes),
+      requests: Math.max(c.requests, i.requests),
+    };
+  }
+  const merged = {
+    bytes: Math.max(current.bytes, incoming.bytes),
+    requests: Math.max(current.requests, incoming.requests),
+    by_path: mergedByPath,
+    updated_at: new Date().toISOString(),
+  };
+  await env.ABE_CONFIG.put(`bandwidth_usage:${month}`, JSON.stringify(merged));
+  return bandwidthUsageResponse(month, merged);
 }
 
 /**

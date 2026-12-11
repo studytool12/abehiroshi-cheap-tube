@@ -304,12 +304,16 @@ async def api_owner_stats(request: Request):
 # Render の API キーなしで Render 側の月合計は取れないため、このサーバーが
 # 起動から実際に送った量を数えて表示する。動画の本体は 302 で供給元へ
 # 直接飛ばすため数えず、静的ファイルの直接送信分も含まない。
-# サーバーを再起動すると 0 から数え直す（正確な月合計は Render の管理画面）。
+# 起動からの量は再起動すると 0 から数え直すが、v1.47 からは当月の累積を
+# Cloudflare KV に記録して引き継ぐため、月次累積（monthly）は再起動を
+# またいで継続する（正確な月合計は Render の管理画面）。
 
 @router.get("/api/owner/bandwidth")
 async def api_owner_bandwidth(request: Request):
     if not await is_owner(request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    # v1.47: 表示前に月次累積の読み戻し・記録を最新化する（失敗しても無視）。
+    await core._maintain_bandwidth_usage()
     bw = core.BANDWIDTH
     total = int(bw.get("bytes") or 0)
     limit = int(core.BANDWIDTH_FREE_LIMIT_BYTES)
@@ -333,13 +337,22 @@ async def api_owner_bandwidth(request: Request):
             "sample_ready": pace["sample_ready"],
             "projected_monthly_bytes": pace["projected_monthly_bytes"],
         },
+        # v1.47: 当月（JST）の累積。KV に記録済み分＋このプロセスの未記録分。
+        # persisted が False の間は KV の読み戻しが済んでおらず、
+        # このプロセスが送った分だけの暫定値。
+        "monthly": {
+            "month": pace["month"],
+            "bytes": pace["monthly_bytes"],
+            "requests": pace["monthly_requests"],
+            "persisted": pace["monthly_persisted"],
+        },
         "bandwidth_guard": {
             "enabled": guard["enabled"],
             "monthly_budget_mb": guard["monthly_budget_mb"],
             "active": core.guard_wants_limited(settings, pace),
             "effective_mode": core.effective_bandwidth_mode(settings.get("bandwidth_mode") or "normal", settings, pace),
         },
-        "note": "このサーバーが起動から送った量（圧縮前）。動画の本体は供給元へ直接飛ばすため数えていません。正確な月合計は Render の管理画面で確認してください。月間ペースは起動からの平均を30日に換算した推定で、起動後6時間たつまでは判定に使いません。",
+        "note": "このサーバーが起動から送った量（圧縮前）と、今月（JST）の累積です。月次累積は Cloudflare KV に記録され、再起動しても引き継がれます。動画の本体は供給元へ直接飛ばすため数えていません。正確な月合計は Render の管理画面で確認してください。月間ペースは起動からの平均と当月累積の両方から推定し、サンプルが6時間分たまるまでは判定に使いません。",
     }
 
 

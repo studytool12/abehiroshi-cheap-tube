@@ -1180,6 +1180,17 @@ async function initWatch(videoId) {
   const player = document.getElementById('videoPlayer');
   player.poster = getThumbnailUrl(videoId);
 
+  // v1.47: ストリーム取得を UI 初期化より先に開始する。取得関数
+  // （fetchBestStream 一式）は DOM に依存しないため、初期化の同期処理が
+  // 終わるのを待たずにネットワーク待ちを裏で進められる。結果の適用
+  // （setupPlayer 等）は従来通り下の try ブロックで await して行う。
+  // 世代カウンタ（_reloadGen）の加算もこの同期ブロック内で終わるため、
+  // 取得側が世代を読むタイミングは従来と変わらない。
+  const _streamPromise = withRetryOrReload(videoId, () => fetchBestStream(videoId), { maxAttemptsBeforeReload: 2, maxAutoReloads: 0 });
+  // await するまでの間に拒否が「未処理の Promise 拒否」として報告
+  // されないようにするための空ハンドラ。実際のエラー処理は await 側。
+  _streamPromise.catch(() => {});
+
   initModeBar(videoId);
   initCustomControls();
   initNarrowSidebar();
@@ -1269,8 +1280,9 @@ async function initWatch(videoId) {
   })();
 
   // ストリーム取得：成功したらすぐ再生開始
+  // （取得自体は initWatch 冒頭で先行開始済み。ここでは結果を待つ）
   try {
-    const streamResult = await withRetryOrReload(videoId, () => fetchBestStream(videoId), { maxAttemptsBeforeReload: 2, maxAutoReloads: 0 });
+    const streamResult = await _streamPromise;
     if (!_genOk()) return;
 
     const { data: streamData, instanceUrl } = streamResult;

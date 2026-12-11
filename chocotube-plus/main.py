@@ -127,6 +127,9 @@ class BandwidthMiddleware(BaseHTTPMiddleware):
     302 で供給元へ直接飛ばす動画本体はここを通らないため数えない。"""
 
     async def dispatch(self, request, call_next):
+        # v1.47: 帯域の月次累積の読み書きが要るときだけ、裏で KV へ記録する
+        # （判定は軽く、I/O はバックグラウンド。応答は待たせない）。
+        core.maybe_schedule_bandwidth_maintenance()
         response = await call_next(request)
         path = request.url.path
         # パスを種類ごとにまとめる（先頭2区切りまで）。

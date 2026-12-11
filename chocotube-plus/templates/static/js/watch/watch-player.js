@@ -17,8 +17,32 @@ function applyVideoSrc(player, url) {
   }
   if (_isHlsUrl(url) && typeof Hls !== 'undefined' && Hls.isSupported()) {
     _hlsInstance = new Hls({ enableWorker: true });
-    _hlsInstance.loadSource(url);
-    _hlsInstance.attachMedia(player);
+    const hls = _hlsInstance;
+    // v1.47: HLS の致命的エラー監視。hls.js の内蔵リトライで直らない
+    // エラーは video の error イベントに出ないことがあるため、ここで
+    // 拾う。まず hls.js 自身の回復手段（startLoad / recoverMediaError）
+    // を種別ごとに1回だけ試し、それでも致命的エラーが来たら全体の
+    // 自動リカバリ（watch-recovery.js）へ渡す。
+    hls._recoverTried = { network: 0, media: 0 };
+    hls.on(Hls.Events.ERROR, (_evt, data) => {
+      if (!data || !data.fatal) return;
+      if (_hlsInstance !== hls) return; // 既に別の src へ張り直し済み
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR && hls._recoverTried.network < 1) {
+        hls._recoverTried.network++;
+        try { hls.startLoad(); } catch (_) {}
+        return;
+      }
+      if (data.type === Hls.ErrorTypes.MEDIA_ERROR && hls._recoverTried.media < 1) {
+        hls._recoverTried.media++;
+        try { hls.recoverMediaError(); } catch (_) {}
+        return;
+      }
+      if (typeof handlePlaybackFailure === 'function') {
+        handlePlaybackFailure('hls-' + (data.details || 'fatal'));
+      }
+    });
+    hls.loadSource(url);
+    hls.attachMedia(player);
   } else {
     player.src = url;
   }
@@ -93,21 +117,32 @@ function setupPlayer(streamData, videoId, instanceUrl) {
     if (getSettings().autoplay) {
       tryAutoplay(player, null);
     }
+  }
 
-    if (playerErrorHandler) {
-      player.removeEventListener('error', playerErrorHandler);
+  // v1.47: メディアエラーの受け口を自動リカバリ（watch-recovery.js）に
+  // 統一する。従来は「error → 即 doStreamAlt → reloadAll」で上限が
+  // なかったため、死んだ URL が返り続けると再取得を繰り返しうえた。
+  // 登録は形式の有無にかかわらず共通で行う（adaptive のみの初期ロード
+  // ＝ HQ 自動切替の経路でも、映像側のエラーを拾えるようにする）。
+  if (playerErrorHandler) {
+    player.removeEventListener('error', playerErrorHandler);
+  }
+  playerErrorHandler = () => {
+    if (reloadAllInProgress) return;
+    if (!getVideoSrc()) return; // src 未設定・クリア直後の error は無視
+    if (typeof handlePlaybackFailure === 'function') {
+      handlePlaybackFailure('media-error');
+    } else {
+      // watch-recovery.js が読めていない場合の保険（従来動作）。
+      const savedTime = player.currentTime;
+      player.setAttribute('hidden', '');
+      doStreamAlt(videoId, savedTime).catch(() => reloadAll(videoId));
     }
-    playerErrorHandler = () => {
-      if (!reloadAllInProgress) {
-        const savedTime = player.currentTime;
-        player.setAttribute('hidden', '');
-        doStreamAlt(videoId, savedTime).catch(() => {
-          // 代替ストリームも全滅したら再読み込みする。
-          reloadAll(videoId);
-        });
-      }
-    };
-    player.addEventListener('error', playerErrorHandler);
+  };
+  player.addEventListener('error', playerErrorHandler);
+
+  if (typeof initPlaybackRecovery === 'function') {
+    initPlaybackRecovery(player, videoId);
   }
 
   if (instanceUrl === 'zernio') {

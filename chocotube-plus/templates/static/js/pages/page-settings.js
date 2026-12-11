@@ -766,6 +766,12 @@ function initOwnerPanel() {
       } else {
         text += ' ／ 月間ペースの推定は起動後6時間たってから出ます';
       }
+      // v1.47: KV に永続化された今月の累積も出す（再起動をまたいで数える）。
+      const monthly = data.monthly || {};
+      if (monthly.bytes != null) {
+        text += ' ／ 今月の累積 ' + formatBytes(monthly.bytes)
+          + (monthly.persisted ? '（KVに記録済み）' : '（記録の読み込み待ち）');
+      }
       const guardInfo = data.bandwidth_guard || {};
       if (guardInfo.enabled) {
         text += ' ／ 自動ガード：予算 ' + (guardInfo.monthly_budget_mb ?? 4608) + 'MB'

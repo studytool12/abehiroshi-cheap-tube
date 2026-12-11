@@ -293,6 +293,21 @@ function initComments(videoId) {
     });
   }
 
+  // v1.47: 初回コメント取得は再生開始のクリティカルパスから外す。
+  // コメント取得は Render 経由で Invidious へ聞く重い往復（失敗時は
+  // 最大10回リトライ）で、ページ表示直後にストリーム取得と同時に
+  // 走ると、無料枠の小さいサーバーと回線を取り合う。コメント欄は
+  // プレイヤーの下にあり即時表示の必要がないため、開始を遅らせる:
+  // 「再生が始まる」「コメント欄が画面に近づく」「8秒経過」のうち
+  // 最も早い時点で1回だけ開始する。ソート切替などの手動操作では
+  // 従来通り即座に取得する。
+  let _commentsStarted = false;
+  const startComments = () => {
+    if (_commentsStarted) return;
+    _commentsStarted = true;
+    loadComments(videoId, currentSortBy);
+  };
+
   sortBtns.forEach(btn => {
     btn.addEventListener('click', () => {
       if (btn.dataset.sort === currentSortBy) return;
@@ -301,13 +316,30 @@ function initComments(videoId) {
       currentSortBy = btn.dataset.sort;
       currentContinuation = null;
       document.getElementById('commentCount').textContent = '';
+      _commentsStarted = true;
       loadComments(videoId, currentSortBy);
     });
   });
 
   loadMoreBtn.addEventListener('click', () => {
+    _commentsStarted = true;
     loadComments(videoId, currentSortBy, currentContinuation, true);
   });
 
-  loadComments(videoId, currentSortBy);
+  // 取得開始まではスケルトンだけ先に出しておく（見た目の従来互換）。
+  showCommentSkeletons(6);
+
+  const _player = document.getElementById('videoPlayer');
+  if (_player) _player.addEventListener('playing', startComments, { once: true });
+  const _section = document.getElementById('commentsSection');
+  if (_section && 'IntersectionObserver' in window) {
+    const _io = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) {
+        _io.disconnect();
+        startComments();
+      }
+    }, { rootMargin: '300px' });
+    _io.observe(_section);
+  }
+  setTimeout(startComments, 8000);
 }

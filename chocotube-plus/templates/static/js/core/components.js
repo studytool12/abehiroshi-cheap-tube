@@ -28,7 +28,7 @@ function createVideoCard(video, { forceShorts = false } = {}) {
   el.innerHTML = `
     <div class="thumb-wrap">
       ${thumb
-        ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(video.title)}" loading="lazy" onload="this.classList.add('loaded')" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg'" />`
+        ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(video.title)}" loading="lazy" decoding="async" onload="this.classList.add('loaded')" onerror="this.onerror=null;this.src='https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg'" />`
         : `<div class="thumb-img thumb-placeholder"><span class="thumb-placeholder-icon">▶</span></div>`
       }
       ${duration ? `<span class="duration-badge">${duration}</span>` : ''}
@@ -118,7 +118,7 @@ function createPlaylistCard(item) {
 
   a.innerHTML = `
     <div class="thumb-wrap playlist-thumb-wrap">
-      ${thumb ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(item.title)}" loading="lazy" onload="this.classList.add('loaded')"${thumbFallback} />` : ''}
+      ${thumb ? `<img class="thumb-img" src="${thumb}" alt="${escapeHtml(item.title)}" loading="lazy" decoding="async" onload="this.classList.add('loaded')"${thumbFallback} />` : ''}
       <div class="playlist-count-badge">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
         ${item.videoCount != null ? item.videoCount + '本' : '再生リスト'}
@@ -168,7 +168,7 @@ function createShortsCard(video, { channelId = null, searchQuery = null, shortsL
   const views = formatViews(video.viewCount);
   a.innerHTML = `
     <div class="short-card-thumb">
-      <img src="${oarThumb}" alt="${escapeHtml(video.title || '')}" loading="lazy"
+      <img src="${oarThumb}" alt="${escapeHtml(video.title || '')}" loading="lazy" decoding="async"
         onload="this.classList.add('loaded')"
         onerror="this.onerror=null;this.src='${hqDirect}'" />
       ${duration ? `<span class="short-card-dur">${duration}</span>` : ''}

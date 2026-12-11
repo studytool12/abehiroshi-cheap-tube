@@ -36,7 +36,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.46"
+APP_VERSION = "1.47"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -44,6 +44,7 @@ APP_VERSION = "1.46"
 # 動画の本体は 302 で供給元へ直接飛ばすため、ここに数えない
 # （数えるのはこのサーバーが実際に送った分だけ）。
 import datetime as _datetime
+import calendar as _calendar
 
 BANDWIDTH_STARTED_AT = time.time()
 BANDWIDTH_STARTED_ISO = _datetime.datetime.now(_datetime.timezone.utc).isoformat()
@@ -320,33 +321,325 @@ async def get_bandwidth_mode() -> str:
     return mode if mode in ("normal", "limited", "relaxed") else "normal"
 
 
-# ── 自動帯域ガード（v1.46） ────────────────────────────────────────────────
+# ── 自動帯域ガード（v1.46／v1.47で月次累積の永続化） ──────────────────────
 # BANDWIDTH カウンタはプロセス内だけの記録で、再起動すると 0 に戻る。
-# そのため月間の正確な合計は取れない（Render の API キーもない）。
-# ここでは「起動してからの送信ペース」を月間に換算した推定値を使い、
-# 予算を超えるペースのときだけ実効モードを節約に倒す。起動直後は
-# サンプルが少なく推定が暴れるため、最低 6 時間たつまでは判定しない。
+# v1.46 では「起動してからの送信ペース」を月間に換算した推定値だけを
+# 使っていたが、v1.47 からは当月の累積を KV に永続化し（下記）、
+# 再起動をまたいだ実績ベースの推定も併用する。どちらの推定も
+# サンプルが少ないうちは暴れるため、最低 6 時間分たまるまでは使わない。
 _BANDWIDTH_PACE_MIN_SAMPLE_SECONDS = 6 * 60 * 60
 _SECONDS_PER_MONTH = 30 * 24 * 60 * 60
+
+_JST = _datetime.timezone(_datetime.timedelta(hours=9))
+
+
+def _bandwidth_month(now: float | None = None) -> str:
+    """帯域の集計月（JST の "YYYY-MM"）。Worker 側の jstToday と月を揃える。"""
+    if now is None:
+        now = time.time()
+    return _datetime.datetime.fromtimestamp(now, _JST).strftime("%Y-%m")
+
+
+def _month_window(now: float | None = None) -> tuple[str, float, float]:
+    """当月（JST）の (月, 月初からの経過秒, 月の総秒数) を返す。"""
+    if now is None:
+        now = time.time()
+    dt = _datetime.datetime.fromtimestamp(now, _JST)
+    start = dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    days = _calendar.monthrange(dt.year, dt.month)[1]
+    return dt.strftime("%Y-%m"), max(0.0, now - start.timestamp()), float(days * 24 * 60 * 60)
+
+
+# ── 帯域の月次累積の永続化（v1.47） ────────────────────────────────────────
+# 当月の累積を Cloudflare KV（Worker の /api/stats/bandwidth、キー
+# bandwidth_usage:<YYYY-MM>）へ定期的に記録し、起動時に読み戻す。
+# 記録は「KV 記録済み分（base）＋このプロセスの未記録分
+# （BANDWIDTH − counted）」の絶対値スナップショットで送り、Worker 側で
+# 項目ごとの最大値を残す。書き込みは小さな JSON のみで、頻度は
+# 5 分間隔＋256KB 以上たまったとき（5MB 以上なら間隔を待たない）に抑える。
+# KV が読めない・書けない環境では従来のプロセス内推定に倒れる
+# （例外は外に出さない）。新しい常駐プロセスは作らず、既存の
+# keepalive ループとリクエスト処理のついでに読み書きする。
+_BANDWIDTH_FLUSH_INTERVAL_SECONDS = 5 * 60
+_BANDWIDTH_FLUSH_MIN_BYTES = 256 * 1024
+_BANDWIDTH_FLUSH_FORCE_BYTES = 5 * 1024 * 1024
+_BANDWIDTH_LOAD_RETRY_SECONDS = 60
+
+_BANDWIDTH_USAGE = {
+    "month": None,          # 対象月（JST の "YYYY-MM"）
+    "base_bytes": 0,        # KV に記録済みの当月累積
+    "base_requests": 0,
+    "base_by_path": {},     # KV に記録済みの経路別内訳
+    "counted_bytes": 0,     # このプロセスの送信量のうち base に含めた分
+    "counted_requests": 0,
+    "counted_by_path": {},  # 同上（経路別）
+    "loaded": False,        # KV の読み戻しが済んでいるか
+    "maintaining": False,   # 読み書きの実行中フラグ（多重実行の防止）
+    "last_attempt_at": 0.0,  # 読み戻しの最終試行時刻（失敗時の間引き）
+    "last_flush_at": 0.0,   # 記録の最終成功時刻
+}
+
+
+def _clean_bandwidth_usage_record(raw) -> dict:
+    """Worker から来た月次累積を {bytes, requests, by_path} に整える。"""
+    out = {"bytes": 0, "requests": 0, "by_path": {}}
+    if not isinstance(raw, dict):
+        return out
+    b = raw.get("bytes")
+    if isinstance(b, int) and not isinstance(b, bool) and b > 0:
+        out["bytes"] = b
+    r = raw.get("requests")
+    if isinstance(r, int) and not isinstance(r, bool) and r > 0:
+        out["requests"] = r
+    by_path = raw.get("by_path")
+    if isinstance(by_path, dict):
+        for group, v in list(by_path.items())[:64]:
+            if not isinstance(group, str) or not group or len(group) > 64:
+                continue
+            if not isinstance(v, dict):
+                continue
+            gb = v.get("bytes")
+            gr = v.get("requests")
+            out["by_path"][group] = {
+                "bytes": gb if isinstance(gb, int) and not isinstance(gb, bool) and gb > 0 else 0,
+                "requests": gr if isinstance(gr, int) and not isinstance(gr, bool) and gr > 0 else 0,
+            }
+    return out
+
+
+def _process_bandwidth_snapshot() -> tuple[int, int, dict]:
+    """このプロセスのカウンタの現在値（バイト数・リクエスト数・内訳のコピー）。"""
+    by_path = {}
+    for group, v in (BANDWIDTH.get("by_path") or {}).items():
+        if isinstance(v, dict):
+            by_path[group] = {"bytes": int(v.get("bytes") or 0), "requests": int(v.get("requests") or 0)}
+    return int(BANDWIDTH.get("bytes") or 0), int(BANDWIDTH.get("requests") or 0), by_path
+
+
+def _combined_bandwidth_total() -> dict:
+    """状態が保持する月についての累積（KV 記録済み分＋このプロセスの未記録分）。"""
+    st = _BANDWIDTH_USAGE
+    proc_bytes, proc_requests, proc_by_path = _process_bandwidth_snapshot()
+    by_path = {}
+    for group in set(st["base_by_path"]) | set(st["counted_by_path"]) | set(proc_by_path):
+        base = st["base_by_path"].get(group) or {}
+        counted = st["counted_by_path"].get(group) or {}
+        proc = proc_by_path.get(group) or {}
+        by_path[group] = {
+            "bytes": int(base.get("bytes") or 0) + max(0, int(proc.get("bytes") or 0) - int(counted.get("bytes") or 0)),
+            "requests": int(base.get("requests") or 0) + max(0, int(proc.get("requests") or 0) - int(counted.get("requests") or 0)),
+        }
+    return {
+        "month": st["month"],
+        "bytes": st["base_bytes"] + max(0, proc_bytes - st["counted_bytes"]),
+        "requests": st["base_requests"] + max(0, proc_requests - st["counted_requests"]),
+        "by_path": by_path,
+        "persisted": bool(st["loaded"]),
+    }
+
+
+def monthly_bandwidth_total(now: float | None = None) -> dict:
+    """当月（JST）の累積送信量 {month, bytes, requests, by_path, persisted}。
+    永続化の状態が当月分でない間（起動直後・月替わりの直後）は、
+    このプロセスが送った分だけを persisted=False で返す。"""
+    if now is None:
+        now = time.time()
+    month = _bandwidth_month(now)
+    if _BANDWIDTH_USAGE["month"] == month:
+        return _combined_bandwidth_total()
+    proc_bytes, proc_requests, proc_by_path = _process_bandwidth_snapshot()
+    return {
+        "month": month,
+        "bytes": proc_bytes,
+        "requests": proc_requests,
+        "by_path": proc_by_path,
+        "persisted": False,
+    }
+
+
+async def _fetch_bandwidth_usage(month: str) -> dict | None:
+    """Worker から当月の累積記録を読む。失敗したら None。"""
+    try:
+        client = await get_client()
+        resp = await client.get(
+            f"{_WORKER_BASE_URL}/api/stats/bandwidth",
+            params={"month": month},
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("ok"):
+                return _clean_bandwidth_usage_record(data)
+    except Exception:
+        pass
+    return None
+
+
+async def _post_bandwidth_usage(snapshot: dict) -> dict | None:
+    """当月の累積スナップショットを Worker へ記録する。
+    成功したら Worker が保持する（最大値マージ後の）記録を返し、失敗は None。"""
+    try:
+        client = await get_client()
+        resp = await client.post(
+            f"{_WORKER_BASE_URL}/api/stats/bandwidth",
+            json={
+                "month": snapshot["month"],
+                "bytes": snapshot["bytes"],
+                "requests": snapshot["requests"],
+                "by_path": snapshot["by_path"],
+            },
+            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            if data.get("ok"):
+                return _clean_bandwidth_usage_record(data)
+    except Exception:
+        pass
+    return None
+
+
+async def _flush_bandwidth_usage(now: float, force: bool = False) -> None:
+    """未記録分がたまっていれば KV へ記録する（頻度は定数で抑制）。"""
+    st = _BANDWIDTH_USAGE
+    if not st["loaded"] or st["month"] is None:
+        return
+    snapshot = _combined_bandwidth_total()
+    unflushed = snapshot["bytes"] - st["base_bytes"]
+    if unflushed <= 0:
+        return
+    if not force:
+        if unflushed < _BANDWIDTH_FLUSH_FORCE_BYTES:
+            if now - st["last_flush_at"] < _BANDWIDTH_FLUSH_INTERVAL_SECONDS:
+                return
+            if unflushed < _BANDWIDTH_FLUSH_MIN_BYTES:
+                return
+    stored = await _post_bandwidth_usage(snapshot)
+    if stored is None:
+        return
+    # Worker 側の最大値マージで、自プロセスのスナップショットより大きい
+    # 値が返ることがある（他プロセスが先に記録した場合）。返ってきた記録を
+    # base に採用し、このプロセス分は現在値まで含めたことにする。
+    st["base_bytes"] = max(snapshot["bytes"], stored["bytes"])
+    st["base_requests"] = max(snapshot["requests"], stored["requests"])
+    st["base_by_path"] = stored["by_path"] or snapshot["by_path"]
+    proc_bytes, proc_requests, proc_by_path = _process_bandwidth_snapshot()
+    st["counted_bytes"] = proc_bytes
+    st["counted_requests"] = proc_requests
+    st["counted_by_path"] = proc_by_path
+    st["last_flush_at"] = now
+
+
+async def _maintain_bandwidth_usage(now: float | None = None) -> None:
+    """月次累積の読み戻し・月替わり処理・記録をまとめて行う。
+    既存の keepalive ループとリクエスト処理のついでから呼ばれる。
+    失敗しても例外は外に出さない（帯域ガードは従来推定に倒れる）。"""
+    if now is None:
+        now = time.time()
+    st = _BANDWIDTH_USAGE
+    if st["maintaining"]:
+        return
+    st["maintaining"] = True
+    try:
+        month = _bandwidth_month(now)
+        if st["month"] is not None and st["month"] != month:
+            # 月替わり：旧月の最終分を記録してから新しい月へ切り替える。
+            # counted は現在のプロセス値に合わせ、新しい月では
+            # 月替わり以降に送った分だけを数える（二重数えの防止）。
+            if st["loaded"]:
+                await _flush_bandwidth_usage(now, force=True)
+            proc_bytes, proc_requests, proc_by_path = _process_bandwidth_snapshot()
+            st.update({
+                "month": month,
+                "base_bytes": 0, "base_requests": 0, "base_by_path": {},
+                "counted_bytes": proc_bytes, "counted_requests": proc_requests,
+                "counted_by_path": proc_by_path,
+                "loaded": False, "last_flush_at": 0.0,
+            })
+        elif st["month"] is None:
+            st["month"] = month
+        if not st["loaded"]:
+            if st["last_attempt_at"] and now - st["last_attempt_at"] < _BANDWIDTH_LOAD_RETRY_SECONDS:
+                return
+            st["last_attempt_at"] = now
+            record = await _fetch_bandwidth_usage(month)
+            if record is None:
+                return
+            st["base_bytes"] = record["bytes"]
+            st["base_requests"] = record["requests"]
+            st["base_by_path"] = record["by_path"]
+            st["loaded"] = True
+        await _flush_bandwidth_usage(now)
+    except Exception:
+        pass
+    finally:
+        st["maintaining"] = False
+
+
+def maybe_schedule_bandwidth_maintenance(now: float | None = None) -> None:
+    """リクエスト処理のついでに呼ぶ軽い入口。読み書きが要るときだけ
+    バックグラウンドで _maintain_bandwidth_usage を走らせる。"""
+    if now is None:
+        now = time.time()
+    st = _BANDWIDTH_USAGE
+    if st["maintaining"]:
+        return
+    month = _bandwidth_month(now)
+    if st["month"] != month:
+        need = True
+    elif not st["loaded"]:
+        need = not st["last_attempt_at"] or now - st["last_attempt_at"] >= _BANDWIDTH_LOAD_RETRY_SECONDS
+    else:
+        unflushed = int(BANDWIDTH.get("bytes") or 0) - st["counted_bytes"]
+        need = unflushed >= _BANDWIDTH_FLUSH_FORCE_BYTES or (
+            unflushed >= _BANDWIDTH_FLUSH_MIN_BYTES
+            and now - st["last_flush_at"] >= _BANDWIDTH_FLUSH_INTERVAL_SECONDS
+        )
+    if not need:
+        return
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    asyncio.ensure_future(_maintain_bandwidth_usage(now))
 
 
 def estimate_bandwidth_pace(now: float | None = None) -> dict:
     """起動からの送信ペースと、月間に換算した推定使用量を返す。
-    sample_ready が False の間は projected_monthly_bytes は None。"""
+    sample_ready が False の間は projected_monthly_bytes は None。
+
+    v1.47: KV に永続化した当月累積が読めている場合は、月内の経過割合から
+    の推定も候補に加え、大きい方を採用する（ガードは安全側に倒す）。
+    当月累積そのもの（monthly_bytes 等）もあわせて返す。"""
     if now is None:
         now = time.time()
     elapsed = max(0.0, now - BANDWIDTH_STARTED_AT)
     total = int(BANDWIDTH.get("bytes") or 0)
-    sample_ready = elapsed >= _BANDWIDTH_PACE_MIN_SAMPLE_SECONDS and total > 0
-    projected = None
-    if sample_ready:
-        projected = int(total * (_SECONDS_PER_MONTH / elapsed))
+    proc_projected = None
+    if elapsed >= _BANDWIDTH_PACE_MIN_SAMPLE_SECONDS and total > 0:
+        proc_projected = int(total * (_SECONDS_PER_MONTH / elapsed))
+    monthly = monthly_bandwidth_total(now)
+    _month, month_elapsed, month_seconds = _month_window(now)
+    cum_projected = None
+    if (
+        monthly["persisted"]
+        and monthly["bytes"] > 0
+        and month_elapsed >= _BANDWIDTH_PACE_MIN_SAMPLE_SECONDS
+    ):
+        cum_projected = int(monthly["bytes"] * (month_seconds / month_elapsed))
+    candidates = [p for p in (proc_projected, cum_projected) if p is not None]
+    projected = max(candidates) if candidates else None
     return {
         "bytes": total,
         "requests": int(BANDWIDTH.get("requests") or 0),
         "elapsed_seconds": int(elapsed),
-        "sample_ready": sample_ready,
+        "sample_ready": projected is not None,
         "projected_monthly_bytes": projected,
+        # v1.47: 当月累積（KV 記録済み＋このプロセスの未記録分）。
+        "month": monthly["month"],
+        "monthly_bytes": monthly["bytes"],
+        "monthly_requests": monthly["requests"],
+        "monthly_persisted": monthly["persisted"],
     }
 
 
@@ -357,10 +650,16 @@ def guard_wants_limited(settings: dict, pace: dict | None = None) -> bool:
         return False
     if pace is None:
         pace = estimate_bandwidth_pace()
+    budget_bytes = guard["monthly_budget_mb"] * 1024 * 1024
+    # v1.47: KV に永続化された当月累積が既に予算を超えていれば、
+    # ペース推定を待たずに実績ベースで発動する。
+    monthly_bytes = pace.get("monthly_bytes")
+    if pace.get("monthly_persisted") and isinstance(monthly_bytes, int) and monthly_bytes > budget_bytes:
+        return True
     projected = pace.get("projected_monthly_bytes")
     if projected is None:
         return False
-    return projected > guard["monthly_budget_mb"] * 1024 * 1024
+    return projected > budget_bytes
 
 
 def effective_bandwidth_mode(manual_mode: str, settings: dict, pace: dict | None = None) -> str:
@@ -437,6 +736,9 @@ async def _periodic_keepalive():
                 await client.get(t, timeout=10)
             except Exception:
                 pass
+        # v1.47: 帯域の月次累積を KV へ読み書きする（10分ごとのついで。
+        # 失敗しても _maintain_bandwidth_usage の中で握りつぶす）。
+        await _maintain_bandwidth_usage()
         await asyncio.sleep(10 * 60)
 
 

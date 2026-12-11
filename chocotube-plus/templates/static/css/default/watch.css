@@ -221,76 +221,6 @@ body.page-watch .vctrls-center-play {
   opacity: 0;
   transition: opacity 0.2s;
 }
-/* ── Piped proxy confirm overlay ─────────────────────────────────────── */
-body.page-watch .piped-confirm-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 25;
-  background: rgba(0,0,0,0.82);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-body.page-watch .piped-confirm-overlay[hidden] { display: none; }
-body.page-watch .piped-confirm-inner {
-  text-align: center;
-  color: #fff;
-  padding: 28px 36px;
-  max-width: 380px;
-}
-body.page-watch .piped-confirm-title {
-  font-size: 1.4rem;
-  font-weight: 700;
-  margin-bottom: 10px;
-  letter-spacing: 0.02em;
-}
-body.page-watch .piped-confirm-desc {
-  font-size: 0.88rem;
-  color: rgba(255,255,255,0.72);
-  line-height: 1.7;
-  margin-bottom: 24px;
-}
-body.page-watch .piped-confirm-btns {
-  display: flex;
-  gap: 14px;
-  justify-content: center;
-  flex-wrap: wrap;
-}
-body.page-watch .piped-confirm-btn {
-  padding: 11px 28px;
-  border-radius: 8px;
-  border: none;
-  cursor: pointer;
-  font-size: 0.95rem;
-  font-weight: 600;
-  transition: opacity 0.15s, transform 0.1s;
-}
-body.page-watch .piped-confirm-btn:hover  { opacity: 0.85; }
-body.page-watch .piped-confirm-btn:active { transform: scale(0.97); }
-body.page-watch .piped-confirm-yes {
-  background: var(--accent);
-  color: #fff;
-}
-body.page-watch .piped-confirm-no {
-  background: rgba(255,255,255,0.14);
-  color: #fff;
-  border: 1px solid rgba(255,255,255,0.28);
-}
-body.page-watch .piped-confirm-yes:disabled {
-  background: rgba(79,70,229,0.35);
-  color: rgba(255,255,255,0.4);
-  cursor: not-allowed;
-  opacity: 1;
-}
-body.page-watch .piped-confirm-yes:disabled:hover { opacity: 1; }
-body.page-watch .piped-confirm-limit-note {
-  margin-top: 14px;
-  font-size: 0.82rem;
-  color: var(--w-fail, #f87171);
-}
-body.page-watch .piped-confirm-limit-note[hidden] { display: none; }
-/* ──────────────────────────────────────────────────────────────────────── */
-
 body.page-watch .vctrls-center-play.vctrls-center-show {
   opacity: 1;
   pointer-events: auto;
@@ -672,46 +602,6 @@ body.page-watch .stream-summary-text {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* v1.41: 埋め込みモード（nocookie/edu）用の全画面ボタン。
-   自前の操作バーが隠れるモードのときだけ出す。 */
-body.page-watch .iframe-fs-btn {
-  display: none;
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  z-index: 21;
-  width: 40px;
-  height: 40px;
-  align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  border-radius: 50%;
-  color: #fff;
-  cursor: pointer;
-}
-body.page-watch .iframe-fs-btn:hover { background: rgba(0, 0, 0, 0.75); }
-body.page-watch .player-wrap.iframe-mode .iframe-fs-btn { display: flex; }
-
-/* v1.41: 全画面が使えない環境への案内（iPhoneの埋め込み等） */
-body.page-watch .fs-hint {
-  position: absolute;
-  left: 50%;
-  bottom: 18px;
-  transform: translateX(-50%);
-  z-index: 22;
-  max-width: 90%;
-  background: rgba(0, 0, 0, 0.8);
-  color: #fff;
-  font-size: 0.78rem;
-  line-height: 1.5;
-  padding: 0.5rem 0.9rem;
-  border-radius: 999px;
-  white-space: nowrap;
-  pointer-events: none;
-}
-body.page-watch .fs-hint[hidden] { display: none; }
 
 /* Stream source grouped button */
 body.page-watch .pc-stream-group {
@@ -1165,11 +1055,6 @@ body.page-watch .reload-btn:hover {
   color: var(--accent-bright);
 }
 
-/* ===== NOCOOKIE PLAYER ===== */
-body.page-watch .nocookie-player {
-  border: none;
-}
-
 /* ===== VIDEO INFO ===== */
 body.page-watch .video-info {
   margin-top: 1rem;
@@ -1211,12 +1096,6 @@ body.page-watch .info-source-tag.source-invidious {
   color: var(--accent-bright);
   border: 1px solid rgba(var(--accent-rgb), 0.35);
 }
-body.page-watch .info-source-tag.source-piped {
-  background: rgba(249, 115, 22, 0.12);
-  color: #fb923c;
-  border: 1px solid rgba(249, 115, 22, 0.35);
-}
-
 /* ===== CHANNEL ROW ===== */
 body.page-watch .channel-row {
   display: flex;

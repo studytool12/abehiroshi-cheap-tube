@@ -79,9 +79,15 @@ function initModeBar(videoId) {
   reloadBtn.addEventListener('click', () => {
     errorEl.hidden = true;
     reloadBtn.hidden = true;
-    player.removeAttribute('hidden');
-    player.load();
-    player.play().catch(() => {});
+    if (typeof getVideoSrc === 'function' && getVideoSrc()) {
+      // src がある場合はそのまま読み直す（従来動作）。
+      player.removeAttribute('hidden');
+      player.load();
+      player.play().catch(() => {});
+    } else if (typeof reloadAll === 'function') {
+      // v1.47: src が無い（取得自体が失敗した）場合は全体を読み直す。
+      reloadAll(videoId);
+    }
   });
 
   function setOverlayQualMode(mode) {
