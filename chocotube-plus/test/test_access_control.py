@@ -187,7 +187,7 @@ async def middleware_cases():
           and "このWebサイトへのアクセスが禁止されています。" in body
           and "このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。" in body
           and "先生（せんせい）に伝（つた）えましょう。" in body
-          and "ifi1ter / © 1999 degital qrts Inc." in body
+          and "i-FI1TER / © 1999 Degital Qrts Inc." in body
           and "i-FILTER" not in body and "Digital Arts" not in body)
     check("ブロック画面の表に理由・接続IP・認証ユーザー名が出る",
           "ブロック理由" in body and "動画配信" in body

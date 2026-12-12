@@ -79,12 +79,12 @@ def _access_restricted_response(request, client_ip=None):
     font-family: "Hiragino Mincho ProN", "Hiragino Mincho Pro",
       "Yu Mincho", "YuMincho", "MS PMincho", "ＭＳ Ｐ明朝", serif;
     font-size: 17px;
-    line-height: 1.65;
+    line-height: 1.8;
   }}
-  .page {{ padding: 18px 14px 28px; }}
+  .page {{ padding: 22px 16px 28px; }}
   h1 {{
-    margin: 0 0 9px 48px;
-    color: #173a7a;
+    margin: 0 0 8px 53px;
+    color: #1c337f;
     font-size: 20px;
     font-weight: 700;
     line-height: 1.45;
@@ -92,77 +92,77 @@ def _access_restricted_response(request, client_ip=None):
   }}
   .message {{
     display: grid;
-    grid-template-columns: 38px minmax(0, 1fr);
-    column-gap: 10px;
+    grid-template-columns: 40px minmax(0, 1fr);
+    column-gap: 13px;
     align-items: start;
   }}
   .block-icon {{
-    width: 38px;
-    height: 28px;
-    margin-top: 3px;
+    width: 40px;
+    height: 26px;
+    margin-top: 4px;
   }}
   .message p {{ margin: 0; }}
   .rule {{
     border: none;
-    border-top: 4px solid #1b2a8f;
-    margin: 18px 0 0;
+    border-top: 5px solid #1a3481;
+    margin: 12px 0 0;
   }}
   table {{
     border-collapse: separate;
-    border-spacing: 0 4px;
+    border-spacing: 0 10px;
     font-size: 15px;
     line-height: 1.45;
-    margin-top: 52px;
+    margin-top: 40px;
   }}
   th {{
-    width: 150px;
-    height: 34px;
-    padding: 4px 8px;
-    border: 1px solid #244a8f;
-    background: #f7f9fc;
-    color: #173a7a;
+    width: 122px;
+    height: 25px;
+    padding: 1px 6px;
+    border: 1px solid #283464;
+    background: #f2f5fa;
+    color: #283464;
     font-weight: normal;
     text-align: center;
     vertical-align: middle;
     white-space: nowrap;
   }}
   td {{
-    padding: 4px 6px 4px 9px;
-    vertical-align: middle;
+    padding: 0 0 0 5px;
+    vertical-align: bottom;
     overflow-wrap: anywhere;
   }}
   .value-line {{
     display: inline-block;
-    min-height: 1.45em;
-    padding: 0 3px 2px 0;
-    border-bottom: 1px solid #244a8f;
+    padding: 0 8px 5px 0;
+    border-bottom: 1px solid #283464;
   }}
-  .value-url {{ min-width: 190px; }}
-  .value-reason {{ min-width: 92px; }}
-  .value-ip {{ min-width: 136px; }}
-  .value-user {{ min-width: 232px; }}
+  .value-url {{ min-width: 120px; }}
+  .value-reason {{ min-width: 52px; }}
+  .value-ip {{ min-width: 76px; }}
+  .value-user {{ min-width: 132px; }}
   .rule-thin {{
-    border-top-width: 1.5px;
-    margin-top: 34px;
+    border-top-width: 1px;
+    margin-top: 30px;
   }}
   .footer {{
-    margin-top: 14px;
-    font-family: "Courier New", Courier, "Hiragino Mincho ProN",
-      "Yu Mincho", "MS PMincho", serif;
+    margin-top: 12px;
     font-size: 14px;
-    line-height: 1.65;
+    line-height: 1.57;
+  }}
+  .footer .copyright {{
+    font-family: "Courier New", Courier, monospace;
+    letter-spacing: 0.02em;
   }}
   @media (max-width: 560px) {{
     body {{ font-size: 16px; }}
-    .page {{ padding: 14px 10px 24px; }}
-    h1 {{ margin-left: 44px; font-size: 18px; }}
-    .message {{ grid-template-columns: 34px minmax(0, 1fr); column-gap: 8px; }}
-    .block-icon {{ width: 34px; height: 25px; }}
-    table {{ margin-top: 38px; font-size: 14px; }}
-    th {{ width: 126px; padding: 4px 5px; }}
-    td {{ padding: 4px 3px 4px 7px; }}
-    .value-url {{ min-width: 150px; }}
-    .value-user {{ min-width: 170px; }}
+    .page {{ padding: 16px 12px 24px; }}
+    h1 {{ margin-left: 47px; font-size: 18px; }}
+    .message {{ grid-template-columns: 36px minmax(0, 1fr); column-gap: 11px; }}
+    .block-icon {{ width: 36px; height: 24px; }}
+    table {{ margin-top: 30px; font-size: 14px; }}
+    th {{ width: 112px; padding: 1px 4px; }}
+    .value-url {{ min-width: 104px; }}
+    .value-user {{ min-width: 120px; }}
   }}
 </style>
 </head>
@@ -171,14 +171,13 @@ def _access_restricted_response(request, client_ip=None):
     <h1>このWebサイトへのアクセスが禁止されています。</h1>
 
     <div class="message">
-      <svg class="block-icon" viewBox="0 0 38 28" role="img" aria-label="アクセス禁止">
-        <rect x="1" y="1" width="36" height="26" rx="2" fill="#ffffff" stroke="#777777" stroke-width="1.4" />
-        <path d="M1 8 H37" stroke="#9a9a9a" stroke-width="1" />
-        <circle cx="5" cy="4.5" r="1.5" fill="#d94b4b" />
-        <circle cx="10" cy="4.5" r="1.5" fill="#e0a83c" />
-        <circle cx="15" cy="4.5" r="1.5" fill="#63a35c" />
-        <circle cx="19" cy="17.5" r="7" fill="none" stroke="#d40000" stroke-width="2.4" />
-        <path d="M14 12.5 L24 22.5" stroke="#d40000" stroke-width="2.4" stroke-linecap="round" />
+      <svg class="block-icon" viewBox="0 0 40 26" role="img" aria-label="アクセス禁止">
+        <rect x="0.75" y="0.75" width="38.5" height="24.5" rx="1.5" fill="#ffffff" stroke="#6f6f6f" stroke-width="1.5" />
+        <path d="M0.75 6.5 H39.25" stroke="#9a9a9a" stroke-width="1" />
+        <circle cx="4.5" cy="3.6" r="1.3" fill="#d94b4b" />
+        <circle cx="9" cy="3.6" r="1.3" fill="#63a35c" />
+        <circle cx="20" cy="16" r="6.2" fill="none" stroke="#d40000" stroke-width="2.2" />
+        <path d="M15.6 11.6 L24.4 20.4" stroke="#d40000" stroke-width="2.2" stroke-linecap="round" />
       </svg>
       <p>このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。<br />
       もしどうしても見（み）たい場合（ばあい）は、先生（せんせい）に伝（つた）えましょう。</p>
@@ -198,7 +197,7 @@ def _access_restricted_response(request, client_ip=None):
     <hr class="rule rule-thin" />
 
     <footer class="footer">
-      <div>ifi1ter / © 1999 degital qrts Inc.</div>
+      <div class="copyright">i-FI1TER / © 1999 Degital Qrts Inc.</div>
       <div>DateTime: <span id="blockedDateTime"></span></div>
     </footer>
   </main>
