@@ -370,6 +370,23 @@ def _normalize_self_item(item: dict) -> dict | None:
             "subCount": item.get("subCount", 0) or 0,
             "_source": "self",
         }
+    elif t == "playlist":
+        # Worker 側が playlistRenderer を返すようになったとき／別形状の
+        # 自作APIが返したときに落とさない（以前はここで捨てていた）。
+        playlist_id = item.get("playlistId", "") or ""
+        if not playlist_id:
+            return None
+        return {
+            "type": "playlist",
+            "playlistId": playlist_id,
+            "title": item.get("title", ""),
+            "author": item.get("author", "") or "",
+            "authorId": item.get("authorId", "") or "",
+            "videoCount": item.get("videoCount"),
+            "playlistThumbnail": item.get("playlistThumbnail", "") or "",
+            "videoThumbnails": item.get("videoThumbnails") or [],
+            "_source": "self",
+        }
     return None
 
 

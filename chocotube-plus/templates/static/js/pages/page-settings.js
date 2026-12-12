@@ -83,9 +83,10 @@ function initSettings() {
     const prefSpeed = localStorage.getItem('abe_pref_speed');
     if (prefSpeed && [...speedSelect.options].some(o => o.value === prefSpeed)) {
       speedSelect.value = prefSpeed;
-    } else {
-      localStorage.setItem('abe_pref_speed', speedSelect.value);
     }
+    // abe_pref_speed はここでは作らない。設定ページを開いただけで
+    // 既定速度が固定され、再生画面で手動変更した速度が次動画で
+    // 上書きされ続けるため。速度セレクト自体を変えたときだけ保存する。
     if (prefQualitySelect) {
       const q = localStorage.getItem('abe_pref_quality') || 'auto';
       prefQualitySelect.value = [...prefQualitySelect.options].some(o => o.value === q) ? q : 'auto';
@@ -141,7 +142,7 @@ function initSettings() {
     toastTimer = setTimeout(() => toast.classList.remove('visible'), 2000);
   }
 
-  function persistPlayback() {
+  function persistPlayback(saveSpeed) {
     saveSettings({
       ...getSettings(),
       defaultSpeed:    parseFloat(speedSelect.value),
@@ -153,7 +154,9 @@ function initSettings() {
       thumbnailMode:   thumbnailModeSelect.value,
       streamSource:    streamSourceSelect ? streamSourceSelect.value : (getSettings().streamSource || 'companion'),
     });
-    try { localStorage.setItem('abe_pref_speed', speedSelect.value); } catch (_) {}
+    if (saveSpeed) {
+      try { localStorage.setItem('abe_pref_speed', speedSelect.value); } catch (_) {}
+    }
     showToast();
   }
 
@@ -194,7 +197,7 @@ function initSettings() {
     persistPlayback();
   });
 
-  speedSelect.addEventListener('change', persistPlayback);
+  speedSelect.addEventListener('change', () => persistPlayback(true));
   loopToggle.addEventListener('change', () => {
     if (loopToggle.checked && autoplayNextToggle.checked) autoplayNextToggle.checked = false;
     persistPlayback();
@@ -318,7 +321,7 @@ function initSettings() {
 
   clearSubsBtn.addEventListener('click', () => {
     if (!confirm('登録チャンネルをすべて解除しますか？')) return;
-    localStorage.removeItem('chocotube_subscriptions');
+    localStorage.removeItem('chocotube_subs'); // LIB_SUBS_KEY と同じキー（以前は別名で消えていなかった）
     showToast();
   });
 
@@ -891,7 +894,12 @@ function initOwnerPanel() {
   // refreshStatus から呼ばれる：owner のときだけ表示して情報を読み込む。
   window.__refreshOwnerPanel = function (isOwner) {
     extraRows.hidden = !isOwner;
-    if (isOwner) refreshOwnerInfo();
+    if (isOwner) {
+      refreshOwnerInfo();
+      // 個人ユーザー一覧も最初から読み込む（以前は「更新」を押すまで
+      // 空に見えていた）。
+      if (typeof loadUsers === 'function') loadUsers();
+    }
   };
 
   if (bwRow) {
@@ -1409,7 +1417,7 @@ function initOwnerPanel() {
       label.className = 'settings-row-desc';
       const added = entry.added_at ? formatUserDate(entry.added_at) : '';
       label.textContent = entry.ip
-        + (entry.ip.includes('/') ? '（範囲）' : '')
+        + (String(entry.ip || '').includes('/') ? '（範囲）' : '')
         + (entry.note ? `（${entry.note}）` : '')
         + (added ? `／追加：${added}` : '');
       row.appendChild(label);

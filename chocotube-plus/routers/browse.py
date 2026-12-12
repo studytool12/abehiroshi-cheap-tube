@@ -21,7 +21,7 @@ import re
 import socket
 import time
 from html.parser import HTMLParser
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlparse, urlunparse
 
 import httpx
 from fastapi import APIRouter, Request
@@ -42,7 +42,11 @@ _BROWSE_SEMAPHORE = asyncio.Semaphore(3)
 # 1IP あたり 10 分に 20 件まで。
 _BROWSE_RATE_WINDOW_SECONDS = 10 * 60
 _BROWSE_RATE_MAX = 20
-_browse_rate: dict[str, tuple[int, float]] = {}
+# 素材（画像・CSS・JS）はページ1枚で数十件になるため、ナビゲーションと
+# 同じ枠で数えると表示が途中で壊れる。枠を分けて素材側は大きく取る
+# （帯域はサイズ上限と同時取得数で守る）。
+_BROWSE_ASSET_RATE_MAX = 300
+_browse_rate: dict[tuple[str, str], tuple[int, float]] = {}
 
 # 自サイトへの取得（ループ防止）と危険なホストを拒否する。
 _BLOCKED_HOSTS = {"localhost", "metadata.google.internal"}
@@ -55,16 +59,24 @@ def _client_ip(request: Request) -> str:
     return (request.client.host if request.client else None) or "unknown"
 
 
-def _rate_limited(ip: str) -> bool:
+def _rate_limited(ip: str, kind: str = "nav") -> bool:
     now = time.time()
-    entry = _browse_rate.get(ip)
+    if len(_browse_rate) > 1000:
+        for stale in [k for k, v in _browse_rate.items()
+                      if now - v[1] > _BROWSE_RATE_WINDOW_SECONDS]:
+            del _browse_rate[stale]
+        if len(_browse_rate) > 1000:
+            _browse_rate.clear()
+    limit = _BROWSE_ASSET_RATE_MAX if kind == "asset" else _BROWSE_RATE_MAX
+    key = (ip, kind)
+    entry = _browse_rate.get(key)
     if not entry or now - entry[1] > _BROWSE_RATE_WINDOW_SECONDS:
-        _browse_rate[ip] = (1, now)
+        _browse_rate[key] = (1, now)
         return False
     count, first_at = entry
-    if count >= _BROWSE_RATE_MAX:
+    if count >= limit:
         return True
-    _browse_rate[ip] = (count + 1, first_at)
+    _browse_rate[key] = (count + 1, first_at)
     return False
 
 
@@ -144,27 +156,50 @@ def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str |
     return raw, None
 
 
-async def _fetch_capped(url: str) -> tuple[int, str, bytes, str]:
+class _BrowseBlocked(Exception):
+    """リダイレクト先が開けないホストだった。"""
+
+
+async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str, bytes, str]:
     """URLを取得し、サイズ上限つきで読む。
-    返すのは (status, content_type, body, 最終URL)。上限超過は 413 を投げる。"""
+    返すのは (status, content_type, body, 最終URL)。上限超過は 413 を投げる。
+    リダイレクトは手動で追い、各段でスキーム・自サイト・ホスト安全性を
+    再検査する（follow_redirects=True だと公開URLからプライベートIPへ
+    飛ばされて SSRF になるため）。"""
     client = await core.get_client()
-    is_html = False
+    current = url
     async with _BROWSE_SEMAPHORE:
-        async with client.stream(
-            "GET", url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; abehiroshi-cheap browse/1.0)"},
-            timeout=_BROWSE_TIMEOUT,
-            follow_redirects=True,
-        ) as resp:
-            content_type = resp.headers.get("content-type", "")
-            is_html = "text/html" in content_type.lower()
-            cap = _BROWSE_HTML_MAX_BYTES if is_html else _BROWSE_ASSET_MAX_BYTES
-            body = bytearray()
-            async for chunk in resp.aiter_bytes(chunk_size=65536):
-                body += chunk
-                if len(body) > cap:
-                    raise _BrowseTooLarge(cap)
-            return resp.status_code, content_type, bytes(body), str(resp.url)
+        for _hop in range(6):
+            parsed = urlparse(current)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme not in ("http", "https") or not host:
+                raise _BrowseBlocked(current)
+            if own_host and host == own_host.lower():
+                raise _BrowseBlocked(current)
+            if not await _host_is_safe(host):
+                raise _BrowseBlocked(current)
+            async with client.stream(
+                "GET", current,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; abehiroshi-cheap browse/1.0)"},
+                timeout=_BROWSE_TIMEOUT,
+                follow_redirects=False,
+            ) as resp:
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location") or ""
+                    if not location:
+                        return resp.status_code, resp.headers.get("content-type", ""), b"", current
+                    current = urljoin(current, location)
+                    continue
+                content_type = resp.headers.get("content-type", "")
+                is_html = "text/html" in content_type.lower()
+                cap = _BROWSE_HTML_MAX_BYTES if is_html else _BROWSE_ASSET_MAX_BYTES
+                body = bytearray()
+                async for chunk in resp.aiter_bytes(chunk_size=65536):
+                    body += chunk
+                    if len(body) > cap:
+                        raise _BrowseTooLarge(cap)
+                return resp.status_code, content_type, bytes(body), current
+    raise _BrowseBlocked(url)
 
 
 class _BrowseTooLarge(Exception):
@@ -240,6 +275,7 @@ class _BrowseRewriter(HTMLParser):
         self.base = base
         self.out: list[str] = []
         self._in_style = False
+        self._in_script = False
 
     def handle_starttag(self, tag: str, attrs: list) -> None:
         tag = tag.lower()
@@ -247,6 +283,8 @@ class _BrowseRewriter(HTMLParser):
             return  # base は除去する（書き換え済みの絶対URLで動かすため）
         if tag == "style":
             self._in_style = True
+        if tag == "script":
+            self._in_script = True
         new_attrs = []
         for name, value in attrs:
             name = name.lower()
@@ -283,12 +321,20 @@ class _BrowseRewriter(HTMLParser):
         tag = tag.lower()
         if tag == "style":
             self._in_style = False
+        self._in_script = False
         self.out.append(f"</{tag}>")
 
     def handle_data(self, data: str) -> None:
         if self._in_style:
             data = _rewrite_css_urls(data, self.base)
-        self.out.append(data)
+            self.out.append(data)
+        elif self._in_script:
+            self.out.append(data)
+        else:
+            # convert_charrefs=True で実体参照が解かれているため、
+            # そのまま出すと &lt;script&gt; のようなエスケープ済み
+            # テキストが実タグとして解釈されてしまう。再エスケープする。
+            self.out.append(html_lib.escape(data, quote=False))
 
     def handle_comment(self, data: str) -> None:
         self.out.append(f"<!--{data}-->")
@@ -339,11 +385,11 @@ def _error_page(message: str) -> str:
     )
 
 
-async def _require_browse(request: Request) -> str | None:
+async def _require_browse(request: Request, kind: str = "nav") -> str | None:
     """owner／VIP だけが使える。free なら理由を返す（None なら利用可）。"""
     if not await is_vip(request):
         return "ブラウジングはVIP・owner専用です。設定のVIPタブから合言葉でアップグレードしてください。"
-    if _rate_limited(_client_ip(request)):
+    if _rate_limited(_client_ip(request), kind):
         return "しばらく時間をおいてからもう一度お試しください"
     return None
 
@@ -365,10 +411,20 @@ async def browse_go(request: Request, u: str = ""):
     target, err = _normalize_target(u, request.url.hostname)
     if err:
         return HTMLResponse(_error_page(err), status_code=400)
+    # GETフォーム送信では入力項目が /browse/go?u=...&q=... の形で来る。
+    # u 以外の項目を対象URLのクエリへマージしないと検索フォーム等が
+    # 動かない。
+    extra = [(k, v) for k, v in request.query_params.multi_items() if k != "u"]
+    if extra:
+        parsed_target = urlparse(target)
+        merged = parse_qsl(parsed_target.query, keep_blank_values=True) + extra
+        target = urlunparse(parsed_target._replace(query=urlencode(merged)))
     if not await _host_is_safe(urlparse(target).hostname or ""):
         return HTMLResponse(_error_page("そのホストは開けません"), status_code=400)
     try:
-        status, content_type, body, final_url = await _fetch_capped(target)
+        status, content_type, body, final_url = await _fetch_capped(target, request.url.hostname)
+    except _BrowseBlocked:
+        return HTMLResponse(_error_page("そのホストは開けません"), status_code=400)
     except _BrowseTooLarge as e:
         return HTMLResponse(
             _error_page(f"ページが大きすぎます（上限 {e.cap // 1024 // 1024}MB）"),
@@ -413,7 +469,7 @@ async def browse_go(request: Request, u: str = ""):
 @router.get("/browse/res")
 async def browse_res(request: Request, u: str = ""):
     """画像・CSS・JSなどの素材をプロキシ経由で返す（owner／VIPのみ）。"""
-    denied = await _require_browse(request)
+    denied = await _require_browse(request, "asset")
     if denied:
         return JSONResponse({"ok": False, "error": "vip_required", "message": denied}, status_code=403)
     target, err = _normalize_target(u, request.url.hostname)
@@ -422,7 +478,9 @@ async def browse_res(request: Request, u: str = ""):
     if not await _host_is_safe(urlparse(target).hostname or ""):
         return JSONResponse({"ok": False, "error": "blocked_host"}, status_code=400)
     try:
-        status, content_type, body, final_url = await _fetch_capped(target)
+        status, content_type, body, final_url = await _fetch_capped(target, request.url.hostname)
+    except _BrowseBlocked:
+        return JSONResponse({"ok": False, "error": "blocked_host"}, status_code=400)
     except _BrowseTooLarge:
         return JSONResponse({"ok": False, "error": "too_large"}, status_code=413)
     except httpx.TimeoutException:

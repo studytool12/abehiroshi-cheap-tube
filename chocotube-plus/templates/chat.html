@@ -177,6 +177,20 @@
     #status-line { font-size: 0.78rem; color: var(--muted); min-height: 1em; cursor: pointer; }
     #char-count { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
     #status-line.error { color: var(--error); }
+    .status-row { display: flex; align-items: center; gap: 0.6rem; }
+    #retry-btn {
+      padding: 0.25rem 0.9rem;
+      border: 1.5px solid var(--teal);
+      border-radius: 999px;
+      background: var(--surface);
+      color: var(--teal-dark);
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    #retry-btn:hover { background: var(--bg); }
+    #retry-btn[hidden] { display: none; }
   </style>
 </head>
 <body>
@@ -202,7 +216,10 @@
         <textarea id="text-input" rows="1" maxlength="500" placeholder="メッセージを入力（500文字まで）"></textarea>
         <button id="send-btn" type="button" disabled>送信</button>
       </div>
-      <div id="status-line"></div>
+      <div class="status-row">
+        <div id="status-line"></div>
+        <button id="retry-btn" type="button" hidden>再試行</button>
+      </div>
     </div>
   </footer>
 
@@ -210,12 +227,15 @@
 (function () {
   var WORKER_BASE = 'https://abe.abehiroshi-cheap.workers.dev';
   var POLL_MS = 10000;
+  var POLL_MS_RELAY = 15000;   // 中継経由は Render の帯域を使うので少し長め
+  var FETCH_TIMEOUT_MS = 8000;
 
   var messagesEl = document.getElementById('messages');
   var nameEl = document.getElementById('name-input');
   var textEl = document.getElementById('text-input');
   var sendBtn = document.getElementById('send-btn');
   var statusEl = document.getElementById('status-line');
+  var retryBtn = document.getElementById('retry-btn');
   var roleEl = document.getElementById('my-role');
   var countEl = document.getElementById('char-count');
   var MAX_SHOWN = 300;
@@ -225,12 +245,36 @@
   var knownIds = {};
   var started = false;
   var ready = false;   // bootstrap 成功後に true（それまでポーリングしない）
+  // Worker へ直接届かない環境（学校のフィルタ等）では、同一オリジンの
+  // 中継（/api/chat/relay）へ切り替える。一度切り替えたらこのページ
+  // では中継を使い続ける（直接通信を毎回試して失敗を繰り返さない）。
+  var useRelay = false;
+  var relayNoted = false;
 
   try { nameEl.value = localStorage.getItem('chat_name') || ''; } catch (e) {}
 
   function setStatus(msg, isError) {
     statusEl.textContent = msg || '';
     statusEl.className = isError ? 'error' : '';
+    // エラー時は手動再試行ボタンを出す（自動再試行も並行して続く）。
+    retryBtn.hidden = !isError;
+  }
+
+  // 応答が返らないまま fetch がぶら下がると、ポーリングも送信も
+  // 二度と再開しなくなる。必ずタイムアウトで打ち切る。
+  function fetchWithTimeout(url, options) {
+    options = options || {};
+    if (typeof AbortController === 'undefined') return fetch(url, options);
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, FETCH_TIMEOUT_MS);
+    options.signal = controller.signal;
+    return fetch(url, options).then(function (res) {
+      clearTimeout(timer);
+      return res;
+    }, function (err) {
+      clearTimeout(timer);
+      throw err;
+    });
   }
 
   function esc(s) {
@@ -294,13 +338,51 @@
     return p;
   }
 
-  async function fetchMessages() {
-    var p = authParams();
-    if (lastId) p.set('after', lastId);
-    var res = await fetch(WORKER_BASE + '/api/chat?' + p.toString(), { mode: 'cors' });
+  // 失敗理由を状態欄に出すための直近の詳細（HTTP ステータス等）。
+  var lastFetchDetail = '';
+
+  async function fetchMessagesOnce() {
+    var res;
+    if (useRelay) {
+      var rp = new URLSearchParams();
+      if (lastId) rp.set('after', lastId);
+      res = await fetchWithTimeout('/api/chat/relay?' + rp.toString(),
+        { credentials: 'same-origin', cache: 'no-store' });
+    } else {
+      var p = authParams();
+      if (lastId) p.set('after', lastId);
+      res = await fetchWithTimeout(WORKER_BASE + '/api/chat?' + p.toString(), { mode: 'cors' });
+    }
     if (res.status === 401) throw new Error('login_required');
-    if (!res.ok) throw new Error('fetch_failed');
-    var data = await res.json();
+    // 中継経由でセッション切れだとログイン画面の HTML が返る。
+    if (res.redirected && res.url.indexOf('/login') !== -1) {
+      throw new Error('login_required');
+    }
+    if (!res.ok) {
+      lastFetchDetail = 'HTTP ' + res.status;
+      throw new Error('fetch_failed');
+    }
+    return res.json();
+  }
+
+  async function fetchMessages() {
+    var data;
+    try {
+      data = await fetchMessagesOnce();
+    } catch (e) {
+      // 直接通信の失敗（ネットワーク到達不可・5xx）は、同一オリジンの
+      // 中継で同じ取得を試す。401 は資格の問題なので中継では直らない。
+      if (useRelay || (e && e.message === 'login_required')) throw e;
+      useRelay = true;
+      try {
+        data = await fetchMessagesOnce();
+      } catch (relayError) {
+        // 中継でも駄目なら直接通信に戻し、次回ポーリングで両方試す。
+        useRelay = false;
+        if (relayError && relayError.message === 'login_required') throw relayError;
+        throw e;
+      }
+    }
     var stick = nearBottom() || !started;
     var added = 0;
     (data.messages || []).forEach(function (m) { if (renderMessage(m, true)) added++; });
@@ -320,9 +402,28 @@
     return added;
   }
 
+  // bootstrap で資格（token / proof）を取り直す。成功したら true。
+  async function refreshCreds() {
+    try {
+      var res = await fetchWithTimeout('/api/chat/bootstrap', { credentials: 'same-origin' });
+      // セッション切れだとログイン画面へ飛ばされ HTML が返る。
+      if (!res.ok || (res.redirected && res.url.indexOf('/login') !== -1)) return false;
+      var data = await res.json();
+      if (!data || !data.ok) return false;
+      creds.token = data.token || '';
+      creds.proof = data.proof || '';
+      roleEl.textContent = roleLabel(data.role || 'free');
+      roleEl.className = 'role-badge ' + (data.role || 'free');
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
   var pollFailures = 0;
   var pollTimer = null;
   var pollRunning = false;
+  var credsRefreshedFor401 = false;
 
   async function poll() {
     if (pollRunning) return;
@@ -331,11 +432,30 @@
       // 非表示タブでは取得しない（帯域と Worker の無駄を省く）。
       // 表示に戻ったら visibilitychange で即座に再開する。
       if (document.hidden) return;
-      var added = await fetchMessages();
+      var added;
+      try {
+        added = await fetchMessages();
+      } catch (e) {
+        // 401 は資格が古いだけのことがある（別タブで再ログインした、
+        // セッション世代が変わった等）。一度だけ資格を取り直して
+        // 再試行し、それでも駄目なときだけ再ログインを案内する。
+        if (e && e.message === 'login_required' && !credsRefreshedFor401) {
+          credsRefreshedFor401 = true;
+          if (await refreshCreds()) added = await fetchMessages();
+          else throw e;
+        } else {
+          throw e;
+        }
+      }
       pollFailures = 0;
-      if (added > 0 && !nearBottom()) {
+      credsRefreshedFor401 = false;
+      lastFetchDetail = '';
+      if (useRelay && !relayNoted) {
+        relayNoted = true;
+        setStatus('直接接続できないため、中継経由で接続しています。', false);
+      } else if (added > 0 && !nearBottom()) {
         setStatus('新着メッセージがあります（タップで一番下へ）', false);
-      } else {
+      } else if (!useRelay || relayNoted) {
         setStatus('', false);
       }
     } catch (e) {
@@ -345,15 +465,18 @@
         // 接続系の失敗は無言にせず状態欄に出す。ただし一時的な
         // ちらつきでうるさくならないよう、初回読み込み前か
         // 2回連続で失敗したときだけ表示する（回復すれば消える）。
+        // 自動再試行は止めず、理由と手動再試行ボタンも出す。
         pollFailures += 1;
         if (!started || pollFailures >= 2) {
-          setStatus('接続できませんでした。自動で再試行しています…', true);
+          var detail = lastFetchDetail
+            || (e && e.name === 'AbortError' ? 'タイムアウト' : 'ネットワークエラー');
+          setStatus('接続できませんでした（' + detail + '）。自動で再試行しています…', true);
         }
       }
     } finally {
       pollRunning = false;
       clearTimeout(pollTimer);
-      pollTimer = setTimeout(poll, POLL_MS);
+      pollTimer = setTimeout(poll, useRelay ? POLL_MS_RELAY : POLL_MS);
     }
   }
 
@@ -366,6 +489,16 @@
   statusEl.addEventListener('click', function () {
     messagesEl.scrollTop = messagesEl.scrollHeight;
     setStatus('', false);
+  });
+  retryBtn.addEventListener('click', function () {
+    // 手動再試行：資格も取り直してから即座に取得し直す。
+    credsRefreshedFor401 = false;
+    clearTimeout(pollTimer);
+    if (ready) {
+      poll();
+    } else {
+      init();
+    }
   });
 
   var sending = false;
@@ -382,18 +515,30 @@
     try { localStorage.setItem('chat_name', name); } catch (e) {}
     sendBtn.disabled = true;
     try {
-      var res = await fetch(WORKER_BASE + '/api/chat', {
-        method: 'POST',
-        mode: 'cors',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name, text: text, token: creds.token, proof: creds.proof }),
-      });
+      // 取得が中継経由になっている環境では投稿も中継する。
+      // 直接送信が失敗した直後の中継再送は、実は届いていた場合に
+      // 二重投稿になるためしない（次のポーリングで中継に切り替わり、
+      // 入力内容が残っているので送り直せる）。
+      var res = useRelay
+        ? await fetchWithTimeout('/api/chat/relay', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, text: text }),
+          })
+        : await fetchWithTimeout(WORKER_BASE + '/api/chat', {
+            method: 'POST',
+            mode: 'cors',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: name, text: text, token: creds.token, proof: creds.proof }),
+          });
       var data = await res.json().catch(function () { return {}; });
       if (res.status === 429) {
         setStatus('連投制限中です。少し待ってから送ってください（入力内容は残っています）。', true);
         return;
       }
-      if (res.status === 401) {
+      if (res.status === 401
+          || (res.redirected && res.url.indexOf('/login') !== -1)) {
         setStatus('ログインの有効期限が切れています。再ログインしてください。', true);
         return;
       }
@@ -428,31 +573,22 @@
     }
   });
 
-  (async function init() {
+  async function init() {
     // 一時的な接続失敗でチャットが使えなくならないよう数回試す。
+    // 全て失敗しても再試行ボタンからやり直せる（行き止まりにしない）。
     for (var attempt = 0; attempt < 3; attempt++) {
-      try {
-        var res = await fetch('/api/chat/bootstrap', { credentials: 'same-origin' });
-        // セッション切れだとログイン画面へ飛ばされ HTML が返る。
-        if (!res.ok || (res.redirected && res.url.indexOf('/login') !== -1)) {
-          throw new Error('bootstrap_failed');
-        }
-        var data = await res.json();
-        if (!data || !data.ok) throw new Error('bootstrap_failed');
-        creds.token = data.token || '';
-        creds.proof = data.proof || '';
-        roleEl.textContent = roleLabel(data.role || 'free');
-        roleEl.className = 'role-badge ' + (data.role || 'free');
+      if (await refreshCreds()) {
         sendBtn.disabled = false;
         ready = true;
+        setStatus('', false);
         poll();
         return;
-      } catch (e) {
-        if (attempt < 2) await new Promise(function (r) { setTimeout(r, 2000 * (attempt + 1)); });
       }
+      if (attempt < 2) await new Promise(function (r) { setTimeout(r, 2000 * (attempt + 1)); });
     }
-    setStatus('ログイン情報の取得に失敗しました。再ログインするか、ページを再読み込みしてください。', true);
-  })();
+    setStatus('ログイン情報の取得に失敗しました。再ログインするか、再試行してください。', true);
+  }
+  init();
 })();
 </script>
 </body>

@@ -1284,6 +1284,11 @@ html[data-density="compact"] .thumb-wrap { flex-basis: 148px; width: 148px; bord
 html[data-density="compact"] .card-info { padding-left: 0.65rem; }
 html[data-density="compact"] .card-title { font-size: 0.9rem; line-height: 1.35; }
 html[data-density="compact"] .card-meta { font-size: 0.75rem; gap: 0.12rem; }
+@media (max-width: 600px) {
+  /* 通常表示はモバイルでサムネイル120px。compact の148pxをそのまま
+     適用すると逆に大きくなるため、モバイルではさらに小さくする。 */
+  html[data-density="compact"] .thumb-wrap { flex-basis: 96px; width: 96px; }
+}
 @media (min-width: 640px) {
   html[data-density="large"] .video-card { padding: 0.95rem 0; }
   html[data-density="large"] .thumb-wrap { flex-basis: 264px; width: 264px; border-radius: 12px; }

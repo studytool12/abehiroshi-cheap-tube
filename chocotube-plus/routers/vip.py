@@ -120,6 +120,11 @@ def _rate_limited(ip: str) -> bool:
 
 def _record_rate_failure(ip: str) -> None:
     now = time.time()
+    if len(_rate_failures) > 1000:
+        for stale in [k for k, v in _rate_failures.items() if now - v[1] > _RATE_WINDOW_SECONDS]:
+            del _rate_failures[stale]
+        if len(_rate_failures) > 1000:
+            _rate_failures.clear()
     entry = _rate_failures.get(ip)
     if not entry or now - entry[1] > _RATE_WINDOW_SECONDS:
         _rate_failures[ip] = (1, now)
@@ -148,14 +153,25 @@ async def _worker_upgrade(passphrase: str) -> tuple[int, dict]:
         return 502, {"ok": False, "error": "worker_unreachable"}
 
 
+def clear_verify_cache() -> None:
+    """合言葉変更でトークンが失効した直後に呼ぶ。残っていると最大5分間
+    古い role が通り続けてしまうため丸ごと消す。"""
+    _verify_cache.clear()
+
+
 async def _worker_verify(token: str) -> str | None:
     """Worker の /api/vip/verify でトークンの role を確認する（5分キャッシュつき）。
-    有効なら "vip" / "owner"、無効なら None を返す。"""
+    有効なら "vip" / "owner"、無効なら None を返す。
+    Worker の一時障害（通信失敗・5xx）を「無効」として5分キャッシュ
+    しない。以前は障害の瞬間に触れた VIP/owner が5分間一般に落ちて
+    いた。確定した結果（200／401・403）だけキャッシュし、障害時は
+    期限切れの前回値があればそれを、無ければ None を返す。"""
     now = time.time()
     cached = _verify_cache.get(token)
     if cached and now - cached[1] < _VERIFY_CACHE_TTL:
         return cached[0]
     role = None
+    definitive = False
     try:
         client = await core.get_client()
         resp = await client.get(
@@ -164,11 +180,22 @@ async def _worker_verify(token: str) -> str | None:
             timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
         )
         if resp.status_code == 200:
+            definitive = True
             role = resp.json().get("role")
             if role not in ("vip", "owner"):
                 role = "vip"
+        elif resp.status_code in (401, 403):
+            definitive = True
+            role = None
     except Exception:
-        role = None
+        definitive = False
+    if not definitive:
+        return cached[0] if cached else None
+    if len(_verify_cache) > 1000:
+        for stale in [k for k, v in _verify_cache.items() if now - v[1] >= _VERIFY_CACHE_TTL]:
+            del _verify_cache[stale]
+        if len(_verify_cache) > 1000:
+            _verify_cache.clear()
     _verify_cache[token] = (role, now)
     return role
 
@@ -283,7 +310,10 @@ async def api_vip_upgrade(request: Request):
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
 
-    passphrase = (data.get("passphrase") or "").strip()
+    if not isinstance(data, dict):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    _pp = data.get("passphrase")
+    passphrase = _pp.strip() if isinstance(_pp, str) else ""
     if not passphrase:
         _record_rate_failure(ip)
         return JSONResponse({"ok": False, "message": "合言葉を入力してください"}, status_code=403)

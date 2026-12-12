@@ -140,12 +140,22 @@ def role_for_level(level) -> str | None:
 
 
 def plan_name(role: str | None, user: dict | None) -> str:
-    """画面表示用のプラン名。owner / プレミアム / VIP / 一般。"""
+    """画面表示用のプラン名。owner / プレミアム / VIP / 一般。
+    判定順は _role_of / _tier_of と揃える（共有VIPが個人より先）。
+    以前は共有VIP＋個人一般のクッキーが両方あると role=vip なのに
+    plan=一般と食い違っていた。"""
     if role == "owner":
         return "owner"
+    if role == "vip":
+        # 個人プレミアムは role でも "vip" になるため、個人レベルが
+        # プレミアムならプレミアムと表示する。個人が一般なのに
+        # role=vip なのは共有VIPで入っている場合で、VIP と表示する。
+        if user is not None and valid_level(user.get("level")) and user["level"] >= LEVEL_PREMIUM:
+            return level_name(user["level"])
+        return "VIP"
     if user is not None:
         return level_name(user.get("level"))
-    return "VIP" if role == "vip" else "一般"
+    return "一般"
 
 
 # ── Worker との通信 ─────────────────────────────────────────────────────────
@@ -247,7 +257,16 @@ async def verify_user_token(token: str, ip: str | None = None) -> dict | None:
     if ip:
         params["ip"] = ip
     status, result = await _worker_get("/api/users/verify", params)
+    # Worker の一時障害（502・5xx）を「無効」として5分キャッシュしない
+    # （vip.py の _worker_verify と同じ方針）。確定した結果だけ覚える。
+    if status not in (200, 401, 403, 404):
+        return cached[0] if cached else None
     user = _clean_user(result.get("user")) if status == 200 and result.get("ok") else None
+    if len(_user_verify_cache) > 1000:
+        for stale in [k for k, v in _user_verify_cache.items() if now - v[1] >= _VERIFY_CACHE_TTL]:
+            del _user_verify_cache[stale]
+        if len(_user_verify_cache) > 1000:
+            _user_verify_cache.clear()
     _user_verify_cache[token] = (user, now)
     return user
 

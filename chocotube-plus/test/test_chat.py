@@ -46,6 +46,9 @@ except ImportError:
         def get(self, _path):
             return lambda fn: fn
 
+        def post(self, _path):
+            return lambda fn: fn
+
     fastapi_stub.APIRouter = _Router
     fastapi_stub.Request = object
     responses_stub = types.ModuleType("fastapi.responses")
@@ -88,8 +91,16 @@ from routers.chatroom_store import ChatError, ChatRoomStore, clean_name, clean_t
 
 
 class FakeRequest:
-    def __init__(self, cookies):
+    def __init__(self, cookies, query_params=None, headers=None, json_body=None):
         self.cookies = cookies
+        self.query_params = query_params or {}
+        self.headers = headers or {}
+        self._json_body = json_body
+
+    async def json(self):
+        if isinstance(self._json_body, Exception):
+            raise self._json_body
+        return self._json_body
 
 
 async def bootstrap(role, user, cookies):
@@ -127,6 +138,63 @@ async def main():
     # 一般：トークンなし・proof のみ
     data = await bootstrap(None, None, dict(session))
     check("一般はproofのみ", data["token"] == "" and bool(data["proof"]) and data["role"] == "free")
+
+    # ── 中継フォールバック（/api/chat/relay）──────────────────────
+    # Worker 呼び出しを差し替えて、資格の組み立てと中継内容を検証する。
+    relay_calls = []
+
+    async def fake_relay(method, params, body):
+        relay_calls.append((method, params, body))
+        return 200, {"ok": True, "role": "owner", "messages": []}
+
+    chat._relay_worker = fake_relay
+
+    async def role_owner(_request):
+        return "owner"
+
+    chat._role_of = role_owner
+    chat.current_user = _no_user
+    resp = await chat.chat_relay_list(FakeRequest(
+        {**session, "choco_owner": "owner-token"},
+        query_params={"after": "123:abc", "token": "browser-supplied"},
+    ))
+    method, params, body = relay_calls[-1]
+    check("中継GETはサーバー側の資格で呼ぶ",
+          resp.status_code == 200 and method == "GET"
+          and params.get("token") == "owner-token" and bool(params.get("proof"))
+          and params.get("after") == "123:abc" and body is None)
+
+    # 不正な after は中継しない
+    resp = await chat.chat_relay_list(FakeRequest(
+        {**session, "choco_owner": "owner-token"},
+        query_params={"after": "../../etc"},
+    ))
+    check("中継GETは不正なafterを落とす", "after" not in relay_calls[-1][1])
+
+    # 投稿中継：名前と本文だけ運び、ブラウザ指定の資格は無視する
+    resp = await chat.chat_relay_post(FakeRequest(
+        {**session, "choco_owner": "owner-token"},
+        json_body={"name": "n", "text": "hello", "token": "forged", "role": "owner"},
+    ))
+    method, params, body = relay_calls[-1]
+    check("中継POSTは名前・本文とサーバー側の資格だけ運ぶ",
+          resp.status_code == 200 and method == "POST" and params == {}
+          and body["name"] == "n" and body["text"] == "hello"
+          and body["token"] == "owner-token" and "role" not in body)
+
+    # Worker に届かなければ 502 JSON（素の500にしない）
+    async def failing_relay(method, params, body):
+        raise RuntimeError("worker unreachable")
+
+    chat._relay_worker = failing_relay
+    resp = await chat.chat_relay_list(FakeRequest(dict(session)))
+    check("中継失敗は502 JSON",
+          resp.status_code == 502 and json.loads(resp.body)["error"] == "relay_failed")
+
+    # 壊れた JSON ボディは 400
+    resp = await chat.chat_relay_post(FakeRequest(
+        dict(session), json_body=ValueError("bad json")))
+    check("中継POSTの壊れたJSONは400", resp.status_code == 400)
 
     # ── chatroom_store ────────────────────────────────────────────────
     check("名前の改行・制御文字除去", clean_name("a\nb\x07c") == "abc")

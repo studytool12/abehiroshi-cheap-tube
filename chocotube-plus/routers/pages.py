@@ -47,6 +47,12 @@ def _login_rate_limited(ip: str) -> bool:
 
 def _record_login_failure(ip: str) -> None:
     now = time.time()
+    if len(_login_failures) > 1000:
+        # 偽装IPの大量投入でメモリを食い潰さないよう期限切れを掃除する。
+        for stale in [k for k, v in _login_failures.items() if now - v[1] > _LOGIN_RATE_WINDOW_SECONDS]:
+            del _login_failures[stale]
+        if len(_login_failures) > 1000:
+            _login_failures.clear()
     entry = _login_failures.get(ip)
     if not entry or now - entry[1] > _LOGIN_RATE_WINDOW_SECONDS:
         _login_failures[ip] = (1, now)
@@ -98,7 +104,9 @@ async def _check_password(password: str) -> bool:
     configured = core._login_configured
     if configured is None:
         settings = await core.get_site_settings()
-        configured = bool(settings.get("login_configured"))
+        # get_site_settings が _login_configured を立てる場合があるため、
+        # 取得後にグローバルも読み直す（初回ログインの取りこぼし防止）。
+        configured = bool(settings.get("login_configured")) or core._login_configured is True
     if configured:
         verdict = await _worker_check_login(password)
         if verdict is not None:
@@ -403,7 +411,10 @@ async def api_login(request: Request):
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
 
-    password = (data.get("password") or "").strip()
+    if not isinstance(data, dict):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    password = data.get("password")
+    password = password.strip() if isinstance(password, str) else ""
     ip = _login_client_ip(request)
     if _login_rate_limited(ip):
         return JSONResponse(
@@ -414,7 +425,8 @@ async def api_login(request: Request):
     # Turnstile が有効な環境では、パスワード照合の前に bot 検証を通す。
     # 未設定の環境では verify_turnstile が常に True を返し従来動作になる。
     if core.turnstile_enabled():
-        turnstile_token = (data.get("turnstile_token") or "").strip()
+        _tt = data.get("turnstile_token")
+        turnstile_token = _tt.strip() if isinstance(_tt, str) else ""
         if not await core.verify_turnstile(turnstile_token, ip):
             _record_login_failure(ip)
             return JSONResponse(

@@ -4,7 +4,8 @@
  * - proof だけの free 投稿・取得、未認証は CORS つき 401
  * - 期限切れトークン＋有効 proof は free として受け付ける（401で締め出さない）
  * - 個人トークン（レベル1以上）は VIP、レベル0は free、共有VIPは VIP
- * - KV 照合が例外を投げても CORS つき JSON 500（素の500にしない）
+ * - KV 照合が例外を投げても 500 で落とさず proof で受け付ける
+ *   （proof も無ければ CORS つき 401。素の500にはしない）
  * - 壊れた保存エントリが混ざっても一覧が落ちない／after で絞れる
  * - 名前の改行・制御文字除去と20文字切り捨て（絵文字を割らない）
  * - 本文500文字は可・501文字は400、制御文字除去
@@ -102,13 +103,16 @@ const nextIp = () => `203.0.113.${ipSeq++}`;
   check("共有VIPはVIPバッジ", shared.status === 200 && shared.data.message.role === "vip");
 }
 
-// KV 照合の例外でも CORS つき JSON 500
+// KV 照合の例外でも 500 で落とさない（proof があれば free で受け付ける）
 {
   const badEnv = { ABE_CONFIG: fakeKv("vip_tokens:"), ABE_CACHE: fakeKv() };
   const res = await call(badEnv, "GET", "/api/chat?token=whatever");
-  check("KV例外でもCORSつき500", res.status === 500 && res.cors === "*" && res.data.ok === false);
-  const post = await call(badEnv, "POST", "/api/chat", { name: "x", text: "y", token: "whatever" }, nextIp());
-  check("投稿時KV例外でもCORSつき500", post.status === 500 && post.cors === "*");
+  check("KV例外+proofなしはCORSつき401", res.status === 401 && res.cors === "*" && res.data.ok === false);
+  const withProof = await call(badEnv, "GET", `/api/chat?token=whatever&proof=${proof}`);
+  check("KV例外でもproofで取得できる", withProof.status === 200 && withProof.data.role === "free");
+  const post = await call(badEnv, "POST", "/api/chat",
+    { name: "x", text: "y", token: "whatever", proof }, nextIp());
+  check("投稿時KV例外でもproofで投稿できる", post.status === 200 && post.data.message.role === "free");
 }
 
 // 壊れた保存エントリと after

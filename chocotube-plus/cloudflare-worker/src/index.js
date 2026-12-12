@@ -1497,14 +1497,20 @@ function chatJsonResponse(obj, status = 200) {
  */
 async function chatAuthRole(env, creds) {
   if (creds && typeof creds.token === "string" && creds.token) {
-    const shared = await getTokenRole(env, creds.token);
-    if (shared) return shared;
-    // v1.78：個人トークンでも照合する。レベル1以上は VIP バッジ扱い、
-    // 一般レベルは free バッジ扱い。停止中・無効な個人トークンは null。
-    const rec = await resolveUserToken(env, creds.token);
-    if (rec) {
-      const level = USER_LEVELS.includes(rec.level) ? rec.level : 0;
-      return level >= 1 ? "vip" : "free";
+    try {
+      const shared = await getTokenRole(env, creds.token);
+      if (shared) return shared;
+      // v1.78：個人トークンでも照合する。レベル1以上は VIP バッジ扱い、
+      // 一般レベルは free バッジ扱い。停止中・無効な個人トークンは null。
+      const rec = await resolveUserToken(env, creds.token);
+      if (rec) {
+        const level = USER_LEVELS.includes(rec.level) ? rec.level : 0;
+        return level >= 1 ? "vip" : "free";
+      }
+    } catch (_e) {
+      // KV 照合が例外を投げても 500 で落とさず、下の proof 照合へ
+      // 落とす。ログイン済みなら free として使い続けられる
+      // （バッジは下がる）。proof も無ければ通常通り 401 になる。
     }
     // トークンが期限切れ・失効していても、ログイン済み proof が
     // 有効なら free として受け付ける（下の proof 照合へ落とす）。
@@ -1682,6 +1688,31 @@ async function refreshVideoinfoCache(env, cacheKey, envelope, nowSeconds, refres
   }
 }
 
+/**
+ * videoinfo の公開応答からストリームURL一覧を除く（アプリ側
+ * routers/videos/watch.py の _public_videoinfo と同じ扱い）。
+ * このエンドポイントは認証なし・CORS 公開・public キャッシュつきのため、
+ * formatStreams / adaptiveFormats をそのまま返すと一般ユーザーでも
+ * レベル上限超え画質・音質のURLが取れてしまう。フロントはメタデータ
+ * 用途でしか使っていない。
+ * 資格で出し分ける方法は採らない：chat の proof はログイン済みの
+ * 一般ユーザーにも発行されるため proof 必須にしても上限回避は防げず、
+ * アプリサーバーだけが持つ共有秘密も存在しない（新規発行はしない）。
+ * アプリ側のダウンロード補完（_fetch_worker_videoinfo）は、Render の
+ * /api/videoinfo が既に形式を除いて返すため、新規取得分では元々
+ * 形式を受け取っていない。ここで除くのは旧キャッシュに残った形式
+ * URL（署名つきで期限も短い）だけで、補完の主経路（自前 Innertube・
+ * Invidious 代替）には影響しない。
+ */
+function publicVideoinfo(data) {
+  if (!data || typeof data !== "object") return data;
+  if (!("formatStreams" in data) && !("adaptiveFormats" in data)) return data;
+  const out = { ...data };
+  delete out.formatStreams;
+  delete out.adaptiveFormats;
+  return out;
+}
+
 async function handleCacheVideoinfo(request, env, url, ctx) {
   const t0 = Date.now();
   const videoId = decodeURIComponent(url.pathname.slice("/api/cache/videoinfo/".length));
@@ -1713,6 +1744,10 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
   } catch (_e) {
     envelope = null;
   }
+  // 旧キャッシュに形式URLが残っていても公開応答に出さない。
+  // envelope 自体を除去済みにしておくと、スライド更新で保存し直す
+  // ときにも形式URLが KV に残り続けない。
+  if (envelope && envelope.data) envelope.data = publicVideoinfo(envelope.data);
 
   // v1.30：新鮮とみなす時間は owner の設定（ttl.videoinfo_hours、既定24時間）。
   const videoinfoFreshSeconds = cfg.ttl.videoinfo_hours * 60 * 60;
@@ -1748,7 +1783,7 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
       headers: { Cookie: `choco_auth=${authCookieValue}` },
       signal: AbortSignal.timeout(10000), // アプリ側の見切り（10秒）に合わせ、Render を20秒も待たない
     });
-    if (resp.ok) freshData = await resp.json();
+    if (resp.ok) freshData = publicVideoinfo(await resp.json());
   } catch (_e) {
     freshData = null;
   }
@@ -2876,26 +2911,37 @@ async function hedgedYtSearch(body, preferred) {
     const ctrlFirst = new AbortController();
     const ctrlSecond = new AbortController();
     const firstP = fetchYtSearchClient(first, body, ctrlFirst);
-    // 猶予を過ぎたらヘッジ開始。先行が先に返ればヘッジは中断される。
+    // 後発は猶予を過ぎたら開始する。開始は1回だけにし、同じ Promise を
+    // 全員で待つ（二重に走らせない）。先行が猶予前に速く失敗したら
+    // 猶予を待たずにその場で後発を開始する。
+    let secondP = null;
+    const startSecond = () => {
+      if (!secondP) secondP = fetchYtSearchClient(second, body, ctrlSecond);
+      return secondP;
+    };
     let hedgeTimer = null;
-    const secondP = new Promise((resolve) => {
+    const secondTaggedP = new Promise((resolve) => {
       hedgeTimer = setTimeout(() => {
-        fetchYtSearchClient(second, body, ctrlSecond).then(resolve);
+        startSecond().then((r) => resolve({ ...r, winner: second }));
       }, hedgeDelayMs);
     });
     const raced = await Promise.race([
       firstP.then((r) => ({ ...r, winner: first })),
-      secondP.then((r) => ({ ...r, winner: second })),
+      secondTaggedP,
     ]);
     if (hedgeTimer) clearTimeout(hedgeTimer);
-    // 負けた方を中断する（まだ走っていれば）。
-    if (raced.winner === first) ctrlSecond.abort();
-    else ctrlFirst.abort();
-    if (raced.data) return { data: raced.data, error: "" };
-    // 勝った方が失敗していたら、もう一方の結果を待つ。
+    if (raced.data) {
+      // 中断は成功した勝者が決まった後だけ。負けた方（走っていれば）を止める。
+      if (raced.winner === first) ctrlSecond.abort();
+      else ctrlFirst.abort();
+      return { data: raced.data, error: "" };
+    }
+    // 先に返った方が失敗していたら、相手は中断せずに結果を待つ。
+    // 先行の速い失敗では後発がまだ始まっていないことがあるため、
+    // ここで開始する（開始済みなら同じ Promise を待つだけ）。
     const other =
       raced.winner === first
-        ? await fetchYtSearchClient(second, body, ctrlSecond).catch(() => ({ data: null }))
+        ? await startSecond().catch(() => ({ data: null }))
         : await firstP.catch(() => ({ data: null }));
     if (other && other.data) return { data: other.data, error: "" };
     return { data: null, error: "both_clients_failed" };
@@ -3311,6 +3357,44 @@ function normalizeYtSearchItem(item) {
       publishedText: runsText(v.publishedTimeText),
       videoThumbnails: thumb ? [{ quality: "medium", url: thumb }] : [],
       description: runsText(v.descriptionSnippet),
+      _source: "self",
+    };
+  }
+  // WEB の playlistRenderer／ANDROID の compactPlaylistRenderer。
+  // 以前は未対応で検索結果のプレイリストが丸ごと落ちていた。
+  // アプリ側の受け口（_normalize_self_item）と同じ形に正規化する。
+  const p = item.playlistRenderer || item.compactPlaylistRenderer;
+  if (p) {
+    if (!p.playlistId) return null;
+    // サムネイルは thumbnail.thumbnails か thumbnails[].thumbnails のどちらか。
+    let thumbs = ((p.thumbnail || {}).thumbnails) || [];
+    if (!thumbs.length && Array.isArray(p.thumbnails)) {
+      for (const t of p.thumbnails) {
+        if (t && Array.isArray(t.thumbnails) && t.thumbnails.length) {
+          thumbs = t.thumbnails;
+          break;
+        }
+      }
+    }
+    const thumb = thumbs.length ? thumbs[thumbs.length - 1].url : "";
+    const byline =
+      (((p.longBylineText || {}).runs) || [])[0] ||
+      (((p.shortBylineText || {}).runs) || [])[0] ||
+      {};
+    const channelId =
+      (((byline.navigationEndpoint || {}).browseEndpoint || {}).browseId) || "";
+    return {
+      type: "playlist",
+      playlistId: p.playlistId,
+      title: runsText(p.title),
+      author: byline.text || runsText(p.longBylineText) || runsText(p.shortBylineText),
+      authorId: channelId,
+      // videoCountText は「12 本の動画」等の表示文。数値が直接あればそちら。
+      videoCount:
+        typeof p.videoCount === "number"
+          ? p.videoCount
+          : parseCount(runsText(p.videoCountText)),
+      playlistThumbnail: thumb || "",
       _source: "self",
     };
   }

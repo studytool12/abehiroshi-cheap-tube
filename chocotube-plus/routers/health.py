@@ -129,10 +129,29 @@ async def api_health():
     )
 
 
+_deep_cache: dict = {"at": 0.0, "payload": None}
+_deep_lock = asyncio.Lock()
+
+
 @router.get("/api/health/deep")
 async def api_health_deep():
     """On-demand API checks (a real search + a video-info lookup).
-    Not part of the 30s auto-refresh, to avoid hammering YouTube."""
+    Not part of the 30s auto-refresh, to avoid hammering YouTube.
+    公開エンドポイントで実検索を起こすため、結果を60秒キャッシュし
+    同時実行も1つに絞る（連打で上流を叩かせない）。"""
+    now = time.time()
+    if _deep_cache["payload"] is not None and now - _deep_cache["at"] < 60:
+        return JSONResponse(_deep_cache["payload"])
+    async with _deep_lock:
+        now = time.time()
+        if _deep_cache["payload"] is not None and now - _deep_cache["at"] < 60:
+            return JSONResponse(_deep_cache["payload"])
+        payload = await _api_health_deep_uncached()
+        _deep_cache.update({"at": time.time(), "payload": payload})
+        return JSONResponse(payload)
+
+
+async def _api_health_deep_uncached() -> dict:
     out = {}
     try:
         # 自作検索APIの本体は Worker の /api/yt/search。アプリの
@@ -172,7 +191,7 @@ async def api_health_deep():
         }
     except Exception as e:
         out["videoinfo"] = {"name": "動画情報キャッシュ（Cloudflare）", "ok": False, "detail": str(e)[:80], "ms": None}
-    return JSONResponse({"ok": all(v["ok"] for v in out.values()), "checks": list(out.values())})
+    return {"ok": all(v["ok"] for v in out.values()), "checks": list(out.values())}
 
 
 @router.get("/health")

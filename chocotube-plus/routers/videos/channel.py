@@ -1,4 +1,6 @@
 import asyncio
+import re
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter
@@ -15,9 +17,13 @@ _CHANNEL_HOME_BASE = "https://choco-youtube-js.onrender.com"
 
 @router.get("/api/channel-home/{channel_id}")
 async def api_channel_home(channel_id: str):
+    # チャンネルIDは UC... 形式（ハンドル解決後のIDも同形式）。
+    # そのまま埋め込むと ../ 等で意図しない上流パスを叩けるため検証する。
+    if not re.fullmatch(r"[A-Za-z0-9_-]{8,64}", channel_id or ""):
+        return JSONResponse({"error": "invalid channel id"}, status_code=400)
     try:
         client = await get_client()
-        resp = await client.get(f"{_CHANNEL_HOME_BASE}/channel/{channel_id}", timeout=15)
+        resp = await client.get(f"{_CHANNEL_HOME_BASE}/channel/{quote(channel_id, safe='')}", timeout=15)
         resp.raise_for_status()
         # v1.46 帯域改善：チャンネルのトップ内容は誰が見ても同じなので、
         # ブラウザに短時間キャッシュさせて再送を減らす（検索系と同じ方針）。

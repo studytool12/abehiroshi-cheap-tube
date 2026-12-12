@@ -130,6 +130,10 @@ async function fetchAutoRace(videoId, invPath) {
   if (inflight) return inflight;
   const p = _runAutoRace(videoId, invPath).then(result => {
     _autoRaceCache.set(key, { at: Date.now(), result });
+    // 上限なしだと長時間視聴で際限なく増える。古いものから落とす。
+    while (_autoRaceCache.size > 50) {
+      _autoRaceCache.delete(_autoRaceCache.keys().next().value);
+    }
     return result;
   }).finally(() => { _autoRaceInflight.delete(key); });
   _autoRaceInflight.set(key, p);
@@ -250,7 +254,16 @@ function recordFallbackHistory(source, ok, videoId) {
   } catch (e) {}
 }
 
+function _invalidateAutoRaceCache(videoId) {
+  // 再生失敗からのリカバリ時に、死んだURLを含む成功キャッシュを
+  // 掴み続けないよう対象動画分を捨てる。
+  for (const key of [..._autoRaceCache.keys()]) {
+    if (key.startsWith(videoId + '|')) _autoRaceCache.delete(key);
+  }
+}
+
 async function doStreamAlt(videoId, restoreTime = 0) {
+  _invalidateAutoRaceCache(videoId);
   const btn = document.getElementById('streamAltBtn');
   const status = document.getElementById('streamAltStatus');
   const shouldShowStatus = () => isStreamModeActive();

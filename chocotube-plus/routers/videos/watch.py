@@ -120,7 +120,7 @@ async def _zs1(video_id:str,request:Request):
     await _r0z()
     if not _z_ready:return JSONResponse([])
     from routers.vip import _tier_of
-    _tier=await _tier_of(request)
+    _tier=await _tier_of(request);await _free_stream_delay(_tier)
     _max_h=_tier_spec(_tier).get("max_height")
     if await is_emergency():
         _max_h=144 if _max_h is None else min(_max_h,144)
@@ -870,19 +870,36 @@ _VIDEOINFO_MAX = 300
 _videoinfo_inflight: dict = {}
 
 
+def _public_videoinfo(data):
+    """videoinfo の公開応答からストリームURL一覧を除く。
+    このエンドポイントはレベル判定なし・public キャッシュつきのため、
+    formatStreams / adaptiveFormats をそのまま返すと一般ユーザーでも
+    上限超え画質・音質のURLが取れてしまう。フロントはメタデータ
+    用途でしか使っていない。内部キャッシュ（ダウンロード等の
+    サーバー内利用）は従来どおり全量を保持する。"""
+    if not isinstance(data, dict):
+        return data
+    if "formatStreams" not in data and "adaptiveFormats" not in data:
+        return data
+    out = dict(data)
+    out.pop("formatStreams", None)
+    out.pop("adaptiveFormats", None)
+    return out
+
+
 @router.get("/api/videoinfo/{video_id}")
 async def api_video_info(video_id: str, nocache: bool = False):
     now = time.time()
     if not nocache:
         cached = _VIDEOINFO_CACHE.get(video_id)
         if cached and now - cached["time"] < _VIDEOINFO_TTL:
-            return JSONResponse(cached["data"])
+            return JSONResponse(_public_videoinfo(cached["data"]))
 
         if video_id in _videoinfo_inflight:
             fut = _videoinfo_inflight[video_id]
             try:
                 data = await asyncio.shield(fut)
-                return JSONResponse(data)
+                return JSONResponse(_public_videoinfo(data))
             except Exception:
                 pass
 
@@ -934,7 +951,7 @@ async def api_video_info(video_id: str, nocache: bool = False):
             # v1.55: 動画メタデータは public, max-age=300, s-maxage=3600
             # （ユーザー指示の検索・動画メタデータ・サムネイル共通ルール）。
             # 権限で中身が変わらないため public でよい。
-            return JSONResponse(result, headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
+            return JSONResponse(_public_videoinfo(result), headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
 
         if not fut.done():
             fut.set_exception(Exception("fetch failed"))
@@ -1346,6 +1363,10 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     if route not in ("auto", "cloudflare", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
+    from routers.vip import _tier_of as _tier_of_delay
+    # 一般レベルの通信制限（遅延）。他経路と揃える（以前はここだけ
+    # 遅延が無く、selfstream 直叩きで迂回できた）。
+    await _free_stream_delay(await _tier_of_delay(request))
     out = await _fetch_self_innertube(video_id, route=route)
     if not out:
         return JSONResponse({"error": "self innertube fetch failed", "reason": _SELF_LAST_REASON or "unknown"}, status_code=502)
@@ -1560,7 +1581,8 @@ def _limit_formats_for_role(data: dict, tier: str | None, emergency: bool = Fals
         videos = _lowest_only([f for f in videos if not _is_hls_format(f)])
         if audios:
             audios = [min(audios, key=_fmt_bitrate)]
-        out["adaptiveFormats"] = videos + audios + others
+        # type 不明の形式は映像かもしれないため残さない（上限保証のため）
+        out["adaptiveFormats"] = videos + audios
         return out
 
     kept_fs = []
@@ -1581,5 +1603,6 @@ def _limit_formats_for_role(data: dict, tier: str | None, emergency: bool = Fals
     if audio_lowest_only and audios:
         # 音声は最低ビットレートの 1 本だけ残す（一般の音質制限）
         audios = [min(audios, key=_fmt_bitrate)]
-    out["adaptiveFormats"] = videos + audios + others
+    # type 不明の形式は映像かもしれないため残さない（上限保証のため）
+    out["adaptiveFormats"] = videos + audios
     return out

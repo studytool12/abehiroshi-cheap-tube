@@ -24,7 +24,7 @@ async def thumb_proxy(
     fmt: str = Query(default="img"),
 ):
     parsed = _up(url)
-    if parsed.hostname not in _THUMB_ALLOWED:
+    if parsed.scheme != "https" or parsed.hostname not in _THUMB_ALLOWED:
         return JSONResponse({"error": "disallowed host"}, status_code=403)
     # 仕様 8.4: base64 形式（データ URI が要る場面）以外は Render を経由せず、
     # Worker のサムネイル配信（Cloudflare Cache）へ転送する。Render の帯域は使わない。
@@ -36,7 +36,7 @@ async def thumb_proxy(
     try:
         client = await get_client()
         fetch_url = url
-        if w:
+        if w and 16 <= w <= 1920:
             sep = "&" if "?" in fetch_url else "?"
             fetch_url = f"{fetch_url}{sep}w={w}"
         resp = await client.get(fetch_url, timeout=httpx.Timeout(10.0))

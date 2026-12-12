@@ -435,7 +435,8 @@ def is_ip_blocked(normalized_ip: str, settings: dict) -> bool:
 
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
-    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False}
+    global _login_configured
+    defaults = {"login_configured": _login_configured is True, "bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -448,6 +449,10 @@ async def get_site_settings() -> dict:
         if resp.status_code == 200:
             data = resp.json()
             value = {
+                # ログイン照合（routers.pages）が読む。以前はここに入れて
+                # おらず、再起動直後の初回ログインだけ KV パスワードでは
+                # なく環境変数へ落ちて失敗していた。
+                "login_configured": bool(data.get("login_configured")) or _login_configured is True,
                 "bandwidth_mode": data.get("bandwidth_mode") or "normal",
                 "wallpaper": data.get("wallpaper"),
                 "total_access": data.get("total_access") or 0,
@@ -475,7 +480,6 @@ async def get_site_settings() -> dict:
                 value["thumb_quality"] = "standard"
             # login_configured は True になったら True のままにする。
             # KV の読みが遅れて false が返ってきたときに上書きしないため。
-            global _login_configured
             if data.get("login_configured"):
                 _login_configured = True
             _site_settings_cache.update({"value": value, "at": now})

@@ -29,13 +29,22 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 import core
-from routers.vip import WORKER_BASE_URL, OWNER_COOKIE_NAME, is_owner
+from routers.vip import WORKER_BASE_URL, OWNER_COOKIE_NAME, clear_verify_cache, is_owner
 
 router = APIRouter()
 
 
 def _sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _str_field(data, key: str) -> str:
+    """JSON の文字列項目を安全に取り出す。数値・配列等が来ても
+    .strip() で 500 にせず空文字として扱う。"""
+    if not isinstance(data, dict):
+        return ""
+    value = data.get(key)
+    return value.strip() if isinstance(value, str) else ""
 
 
 def _valid_secret(value: str) -> bool:
@@ -118,9 +127,11 @@ async def api_owner_set_login_password(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
-    new_password = (data.get("newPassword") or "").strip()
+    new_password = _str_field(data, "newPassword")
     if not _valid_secret(new_password):
         return JSONResponse({"ok": False, "message": "パスワードは4〜64文字で入力してください"}, status_code=400)
     new_hash = _sha256_hex(new_password)
@@ -147,10 +158,12 @@ async def api_owner_set_passphrase(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     role = data.get("role")
-    new_passphrase = (data.get("newPassphrase") or "").strip()
+    new_passphrase = _str_field(data, "newPassphrase")
     if role not in ("vip", "owner"):
         return JSONResponse({"ok": False, "message": "role が正しくありません"}, status_code=400)
     if not _valid_secret(new_passphrase):
@@ -162,6 +175,8 @@ async def api_owner_set_passphrase(request: Request):
     if status != 200 or not result.get("ok"):
         message = "認証サーバーに接続できませんでした" if status == 502 else "合言葉の変更に失敗しました"
         return JSONResponse({"ok": False, "message": message}, status_code=status)
+    # 失効したトークンが検証キャッシュに残って最大5分通らないよう消す。
+    clear_verify_cache()
     return {"ok": True, "role": role, "revoked": result.get("revoked", 0)}
 
 
@@ -174,6 +189,8 @@ async def api_owner_site_config(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     payload: dict = {"token": token}
@@ -217,8 +234,8 @@ async def api_owner_site_config(request: Request):
         if (
             isinstance(prio, list)
             and len(prio) == 2
+            and all(isinstance(name, str) and name in ("self", "worker") for name in prio)
             and len(set(prio)) == 2
-            and all(name in ("self", "worker") for name in prio)
         ):
             payload["search_priority"] = list(prio)
         else:
@@ -344,6 +361,8 @@ async def api_owner_access_control_update(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     payload: dict = {"token": token}
@@ -564,10 +583,12 @@ async def api_owner_feedback_reply(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     feedback_id = data.get("id")
-    reply = (data.get("reply") or "").strip()
+    reply = _str_field(data, "reply")
     if not _valid_feedback_id(feedback_id) or not reply or len(reply) > 1000:
         return JSONResponse({"ok": False, "message": "返信は1〜1000文字で入力してください"}, status_code=400)
     status, result = await _worker_post(
@@ -589,6 +610,8 @@ async def api_owner_feedback_read(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     feedback_id = data.get("id")
@@ -667,11 +690,13 @@ async def api_owner_users_create(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     from routers.users import valid_level
 
-    name = (data.get("name") or "").strip()
+    name = _str_field(data, "name")
     level = data.get("level")
     if not _valid_user_name(name):
         return JSONResponse({"ok": False, "message": "名前は1〜32文字で入力してください"}, status_code=400)
@@ -695,6 +720,8 @@ async def api_owner_users_update(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     from routers.users import clear_user_verify_cache, valid_level
@@ -732,6 +759,8 @@ async def api_owner_users_revoke(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     from routers.users import clear_user_verify_cache
@@ -759,6 +788,8 @@ async def api_owner_users_reset_password(request: Request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     from routers.users import clear_user_verify_cache
@@ -798,6 +829,12 @@ def _client_ip(request: Request) -> str:
 
 def _relay_rate_ok(ip: str) -> bool:
     now = time.time()
+    if len(_FEEDBACK_RELAY_RATE) > 1000:
+        for stale in [k for k, v in _FEEDBACK_RELAY_RATE.items()
+                      if not v or now - v[-1] >= _FEEDBACK_RELAY_WINDOW]:
+            del _FEEDBACK_RELAY_RATE[stale]
+        if len(_FEEDBACK_RELAY_RATE) > 1000:
+            _FEEDBACK_RELAY_RATE.clear()
     hits = [t for t in _FEEDBACK_RELAY_RATE.get(ip, []) if now - t < _FEEDBACK_RELAY_WINDOW]
     if len(hits) >= _FEEDBACK_RELAY_LIMIT:
         return False
@@ -812,9 +849,11 @@ async def api_feedback_relay(request: Request):
     ブラウザから Worker へ直接届かない環境のための予備ルート。"""
     try:
         data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
     except Exception:
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
-    text = (data.get("text") or "").strip()
+    text = _str_field(data, "text")
     if not text or len(text) > 1000:
         return JSONResponse({"ok": False, "message": "要望は1〜1000文字で入力してください"}, status_code=400)
     ip = _client_ip(request)

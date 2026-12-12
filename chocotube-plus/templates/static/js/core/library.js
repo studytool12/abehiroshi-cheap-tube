@@ -8,7 +8,7 @@ const SEARCH_HIST_KEY = 'chocotube_search_history';
 const SEARCH_HIST_MAX = 20;
 
 function getSearchHistory() {
-  try { return JSON.parse(localStorage.getItem(SEARCH_HIST_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(SEARCH_HIST_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function addSearchHistory(q) {
@@ -26,7 +26,7 @@ function clearSearchHistory() {
 }
 
 function getSubscriptions() {
-  try { return JSON.parse(localStorage.getItem(LIB_SUBS_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(LIB_SUBS_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function isSubscribed(authorId) {
@@ -36,19 +36,25 @@ function isSubscribed(authorId) {
 function toggleSubscription(channel) {
   const subs = getSubscriptions();
   const idx = subs.findIndex(s => s.authorId === channel.authorId);
+  let nowSubscribed;
   if (idx >= 0) {
     subs.splice(idx, 1);
-    localStorage.setItem(LIB_SUBS_KEY, JSON.stringify(subs));
-    return false;
+    nowSubscribed = false;
   } else {
     subs.unshift({ ...channel, subscribedAt: Date.now() });
-    localStorage.setItem(LIB_SUBS_KEY, JSON.stringify(subs));
-    return true;
+    nowSubscribed = true;
   }
+  localStorage.setItem(LIB_SUBS_KEY, JSON.stringify(subs));
+  // 登録フィードのキャッシュは登録一覧でキー分けされていないため、
+  // 追加・解除のどちらでも捨てる（以前は追加したチャンネルが最大1時間
+  // フィードに出てこなかった）。
+  try { localStorage.removeItem('chocotube_subs_feed'); } catch {}
+  try { localStorage.removeItem('chocotube_subs_fresh'); } catch {}
+  return nowSubscribed;
 }
 
 function getHistory() {
-  try { return JSON.parse(localStorage.getItem(LIB_HIST_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(LIB_HIST_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function addHistory(video) {
@@ -68,7 +74,7 @@ const LIB_SHORTS_HIST_KEY = 'chocotube_shorts_history';
 const LIB_SHORTS_HIST_MAX = 500;
 
 function getShortsHistory() {
-  try { return JSON.parse(localStorage.getItem(LIB_SHORTS_HIST_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(LIB_SHORTS_HIST_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function addShortsHistory(video) {
@@ -112,14 +118,16 @@ function importLibrary(file) {
         const data = JSON.parse(e.target.result);
         if (data.subscriptions && Array.isArray(data.subscriptions)) {
           const existing = getSubscriptions();
-          const merged = [...data.subscriptions];
+          const merged = data.subscriptions.filter(x => x && typeof x === 'object' && x.authorId);
           existing.forEach(s => { if (!merged.find(m => m.authorId === s.authorId)) merged.push(s); });
           localStorage.setItem(LIB_SUBS_KEY, JSON.stringify(merged));
+          try { localStorage.removeItem('chocotube_subs_feed'); } catch {}
+          try { localStorage.removeItem('chocotube_subs_fresh'); } catch {}
         }
         if (data.history && Array.isArray(data.history)) {
           const existing = getHistory();
-          const ids = new Set(data.history.map(h => h.videoId));
-          const merged = [...data.history, ...existing.filter(h => !ids.has(h.videoId))];
+          const ids = new Set(data.history.filter(x => x && typeof x === 'object').map(h => h.videoId));
+          const merged = [...data.history.filter(x => x && typeof x === 'object'), ...existing.filter(h => !ids.has(h.videoId))];
           merged.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
           if (merged.length > LIB_HIST_MAX) merged.length = LIB_HIST_MAX;
           localStorage.setItem(LIB_HIST_KEY, JSON.stringify(merged));
@@ -127,31 +135,31 @@ function importLibrary(file) {
         if (data.playlists && Array.isArray(data.playlists)) {
           const existing = getPlaylists();
           const ids = new Set(existing.map(p => p.id));
-          const merged = [...existing, ...data.playlists.filter(p => !ids.has(p.id))];
+          const merged = [...existing, ...data.playlists.filter(x => x && typeof x === 'object').filter(p => !ids.has(p.id))];
           localStorage.setItem(LIB_PL_KEY, JSON.stringify(merged));
         }
         if (data.favorites && Array.isArray(data.favorites)) {
           const existing = getFavorites();
           const ids = new Set(existing.map(v => v.videoId));
-          const merged = [...existing, ...data.favorites.filter(v => !ids.has(v.videoId))];
+          const merged = [...existing, ...data.favorites.filter(x => x && typeof x === 'object').filter(v => !ids.has(v.videoId))];
           localStorage.setItem(LIB_FAV_KEY, JSON.stringify(merged));
         }
         if (data.favPlaylists && Array.isArray(data.favPlaylists)) {
           const existing = getFavoritePlaylists();
           const ids = new Set(existing.map(p => p.playlistId));
-          const merged = [...existing, ...data.favPlaylists.filter(p => !ids.has(p.playlistId))];
+          const merged = [...existing, ...data.favPlaylists.filter(x => x && typeof x === 'object').filter(p => !ids.has(p.playlistId))];
           localStorage.setItem(LIB_FAV_PL_KEY, JSON.stringify(merged));
         }
         if (data.favMixes && Array.isArray(data.favMixes)) {
           const existing = getFavoriteMixes();
           const ids = new Set(existing.map(m => m.mixId));
-          const merged = [...existing, ...data.favMixes.filter(m => !ids.has(m.mixId))];
+          const merged = [...existing, ...data.favMixes.filter(x => x && typeof x === 'object').filter(m => !ids.has(m.mixId))];
           localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(merged));
         }
         if (data.shortsHistory && Array.isArray(data.shortsHistory)) {
           const existing = getShortsHistory();
-          const ids = new Set(data.shortsHistory.map(h => h.videoId));
-          const merged = [...data.shortsHistory, ...existing.filter(h => !ids.has(h.videoId))];
+          const ids = new Set(data.shortsHistory.filter(x => x && typeof x === 'object').map(h => h.videoId));
+          const merged = [...data.shortsHistory.filter(x => x && typeof x === 'object'), ...existing.filter(h => !ids.has(h.videoId))];
           merged.sort((a, b) => (b.watchedAt || 0) - (a.watchedAt || 0));
           if (merged.length > LIB_SHORTS_HIST_MAX) merged.length = LIB_SHORTS_HIST_MAX;
           localStorage.setItem(LIB_SHORTS_HIST_KEY, JSON.stringify(merged));
@@ -169,7 +177,7 @@ function importLibrary(file) {
 const LIB_FAV_KEY = 'chocotube_favorites';
 
 function getFavorites() {
-  try { return JSON.parse(localStorage.getItem(LIB_FAV_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(LIB_FAV_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function isFavorite(videoId) {
@@ -200,7 +208,7 @@ function removeFavorite(videoId) {
 const LIB_FAV_PL_KEY = 'chocotube_fav_playlists';
 
 function getFavoritePlaylists() {
-  try { return JSON.parse(localStorage.getItem(LIB_FAV_PL_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(LIB_FAV_PL_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function isFavoritePlaylist(playlistId) {
@@ -231,7 +239,7 @@ function removeFavoritePlaylist(playlistId) {
 const LIB_FAV_MIX_KEY = 'chocotube_fav_mixes';
 
 function getFavoriteMixes() {
-  try { return JSON.parse(localStorage.getItem(LIB_FAV_MIX_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(LIB_FAV_MIX_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function isFavoriteMix(mixId) {
@@ -346,7 +354,7 @@ function clearSavedPosition(videoId) {
 const LIB_PL_KEY = 'chocotube_playlists';
 
 function getPlaylists() {
-  try { return JSON.parse(localStorage.getItem(LIB_PL_KEY) || '[]'); } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(LIB_PL_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
 
 function getPlaylist(id) {

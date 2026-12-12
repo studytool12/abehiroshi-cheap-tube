@@ -1,9 +1,14 @@
 ;(() => {
   if (!document.body.classList.contains('page-search')) return;
 const params = new URLSearchParams(location.search);
-let currentPage = parseInt(params.get('page') || '1', 10);
+function _parsePageParam() {
+  const n = parseInt(params.get('page') || '1', 10);
+  return Number.isFinite(n) && n >= 1 ? n : 1;
+}
+let currentPage = _parsePageParam();
 let isLoading = false;
 let seenVideoIds = new Set();
+let seenIdsByPage = {};
 let currentSource = 'invidious';
 let ytapiNextpages = {};
 let workerNextpages = {};
@@ -573,6 +578,7 @@ async function doSearch(resetPage = false) {
   if (resetPage) {
     currentPage = 1;
     seenVideoIds = new Set();
+    seenIdsByPage = {};
     allShortsFound = [];
     shortsSeenIds = new Set();
     shortsShelfEl = null;
@@ -728,12 +734,18 @@ async function doSearch(resetPage = false) {
     }
 
     const allResults = Array.isArray(raw) ? raw : (raw.results || []);
+    // 前ページへ戻って再取得した場合、そのページ分は重複扱いにしない
+    // （以前は seenVideoIds に残っていて全件消え、空表示になった）。
+    (seenIdsByPage[currentPage] || []).forEach(id => seenVideoIds.delete(id));
+    const pageIds = [];
     const results = allResults.filter(item => {
       const id = item.videoId || item.playlistId || item.authorId;
       if (!id || seenVideoIds.has(id)) return false;
       seenVideoIds.add(id);
+      pageIds.push(id);
       return true;
     });
+    seenIdsByPage[currentPage] = pageIds;
 
     const regularResults = results.filter(item =>
       item.type === 'channel' || item.type === 'playlist' || !isShortVideo(item)
@@ -821,7 +833,7 @@ function restoreFilters() {
   const duration = params.get('duration') || saved.searchDuration || '';
   const type = params.get('type') || saved.searchType || 'all';
   const features = params.get('features') || saved.searchFeatures || '';
-  currentPage = parseInt(params.get('page') || '1', 10);
+  currentPage = _parsePageParam();
 
   document.getElementById('searchInput').value = q;
   document.getElementById('sortSelect').value = sort;
