@@ -390,12 +390,14 @@ def _comp_log_tail() -> str:
         return "(no companion log)"
 
 
-async def _comp_player(video_id: str):
-    """companion の player API を叩く。POトークン生成直後は starting が返るため待つ。"""
+async def _comp_player(video_id: str, deadline_s: float = 90):
+    """companion の player API を叩く。POトークン生成直後は starting が返るため待つ。
+    v1.50: deadline_s で待ち時間を指定できるようにした（ダウンロードページの
+    形式取得では短く打ち切り、サーバー側経路へ早く進むため）。"""
     client = await get_client()
     url = f"http://127.0.0.1:{_COMP_PORT}/companion/youtubei/v1/player"
     headers = {"Authorization": f"Bearer {_COMP_SECRET}", "Content-Type": "application/json"}
-    deadline = time.time() + 90
+    deadline = time.time() + deadline_s
     data = None
     while True:
         try:
@@ -413,28 +415,33 @@ async def _comp_player(video_id: str):
         await asyncio.sleep(3)
 
 
-async def _comp_player_ext_one(base_url: str, video_id: str):
+async def _comp_player_ext_one(base_url: str, video_id: str, deadline_s: float = 40, max_fails: int = 2, timeout: httpx.Timeout | None = None):
     """One external companion host. Returns the player JSON, or None when
     unreachable. A freshly booted companion answers "starting" while its
     PO token generates, so keep polling it until the per-host deadline.
     v1.49: connect/read timeouts are short (3s/10s) so a dead host is
     dropped in ~9s instead of up to 60s; the poll loop still retries a
-    "starting" host until the 40s deadline."""
+    "starting" host until the 40s deadline.
+    v1.50: deadline_s / max_fails / timeout を指定できるようにした。
+    ダウンロードページの形式取得（_dlstream）では、自宅PCが通常オフの
+    ため、短いタイムアウトと失敗1回で見切る設定で呼び、サーバー側
+    経路へ早く進む。再生系の既定の挙動は従来通り。"""
     client = await get_client()
     url = base_url + "/companion/youtubei/v1/player"
     headers = {"Authorization": f"Bearer {_COMP_EXT_SECRET}", "Content-Type": "application/json"}
-    deadline = time.time() + 40
+    deadline = time.time() + deadline_s
+    req_timeout = timeout or httpx.Timeout(connect=3.0, read=10.0, write=5.0, pool=3.0)
     data = None
     fails = 0
     while True:
         try:
-            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=httpx.Timeout(connect=3.0, read=10.0, write=5.0, pool=3.0))
+            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=req_timeout)
             resp.raise_for_status()
             data = resp.json()
             fails = 0
         except Exception:
             fails += 1
-            if fails >= 2:
+            if fails >= max_fails:
                 return None  # host off / tunnel down: move on fast
             data = None
         if data is not None:
@@ -446,7 +453,7 @@ async def _comp_player_ext_one(base_url: str, video_id: str):
         await asyncio.sleep(3)
 
 
-async def _comp_player_ext(video_id: str):
+async def _comp_player_ext(video_id: str, **kwargs):
     """External companions (primary host, then the fallback host).
     Returns the player JSON, or None when not configured / unreachable.
 
@@ -455,11 +462,13 @@ async def _comp_player_ext(video_id: str):
     方針で並列実行は bot認証と並列のものだけに限定され、インスタンス
     取得は自動切替が正となったため。_comp_player_ext_one 自体は1ホスト
     あたり2回連続失敗で速く見切る（fails>=2 で即 None）ので、死んだ
-    ホストで長くぶら下がることはない。"""
+    ホストで長くぶら下がることはない。
+    v1.50: kwargs（deadline_s / max_fails / timeout）はそのまま
+    _comp_player_ext_one へ渡す（_dlstream の高速見切り用）。"""
     if not _COMP_EXT_URLS or not _COMP_EXT_SECRET:
         return None
     for base_url in _COMP_EXT_URLS:
-        data = await _comp_player_ext_one(base_url, video_id)
+        data = await _comp_player_ext_one(base_url, video_id, **kwargs)
         if data is not None:
             return data
     return None
@@ -555,6 +564,15 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
             out["publishedText"] = info.get("publishedText") or ""
             out["videoThumbnails"] = info.get("videoThumbnails") or []
             out["storyboards"] = info.get("storyboards") or []
+            # v1.50: player 側に統合形式（音声+動画セット）が無いときは、
+            # videoinfo（Invidious 互換）の formatStreams で補う。取得元に
+            # よっては adaptive（映像のみ／音声のみ）しか返らず、統合形式が
+            # ダウンロードページに出てこなかった。統合形式があるときは
+            # 従来通り player 側の新しい署名 URL を優先し、混ぜない。
+            if not out["formatStreams"]:
+                info_fs = [f for f in (info.get("formatStreams") or []) if (f or {}).get("url")]
+                if info_fs:
+                    out["formatStreams"] = info_fs
         return out
     info = await _fetch_worker_videoinfo(video_id)
     if info:
@@ -592,6 +610,23 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
     return None
 
 
+# v1.50 高速安定化：dlstream の結果キャッシュと外部 companion の
+# ネガティブキャッシュ。
+# - 以前はダウンロードページを開くたびに companion 試行＋サーバー側
+#   チェーンをフルで回していたため、同じ動画の再表示でも毎回待たされて
+#   いた。制限適用前の結果を短時間（180秒）だけプロセス内にキャッシュ
+#   する（署名 URL の有効期限・約6時間に対して十分短い）。画質・音質の
+#   制限と権限ディレイは _dlstream_respond が毎回かけるため、キャッシュ
+#   してもレベル制限は迂回されない。
+# - 自宅PCは通常オフのため、外部 companion が全滅したら 60 秒間は
+#   試行自体をスキップし、サーバー側経路から始める。
+_DLSTREAM_CACHE: dict = {}
+_DLSTREAM_TTL = 180
+_DLSTREAM_CACHE_MAX = 200
+_comp_ext_down_until = 0.0
+_COMP_EXT_DOWN_SECONDS = 60
+
+
 async def _dlstream_respond(out: dict, request: Request):
     """dlstream の共通の仕上げ：権限ディレイ＋形式制限をかけて返す。"""
     from routers.vip import _tier_of
@@ -610,23 +645,43 @@ async def _dlstream(video_id: str, request: Request):
     （_dlstream_server_fallback）で形式一覧を返す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    data = await _comp_player_ext(video_id)
+    global _comp_ext_down_until
+    now = time.time()
+    hit = _DLSTREAM_CACHE.get(video_id)
+    if hit and now - hit[0] < _DLSTREAM_TTL:
+        return await _dlstream_respond(copy.deepcopy(hit[1]), request)
+    data = None
     comp_error = None
-    if data is None:
-        if _COMP_EXT_URLS:
+    if _COMP_EXT_URLS:
+        if now < _comp_ext_down_until:
+            # v1.50: 直近で全滅が分かっている間は試行自体をスキップする。
             comp_error = "companion hosts unreachable"
-        elif not await _comp_ensure():
-            comp_error = "companion unavailable"
         else:
-            data = await _comp_player(video_id)
-            if not data:
-                comp_error = "companion request failed"
+            # v1.50: 自宅PCは通常オフのため、ダウンロードページでは
+            # companion を短く見切る（ホストあたり失敗1回・最大10秒）。
+            # 再生系（companionstream）の待ち時間は従来通り変えていない。
+            data = await _comp_player_ext(
+                video_id,
+                deadline_s=10,
+                max_fails=1,
+                timeout=httpx.Timeout(connect=2.0, read=5.0, write=3.0, pool=2.0),
+            )
+            if data is None:
+                comp_error = "companion hosts unreachable"
+                _comp_ext_down_until = time.time() + _COMP_EXT_DOWN_SECONDS
+    elif not await _comp_ensure():
+        comp_error = "companion unavailable"
+    else:
+        data = await _comp_player(video_id, deadline_s=20)
+        if not data:
+            comp_error = "companion request failed"
     if data is None:
         # companion が全滅していても、サーバー側の取得経路で形式一覧を
         # 返せるうちは返す。全部だめなときだけ従来の 502 を返す。
         out = await _dlstream_server_fallback(video_id)
         if out is None:
             return JSONResponse({"error": comp_error or "companion request failed"}, status_code=502)
+        _cache_put_capped(_DLSTREAM_CACHE, video_id, (time.time(), copy.deepcopy(out)), _DLSTREAM_CACHE_MAX)
         return await _dlstream_respond(out, request)
     ps = data.get("playabilityStatus") or {}
     if ps.get("status") not in ("OK", None):
@@ -638,6 +693,7 @@ async def _dlstream(video_id: str, request: Request):
         out = await _dlstream_server_fallback(video_id)
         if out is None:
             return JSONResponse({"error": "no streams"}, status_code=502)
+        _cache_put_capped(_DLSTREAM_CACHE, video_id, (time.time(), copy.deepcopy(out)), _DLSTREAM_CACHE_MAX)
         return await _dlstream_respond(out, request)
     vd = data.get("videoDetails") or {}
     out["title"] = vd.get("title") or ""
@@ -661,6 +717,7 @@ async def _dlstream(video_id: str, request: Request):
         # blocked by the user's web filter).
         out["dlProxyBase"] = _COMP_EXT_URL
         out["dlToken"] = _COMP_EXT_SECRET
+    _cache_put_capped(_DLSTREAM_CACHE, video_id, (time.time(), copy.deepcopy(out)), _DLSTREAM_CACHE_MAX)
     return await _dlstream_respond(out, request)
 
 

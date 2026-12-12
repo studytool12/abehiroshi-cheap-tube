@@ -315,8 +315,21 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 )
     if via != "pc":
         # 帯域削減: 動画バイト列をこのサーバー経由で中継しない。
-        # ブラウザが供給元（googlevideo / ytimg）から直接取得する。
         # サーバー中継が残るのは via=pc（自宅PC中継）だけ。
+        if host.endswith(".googlevideo.com") or host == "googlevideo.com":
+            # v1.50: googlevideo の URL は解決した出口 IP に紐づく場合が
+            # あり、サーバー側（Worker／Vercel／GAS 等）で解決した URL を
+            # ブラウザが直接開くと 403（権限がない）になることがある
+            # （v1.49 で実測）。回数カウントと権限チェックはこの
+            # エンドポイントで済んでいるため、バイト列の取得は
+            # Cloudflare Worker のプロキシへ 302 で誘導する。バイト列は
+            # Cloudflare を通るので Render の帯域は消費しない。
+            # サムネイル（ytimg）は IP 紐付けがないため従来通り直接。
+            proxy_url = (
+                f"{WORKER_BASE_URL}/api/dl/proxy"
+                f"?u={quote(url, safe='')}&f={quote(filename, safe='')}"
+            )
+            return RedirectResponse(url=proxy_url, status_code=302)
         return RedirectResponse(url=url, status_code=302)
     targets = [url]
     if via == "pc":

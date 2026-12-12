@@ -149,8 +149,10 @@ function renderSections(videoId, streamData, meta, dlStatus) {
     container.appendChild(banner);
   }
 
-  const formatStreams   = streamData.formatStreams   || [];
-  const adaptiveFormats = streamData.adaptiveFormats || [];
+  // v1.50: URL の無い形式（cipher のみ等）は押しても取得できないため
+  // 一覧に出さない。統合形式（音声+動画セット）もここで確実に拾う。
+  const formatStreams   = (streamData.formatStreams   || []).filter(f => f && f.url);
+  const adaptiveFormats = (streamData.adaptiveFormats || []).filter(f => f && f.url);
   const dlProxy = (fmt, q) => streamData.dlProxyBase
     ? `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}&via=pc`
     : `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}`;
@@ -165,7 +167,7 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       const ai = preferred.indexOf(a.qualityLabel), bi = preferred.indexOf(b.qualityLabel);
       return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
     });
-    const { sec, list } = makeSection(COMBINED_ICON, '通常ストリーム（映像＋音声）', sorted.length);
+    const { sec, list } = makeSection(COMBINED_ICON, '音声+動画セット（そのまま再生できる）', sorted.length);
     sorted.forEach(fmt => {
       const quality = fmt.qualityLabel || fmt.quality || '?';
       const codec   = getStreamCodecLabel(fmt);

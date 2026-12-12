@@ -50,6 +50,12 @@
  *                                     search API へ ANDROID で直結する。
  *                                     Render からは接続層で弾かれるため、
  *                                     Cloudflare 経由が自作検索の本命ルート
+ *   - GET  /api/dl/proxy            : ダウンロードのバイト列を Cloudflare
+ *                                     経由で届けるプロキシ（v1.50）。
+ *                                     googlevideo の URL は解決した出口 IP に
+ *                                     紐づく場合があり、ブラウザ直開きでは
+ *                                     403 になるため、アプリの /download が
+ *                                     カウント後にここへ誘導する。
  *   - POST /api/dl/consume          : ダウンロード回数の消費（v1.18）。
  *                                     共有 VIP は 1 日 10 回まで。個人ユーザーは
  *                                     レベル別（一般 不可／VIP 10 回／
@@ -251,6 +257,10 @@ export default {
     const playerMatch = url.pathname.match(/^\/api\/yt\/player\/([A-Za-z0-9_-]{11})$/);
     if (request.method === "GET" && playerMatch) {
       return handleYtPlayer(request, env, playerMatch[1], ctx);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/dl/proxy") {
+      return handleDlProxy(request, env, url);
     }
 
     if (request.method === "POST" && url.pathname === "/api/dl/consume") {
@@ -504,6 +514,54 @@ function dlRoleName(identity) {
     return identity.level >= 2 ? "premium" : identity.level === 1 ? "vip" : "free";
   }
   return "vip";
+}
+
+/**
+ * GET /api/dl/proxy?u=<googlevideo URL>&f=<ファイル名>（v1.50）
+ * ダウンロードのバイト列を Cloudflare 経由で届けるプロキシ。
+ *
+ * 背景：googlevideo の URL は解決した出口 IP に紐づく場合があり、
+ * Worker／Vercel／GAS 等のサーバー側で解決した URL をユーザーの
+ * ブラウザが直接開くと 403（権限がない）になることがある（v1.49 で
+ * 実測）。そこでアプリの /download が、回数カウントと権限チェックを
+ * 済ませたあと、このプロキシへ 302 で誘導する。バイト列は
+ * Cloudflare を通るため Render の帯域（月 5GB）は消費しない。
+ * プロキシ先は googlevideo.com のホストだけに限定する（オープンプロキシ
+ * 化防止）。Range はそのまま上流へ転送する。
+ */
+async function handleDlProxy(request, env, url) {
+  const target = url.searchParams.get("u") || "";
+  const filename = (url.searchParams.get("f") || "download").slice(0, 200);
+  let parsed;
+  try {
+    parsed = new URL(target);
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "invalid_url" }, 400);
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol !== "https:" || !(host === "googlevideo.com" || host.endsWith(".googlevideo.com"))) {
+    return jsonResponse({ ok: false, error: "host_not_allowed" }, 400);
+  }
+  const headers = {};
+  const range = request.headers.get("Range");
+  if (range) headers["Range"] = range;
+  let upstream;
+  try {
+    upstream = await fetch(parsed.toString(), { headers, redirect: "follow" });
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "upstream_failed" }, 502);
+  }
+  const respHeaders = new Headers();
+  respHeaders.set(
+    "Content-Disposition",
+    `attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,
+  );
+  for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
+    const v = upstream.headers.get(name);
+    if (v) respHeaders.set(name, v);
+  }
+  respHeaders.set("Cache-Control", "private, no-store");
+  return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
 }
 
 /**
