@@ -62,9 +62,12 @@ async def _worker_dl_consume(token: str) -> tuple[bool, dict]:
                 timeout=_DL_WORKER_TIMEOUT,
             )
             try:
-                return resp.status_code == 200, resp.json()
+                data = resp.json()
             except Exception:
                 return False, {}
+            if not isinstance(data, dict):
+                return False, {}
+            return resp.status_code == 200, data
         except httpx.ConnectError:
             if attempt == 0:
                 await asyncio.sleep(0.3)
@@ -89,7 +92,8 @@ async def _worker_dl_status(token: str) -> dict | None:
                 timeout=_DL_WORKER_TIMEOUT,
             )
             if resp.status_code == 200:
-                return resp.json()
+                data = resp.json()
+                return data if isinstance(data, dict) else None
             break
         except _DL_GET_RETRYABLE:
             if attempt == 0:
@@ -183,7 +187,8 @@ async def _worker_view_consume(ip: str, user_token: str | None = None, vip_token
                 timeout=_DL_WORKER_TIMEOUT,
             )
             if resp.status_code == 200:
-                return resp.json()
+                data = resp.json()
+                return data if isinstance(data, dict) else None
             return None
         except httpx.ConnectError:
             if attempt == 0:
@@ -213,7 +218,8 @@ async def _worker_view_status(ip: str, user_token: str | None = None, vip_token:
                 timeout=_DL_WORKER_TIMEOUT,
             )
             if resp.status_code == 200:
-                return resp.json()
+                data = resp.json()
+                return data if isinstance(data, dict) else None
             return None
         except _DL_GET_RETRYABLE:
             if attempt == 0:
@@ -364,8 +370,11 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
             if len(_dl_recent_consumes) >= _DL_DEDUPE_MAX:
                 for stale in [k for k, t in _dl_recent_consumes.items() if now - t >= _DL_DEDUPE_TTL]:
                     del _dl_recent_consumes[stale]
-                if len(_dl_recent_consumes) >= _DL_DEDUPE_MAX:
-                    _dl_recent_consumes.clear()
+                while len(_dl_recent_consumes) >= _DL_DEDUPE_MAX:
+                    # 全消しすると他人の二重消費防止まで消えて再カウント
+                    # になるため、一番古いものだけ落とす。
+                    oldest = min(_dl_recent_consumes, key=_dl_recent_consumes.get)
+                    del _dl_recent_consumes[oldest]
             _dl_recent_consumes[key] = now
             return None
     finally:

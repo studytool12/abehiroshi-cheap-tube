@@ -325,10 +325,13 @@ function savePosition(videoId, time) {
   if (isSecretMode()) return;
   try {
     const raw = localStorage.getItem(LIB_POSITIONS_KEY);
-    const positions = raw ? JSON.parse(raw) : {};
+    let positions = raw ? JSON.parse(raw) : {};
+    // 壊れた値（null・配列等）が残っていると以後ずっと保存できなく
+    // なるため、オブジェクトでなければ作り直す。
+    if (!positions || typeof positions !== 'object' || Array.isArray(positions)) positions = {};
     const now = Date.now();
     Object.keys(positions).forEach(k => {
-      if (now - (positions[k].ts || 0) > POSITIONS_TTL) delete positions[k];
+      if (now - ((positions[k] && positions[k].ts) || 0) > POSITIONS_TTL) delete positions[k];
     });
     if (time > 5) {
       positions[videoId] = { t: Math.floor(time), ts: now };

@@ -1636,14 +1636,23 @@ async function handleChatPost(request, env) {
     // 記録できなくても投稿は続行する（制限はベストエフォート）。
   }
 
+  const messages = await readChatMessages(env);
+  // id は文字列比較で新着判定（after）されるため、保存済みの最後の
+  // id より必ず大きくする。同ミリ秒の投稿や Worker 間の時計のずれで
+  // id が逆転すると、その投稿がポーリングで永久に飛ばされてしまう。
+  // ts は実時刻のまま、id の時刻部だけ必要に応じて繰り上げる。
+  let idMs = nowMs;
+  for (const m of messages) {
+    const ms = Number(String(m.id).split(":")[0]);
+    if (Number.isFinite(ms) && idMs <= ms) idMs = ms + 1;
+  }
   const message = {
-    id: `${nowMs}:${randomToken(4)}`,
+    id: `${idMs}:${randomToken(4)}`,
     name,
     role,
     text,
     ts: nowMs,
   };
-  const messages = await readChatMessages(env);
   messages.push(message);
   const kept = messages.slice(-CHAT_KEEP_MESSAGES);
   try {

@@ -1,0 +1,14 @@
+/* graphite theme: channel page keeps its dark tokens (defaults are now light). */
+:root {
+  --ch-banner-bg:       linear-gradient(135deg, #16181e 0%, #101216 100%);
+  --ch-banner-bg-short: linear-gradient(135deg, #1e2129 0%, #14161c 60%, #0e1013 100%);
+  --ch-tabs-bg:         rgba(13, 14, 18, 0.9);
+  --ch-surface-dark:    rgba(28, 31, 38, 0.85);
+  --ch-tab-bg:          #111318;
+  --ch-verified-bg:     #171a20;
+  --ch-text-secondary:  #9aa3b2;
+  --ch-text-dim:        #767f8f;
+  --ch-text-hover:      #e2e8f0;
+  --ch-live:            #f0b35e;
+  --ch-author-color:    #cbd5e1;
+}

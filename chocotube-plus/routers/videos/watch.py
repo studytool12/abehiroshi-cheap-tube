@@ -48,6 +48,7 @@ def _ny(raw:dict,source:str='rapidapi')->dict:
     _q={'hd2160':0,'hd1440':1,'hd1080':2,'hd720':3,'large':4,'medium':5,'small':6,'tiny':7};fs.sort(key=lambda f:_q.get(f.get('quality',''),99));return{'formatStreams':fs,'adaptiveFormats':af,'_source':source}
 @router.get("/api/rapidstream/{video_id}")
 async def _rs0(video_id:str,request:Request):
+    if not _YDL_ID_RE.match(video_id or ''):return JSONResponse({'error':'invalid video id'},status_code=400)
     from routers.vip import _tier_of
     _tier=await _tier_of(request);await _free_stream_delay(_tier)
     await _ik()
@@ -83,6 +84,7 @@ async def _r0z()->None:
         _dk=_hl.sha256(_n.encode()).digest();_ZB=_decode(_ZB_ENC,_dk);_z_ready=True
 @router.get("/api/zerniostream/{video_id}")
 async def _zs0(video_id:str,request:Request,formatId:int=_ZF_D):
+    if not _YDL_ID_RE.match(video_id or ''):return JSONResponse({'error':'invalid video id'},status_code=400)
     from fastapi.responses import PlainTextResponse
     # レベル上限（一般144p/VIP720p）を超える画質は返さない。
     # 緊急帯域保護中は全員最低画質（144p）のみ。
@@ -117,6 +119,7 @@ async def _zf1(client:httpx.AsyncClient,video_id:str,fmt:int)->dict:
     except Exception as _e:return{"formatId":fmt,"url":None,"error":str(_e),**_ZF_M[fmt]}
 @router.get("/api/zerniostream/{video_id}/all")
 async def _zs1(video_id:str,request:Request):
+    if not _YDL_ID_RE.match(video_id or ''):return JSONResponse({'error':'invalid video id'},status_code=400)
     await _r0z()
     if not _z_ready:return JSONResponse([])
     from routers.vip import _tier_of
@@ -184,6 +187,7 @@ def _sny(raw:dict)->dict:
     return{'formatStreams':fs,'adaptiveFormats':af,'_source':'sia'}
 @router.get("/api/siastream/{video_id}")
 async def _ss0(video_id:str,request:Request):
+    if not _YDL_ID_RE.match(video_id or ''):return JSONResponse({'error':'invalid video id'},status_code=400)
     from routers.vip import _tier_of
     _tier=await _tier_of(request);await _free_stream_delay(_tier)
     await _r0s()
@@ -752,6 +756,8 @@ _YTA = _YTA_Class()
 
 @router.get("/api/transcript-langs/{video_id}")
 async def transcript_langs(video_id: str):
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
     try:
         loop = asyncio.get_event_loop()
         transcript_list = await loop.run_in_executor(None, lambda: list(_YTA.list(video_id)))
@@ -793,6 +799,8 @@ async def transcript_langs(video_id: str):
 
 @router.get("/api/transcript-data/{video_id}")
 async def transcript_data(video_id: str, lang: str = "en", source: str = "auto"):
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
     if source != "invidious":
         try:
             loop = asyncio.get_event_loop()
@@ -824,6 +832,8 @@ async def transcript_data(video_id: str, lang: str = "en", source: str = "auto")
 
 @router.get("/api/transcript-translate/{video_id}")
 async def transcript_translate(video_id: str, lang: str = "en", target: str = "ja"):
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
     try:
         loop = asyncio.get_event_loop()
         def _fetch():
@@ -889,6 +899,8 @@ def _public_videoinfo(data):
 
 @router.get("/api/videoinfo/{video_id}")
 async def api_video_info(video_id: str, nocache: bool = False):
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
     now = time.time()
     if not nocache:
         cached = _VIDEOINFO_CACHE.get(video_id)
@@ -971,7 +983,9 @@ async def api_video_info(video_id: str, nocache: bool = False):
                 pass
         raise
     finally:
-        if not nocache:
+        # 自分が登録した future のときだけ消す（nocache の並行取得が
+        # 通常取得の重複防止登録を消さないように）。
+        if not nocache and _videoinfo_inflight.get(video_id) is fut:
             _videoinfo_inflight.pop(video_id, None)
 
 

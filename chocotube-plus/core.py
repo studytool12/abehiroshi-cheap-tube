@@ -37,7 +37,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.57"
+APP_VERSION = "1.58"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1366,7 +1366,11 @@ async def proxy_parallel(
                 pass
         raise
     finally:
-        _proxy_inflight.pop(cache_key, None)
+        # 自分が登録した future のときだけ消す。キャッシュ対象外の
+        # 呼び出し（exclude_list 等）が同じキーの並行取得の登録を
+        # 消してしまうと、重複取得防止が効かなくなる。
+        if _proxy_inflight.get(cache_key) is fut:
+            _proxy_inflight.pop(cache_key, None)
 
 
 # ── Path mapping ──────────────────────────────────────────────────────────────

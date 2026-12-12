@@ -102,6 +102,11 @@ class FakeRequest:
             raise self._json_body
         return self._json_body
 
+    async def body(self):
+        if isinstance(self._json_body, Exception):
+            return b"not-json"
+        return json.dumps(self._json_body).encode() if self._json_body is not None else b""
+
 
 async def bootstrap(role, user, cookies):
     async def role_of(_request):

@@ -165,5 +165,24 @@ const nextIp = () => `203.0.113.${ipSeq++}`;
     !!ratePut && ratePut.options && ratePut.options.expirationTtl >= 60);
 }
 
+// id の単調性: 保存済み id が未来時刻でも、新規投稿の id はそれより
+// 大きくなる（同ミリ秒・時計ずれで after ポーリングに飛ばされない）
+{
+  const env3 = { ABE_CONFIG: fakeKv(), ABE_CACHE: fakeKv() };
+  const futureId = `${Date.now() + 60000}:ffff`;
+  await env3.ABE_CONFIG.put("chat:messages", JSON.stringify([
+    { id: futureId, name: "n", role: "free", text: "old", ts: Date.now() },
+  ]));
+  const post = await call(env3, "POST", "/api/chat",
+    { name: "z", text: "new", proof }, nextIp());
+  check("未来idがあっても新規idはそれより大きい",
+    post.status === 200 && post.data.message.id > futureId);
+  const after = await call(env3, "GET",
+    `/api/chat?proof=${proof}&after=${encodeURIComponent(futureId)}`);
+  check("after=未来idでも新規投稿が取れる",
+    after.status === 200 && after.data.messages.length === 1
+    && after.data.messages[0].text === "new");
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

@@ -214,6 +214,8 @@ def _worker_base_url() -> str:
 
 
 def _normalize_worker_item(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
     t = item.get("type", "")
     if t in ("video", "short"):
         video_id = item.get("videoId", "")
@@ -336,6 +338,8 @@ def _self_worker_base_url() -> str:
 
 
 def _normalize_self_item(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
     t = item.get("type", "")
     if t in ("video", "short"):
         video_id = item.get("videoId", "")
@@ -496,7 +500,9 @@ async def api_self_search(
     if raw is None:
         return JSONResponse({"error": "self search unavailable"}, status_code=502)
 
-    items = raw.get("results", [])
+    items = raw.get("results", []) if isinstance(raw, dict) else []
+    if not isinstance(items, list):
+        items = []
     results = [r for item in items if (r := _normalize_self_item(item)) is not None]
     data = {
         "results": results,
@@ -524,6 +530,8 @@ _YJ_MAX = 150
 
 
 def _normalize_yj_item(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
     t = item.get("type", "")
     item_id = item.get("id", "")
     if not item_id:

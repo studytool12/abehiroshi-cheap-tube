@@ -62,9 +62,13 @@ async def _worker_post(path: str, payload: dict) -> tuple[int, dict]:
             timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
         )
         try:
-            return resp.status_code, resp.json()
+            data = resp.json()
         except Exception:
             return resp.status_code, {"ok": False, "error": "invalid_response"}
+        # 呼び出し側は全て dict 前提（.get）なので、非 dict は不正応答に倒す。
+        if not isinstance(data, dict):
+            return resp.status_code, {"ok": False, "error": "invalid_response"}
+        return resp.status_code, data
     except Exception:
         return 502, {"ok": False, "error": "worker_unreachable"}
 
@@ -79,9 +83,13 @@ async def _worker_get(path: str, params: dict) -> tuple[int, dict]:
             timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
         )
         try:
-            return resp.status_code, resp.json()
+            data = resp.json()
         except Exception:
             return resp.status_code, {"ok": False, "error": "invalid_response"}
+        # 呼び出し側は全て dict 前提（.get）なので、非 dict は不正応答に倒す。
+        if not isinstance(data, dict):
+            return resp.status_code, {"ok": False, "error": "invalid_response"}
+        return resp.status_code, data
     except Exception:
         return 502, {"ok": False, "error": "worker_unreachable"}
 

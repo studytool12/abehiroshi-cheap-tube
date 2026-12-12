@@ -1,0 +1,59 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+/* graphite theme: 無彩色スレート系ダーク。midnight と同じ変数構成で、
+   色相を持たないグレー階調＋スレートの差し色に置き換えたもの。 */
+:root {
+  --bg: #111318;
+  --bg-deep: #0a0b0e;
+  --surface: rgba(28, 31, 38, 0.85);
+  --surface2: rgba(38, 42, 51, 0.92);
+  --border: rgba(148, 163, 184, 0.22);
+  --border-glow: rgba(148, 163, 184, 0.5);
+  --accent: #94a3b8;
+  --accent-bright: #d7dee8;
+  --cyan: #cbd5e1;
+  --pink: #a8b3c2;
+  --deep: #232833;
+  --on-deep: #e8ebf0;
+  --text: #eceef2;
+  --muted: #9aa3b2;
+  --card-bg: rgba(22, 25, 31, 0.78);
+  --glow-purple: rgba(148, 163, 184, 0.35);
+  --glow-cyan: rgba(203, 213, 225, 0.28);
+  --skeleton-base: rgba(38, 42, 51, 0.9);
+  --skeleton-shine: rgba(58, 64, 76, 0.9);
+  --gradient-accent: linear-gradient(135deg, #64748b 0%, #94a3b8 55%, #cbd5e1 100%);
+  --gradient-deep: linear-gradient(135deg, #232833, #475569 60%, #94a3b8);
+  --shadow-soft: 0 10px 35px -10px rgba(0,0,0,0.6);
+  --shadow-glow: 0 0 25px rgba(148, 163, 184, 0.3), 0 8px 30px -10px rgba(0,0,0,0.7);
+  --accent-rgb: 148, 163, 184;
+  --accent2-rgb: 203, 213, 225;
+  --cyan-rgb: 203, 213, 225;
+  --accent-glow-rgb: 226, 232, 240;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background:
+    radial-gradient(1200px 700px at 10% -10%, rgba(148, 163, 184, 0.14), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(100, 116, 139, 0.12), transparent 65%),
+    radial-gradient(700px 500px at 50% 100%, rgba(71, 85, 105, 0.12), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+  color: var(--text);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── alias vars (abehiroshi-cheap): about/contact 等が参照する変数を各テーマの実変数へ割り当てる ── */
+:root {
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --accent-color: var(--accent);
+  --accent-secondary: var(--accent-bright);
+  --card-border: var(--border);
+  --bg-secondary: var(--surface2);
+}

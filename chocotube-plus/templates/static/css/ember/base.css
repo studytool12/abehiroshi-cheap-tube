@@ -1,0 +1,59 @@
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+
+/* ember theme: 暖色アンバー／ローズ系ダーク。midnight と同じ変数構成で、
+   炭火のような茶黒の背景にアンバーとローズの差し色を置いたもの。 */
+:root {
+  --bg: #180f0d;
+  --bg-deep: #0f0908;
+  --surface: rgba(42, 27, 22, 0.85);
+  --surface2: rgba(56, 36, 28, 0.92);
+  --border: rgba(245, 158, 11, 0.25);
+  --border-glow: rgba(245, 158, 11, 0.55);
+  --accent: #f59e0b;
+  --accent-bright: #fbbf24;
+  --cyan: #fda4af;
+  --pink: #fb7185;
+  --deep: #3b2118;
+  --on-deep: #fdeeda;
+  --text: #f9ecdd;
+  --muted: #c4a68f;
+  --card-bg: rgba(34, 22, 18, 0.78);
+  --glow-purple: rgba(245, 158, 11, 0.4);
+  --glow-cyan: rgba(251, 113, 133, 0.32);
+  --skeleton-base: rgba(56, 36, 28, 0.9);
+  --skeleton-shine: rgba(84, 52, 38, 0.9);
+  --gradient-accent: linear-gradient(135deg, #b45309 0%, #f59e0b 55%, #fb7185 100%);
+  --gradient-deep: linear-gradient(135deg, #3b2118, #92400e 60%, #f59e0b);
+  --shadow-soft: 0 10px 35px -10px rgba(0,0,0,0.6);
+  --shadow-glow: 0 0 25px rgba(245, 158, 11, 0.35), 0 8px 30px -10px rgba(0,0,0,0.7);
+  --accent-rgb: 245, 158, 11;
+  --accent2-rgb: 251, 191, 36;
+  --cyan-rgb: 253, 164, 175;
+  --accent-glow-rgb: 252, 211, 77;
+}
+
+html { scroll-behavior: smooth; }
+
+body {
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background:
+    radial-gradient(1200px 700px at 10% -10%, rgba(245, 158, 11, 0.16), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(251, 113, 133, 0.11), transparent 65%),
+    radial-gradient(700px 500px at 50% 100%, rgba(180, 83, 9, 0.13), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+  color: var(--text);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── alias vars (abehiroshi-cheap): about/contact 等が参照する変数を各テーマの実変数へ割り当てる ── */
+:root {
+  --text-primary: var(--text);
+  --text-secondary: var(--muted);
+  --accent-color: var(--accent);
+  --accent-secondary: var(--accent-bright);
+  --card-border: var(--border);
+  --bg-secondary: var(--surface2);
+}

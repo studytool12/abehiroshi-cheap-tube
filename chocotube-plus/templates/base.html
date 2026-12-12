@@ -57,21 +57,38 @@
     window.__applyDisplayPrefs();
   </script>
   <script>
+    /* テーマは pro / midnight / graphite / ember の4種（すべてダーク）。
+       ライト2種（旧 default 表示・light）は廃止し、保存値を移行する:
+       default・未設定・不正値 → pro、light → midnight。
+       default/ のCSSは全テーマ共通の土台として常時読み込む。 */
+    window.__migrateUiTheme = function(v) {
+      if (v === 'light') return 'midnight';
+      if (v === 'pro' || v === 'midnight' || v === 'graphite' || v === 'ember') return v;
+      return 'pro';
+    };
+    /* テーマCSSをその場で差し替える（サイドバー・設定ページ共用）。
+       保存もここで行う。 */
+    window.__applyUiTheme = function(theme) {
+      theme = window.__migrateUiTheme(theme);
+      try { localStorage.setItem('ui-theme', theme); } catch (e) {}
+      var files = ['base','global','search','channel','watch','library','settings','shorts'];
+      var ver = '{{ static_ver }}';
+      document.querySelectorAll('link[data-ui-theme]').forEach(function(el) { el.remove(); });
+      files.forEach(function(f) {
+        var el = document.createElement('link');
+        el.rel = 'stylesheet';
+        el.href = '/static/css/' + theme + '/' + f + '.css?v=' + ver;
+        el.setAttribute('data-ui-theme', theme);
+        document.head.appendChild(el);
+      });
+      document.documentElement.setAttribute('data-ui', theme);
+      return theme;
+    };
     (function() {
-      var THEMES = ['pro', 'midnight', 'light'];
-      var theme = localStorage.getItem('ui-theme') || 'default';
-      if (THEMES.indexOf(theme) !== -1) {
-        var files = ['base','global','search','channel','watch','library','settings','shorts'];
-        var ver = '{{ static_ver }}';
-        files.forEach(function(f) {
-          var el = document.createElement('link');
-          el.rel = 'stylesheet';
-          el.href = '/static/css/' + theme + '/' + f + '.css?v=' + ver;
-          el.setAttribute('data-ui-theme', theme);
-          document.head.appendChild(el);
-        });
-        document.documentElement.setAttribute('data-ui', theme);
-      }
+      var stored = null;
+      try { stored = localStorage.getItem('ui-theme'); } catch (e) {}
+      /* 移行結果を書き戻しつつ、常にいずれかのテーマを適用する */
+      window.__applyUiTheme(window.__migrateUiTheme(stored));
     })();
   </script>
   {% block head %}{% endblock %}
@@ -146,7 +163,7 @@
     <div class="sidebar-footer">
       <button id="uiThemeBtnSidebar" class="sidebar-theme-btn" title="UIを切り替え">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-        <span id="uiThemeLabel">Default</span>
+        <span id="uiThemeLabel">Pro</span>
       </button>
       <button id="blankOpenSidebarBtn" class="sidebar-theme-btn" title="about:blank で開く" style="margin-top: 6px;">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M2 12s3.5-7 10-7c2 0 3.6.6 5 1.5M22 12s-3.5 7-10 7c-2 0-3.6-.6-5-1.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>
@@ -358,14 +375,18 @@
       const label = document.getElementById('uiThemeLabel');
       if (!btn || !label) return;
 
-      const THEME_FILES = ['base','global','search','channel','watch','library','settings','shorts'];
-      const THEME_ORDER = ['default', 'pro', 'midnight', 'light'];
-      const THEME_LABELS = { default: 'Default', pro: 'Pro', midnight: 'Midnight', light: 'Light' };
-      const VER = '{{ static_ver }}';
-      const BG = { pro: '#0b1514', default: '#f4f4f2', midnight: '#070818', light: '#e8ecf4' };
+      const THEME_ORDER = ['pro', 'midnight', 'graphite', 'ember'];
+      const THEME_LABELS = { pro: 'Pro', midnight: 'Midnight', graphite: 'Graphite', ember: 'Ember' };
+      const BG = { pro: '#0b1514', midnight: '#070818', graphite: '#111318', ember: '#180f0d' };
+      /* head 側で移行済みのはずだが、ここでも同じ規則で二重に安全にする */
+      const migrate = window.__migrateUiTheme || function(v) {
+        return THEME_ORDER.indexOf(v) !== -1 ? v : 'pro';
+      };
 
-      const current = localStorage.getItem('ui-theme') || 'default';
-      label.textContent = THEME_LABELS[current] || 'Default';
+      let stored = null;
+      try { stored = localStorage.getItem('ui-theme'); } catch (e) {}
+      const current = migrate(stored);
+      label.textContent = THEME_LABELS[current] || 'Pro';
       if (current === 'pro') btn.classList.add('ui-btn-pro');
 
       function applyTheme(theme) {
@@ -376,7 +397,7 @@
           'position:fixed', 'inset:0', 'z-index:99999',
           'opacity:0', 'pointer-events:all',
           'transition:opacity 0.22s ease',
-          'background:' + (BG[theme] || BG.default)
+          'background:' + (BG[theme] || BG.pro)
         ].join(';');
         document.body.appendChild(overlay);
 
@@ -385,21 +406,12 @@
         }));
 
         setTimeout(function() {
-          document.querySelectorAll('link[data-ui-theme]').forEach(function(el) { el.remove(); });
-          if (theme !== 'default') {
-            THEME_FILES.forEach(function(f) {
-              var el = document.createElement('link');
-              el.rel = 'stylesheet';
-              el.href = '/static/css/' + theme + '/' + f + '.css?v=' + VER;
-              el.setAttribute('data-ui-theme', theme);
-              document.head.appendChild(el);
-            });
-            document.documentElement.setAttribute('data-ui', theme);
-          } else {
-            document.documentElement.removeAttribute('data-ui');
+          /* CSS差し替え・data-ui・保存は head の共通関数に任せる */
+          if (typeof window.__applyUiTheme === 'function') {
+            theme = window.__applyUiTheme(theme);
           }
 
-          label.textContent = THEME_LABELS[theme] || 'Default';
+          label.textContent = THEME_LABELS[theme] || 'Pro';
           if (theme === 'pro') btn.classList.add('ui-btn-pro');
           else btn.classList.remove('ui-btn-pro');
 
@@ -415,10 +427,11 @@
       }
 
       btn.addEventListener('click', function() {
-        const cur = localStorage.getItem('ui-theme') || 'default';
-        const idx = THEME_ORDER.indexOf(cur);
+        let cur = null;
+        try { cur = localStorage.getItem('ui-theme'); } catch (e) {}
+        const idx = THEME_ORDER.indexOf(migrate(cur));
         const next = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
-        localStorage.setItem('ui-theme', next);
+        try { localStorage.setItem('ui-theme', next); } catch (e) {}
         applyTheme(next);
       });
     })();

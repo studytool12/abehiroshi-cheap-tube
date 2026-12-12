@@ -63,6 +63,7 @@ function initSettings() {
   const prefQualitySelect     = document.getElementById('prefQualitySelect');
   const prefDensitySelect     = document.getElementById('prefDensitySelect');
   const prefAccentSelect      = document.getElementById('prefAccentSelect');
+  const prefThemeSelect       = document.getElementById('prefThemeSelect');
 
   const searchRegionSelect    = document.getElementById('searchRegionSelect');
   const searchSortSelect      = document.getElementById('searchSortSelect');
@@ -98,6 +99,12 @@ function initSettings() {
     if (prefAccentSelect) {
       const a = localStorage.getItem('abe_pref_accent') || 'teal';
       prefAccentSelect.value = [...prefAccentSelect.options].some(o => o.value === a) ? a : 'teal';
+    }
+    if (prefThemeSelect) {
+      /* head 側で移行済みのはずだが、旧値（default/light）が残っていても
+         同じ規則で表示を合わせる */
+      const migrate = window.__migrateUiTheme || (v => v);
+      prefThemeSelect.value = migrate(localStorage.getItem('ui-theme'));
     }
   } catch (_) {}
   loopToggle.checked           = !!settings.loop;
@@ -228,6 +235,25 @@ function initSettings() {
       else localStorage.setItem('abe_pref_accent', prefAccentSelect.value);
     } catch (_) {}
     if (typeof window.__applyDisplayPrefs === 'function') window.__applyDisplayPrefs();
+    showToast();
+  });
+  if (prefThemeSelect) prefThemeSelect.addEventListener('change', () => {
+    const theme = prefThemeSelect.value;
+    if (typeof window.__applyUiTheme === 'function') {
+      /* その場でCSSを差し替え（保存も共通関数側で行う） */
+      prefThemeSelect.value = window.__applyUiTheme(theme);
+      /* サイドバーのテーマ表示も合わせておく */
+      const labels = { pro: 'Pro', midnight: 'Midnight', graphite: 'Graphite', ember: 'Ember' };
+      const label = document.getElementById('uiThemeLabel');
+      if (label) label.textContent = labels[prefThemeSelect.value] || 'Pro';
+      const btn = document.getElementById('uiThemeBtnSidebar');
+      if (btn) btn.classList.toggle('ui-btn-pro', prefThemeSelect.value === 'pro');
+    } else {
+      /* 共通関数が無い環境では保存して再読み込みで反映する */
+      try { localStorage.setItem('ui-theme', theme); } catch (_) {}
+      location.reload();
+      return;
+    }
     showToast();
   });
 

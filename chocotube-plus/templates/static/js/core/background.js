@@ -64,10 +64,12 @@
       .catch(() => {});
   })();
 
-  /* abehiroshi-cheap: 星空キャンバスはダーク系テーマ（pro / midnight）でのみ描く。
-     標準（フラット・ライト）と light では描画自体を止めて軽量化する。 */
-  let _theme = 'default';
-  try { _theme = localStorage.getItem('ui-theme') || 'default'; } catch (e) {}
+  /* abehiroshi-cheap: 星空キャンバスは pro / midnight でのみ描く。
+     graphite / ember は各テーマの背景色を潰さないよう描画自体を止める。
+     保存値の移行（旧 default→pro 等）は base.html の head で済んでいるため、
+     ここでは移行後の値で判定できる。未設定・読めない場合は移行先の pro 扱い。 */
+  let _theme = 'pro';
+  try { _theme = localStorage.getItem('ui-theme') || 'pro'; } catch (e) {}
   if (_theme !== 'pro' && _theme !== 'midnight') return;
 
   const canvas = document.createElement('canvas');

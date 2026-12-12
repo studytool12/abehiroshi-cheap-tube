@@ -75,8 +75,17 @@ async def chat_room_post(request: Request):
                 status_code=413, headers=_NO_STORE)
     except ValueError:
         pass
+    # Content-Length 無し（chunked 等）でも上限を効かせる。
     try:
-        data = await request.json()
+        raw_body = await request.body()
+    except Exception:
+        raw_body = b""
+    if len(raw_body) > 16384:
+        return JSONResponse(
+            {"ok": False, "error": "リクエストが大きすぎます"},
+            status_code=413, headers=_NO_STORE)
+    try:
+        data = json.loads(raw_body) if raw_body else None
     except Exception:
         return JSONResponse({"ok": False, "error": "リクエストが無効です"}, status_code=400)
     if not isinstance(data, dict):

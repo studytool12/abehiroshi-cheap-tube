@@ -1,0 +1,14 @@
+/* ember theme: channel page keeps its dark tokens (defaults are now light). */
+:root {
+  --ch-banner-bg:       linear-gradient(135deg, #2a1408 0%, #1c0f14 100%);
+  --ch-banner-bg-short: linear-gradient(135deg, #3a1c0a 0%, #2a1218 60%, #180f0d 100%);
+  --ch-tabs-bg:         rgba(20, 11, 9, 0.9);
+  --ch-surface-dark:    rgba(42, 27, 22, 0.85);
+  --ch-tab-bg:          #180f0d;
+  --ch-verified-bg:     #241209;
+  --ch-text-secondary:  #c4a68f;
+  --ch-text-dim:        #8f7460;
+  --ch-text-hover:      #fde68a;
+  --ch-live:            #fb7185;
+  --ch-author-color:    #fbbf24;
+}

@@ -16,8 +16,12 @@ def _parse_innertube_search_shorts(data: dict) -> tuple:
     Returns: (shorts_list, cont_key_or_None)
     """
     shorts = []
+    if not isinstance(data, dict):
+        return shorts, None
     cont_key = data.get("_contKey")
     results = data.get("results") or data.get("items") or []
+    if not isinstance(results, list):
+        results = []
     for item in results:
         if not isinstance(item, dict):
             continue
@@ -41,7 +45,8 @@ def _parse_innertube_search_shorts(data: dict) -> tuple:
         title_raw = item.get("title", "")
         if isinstance(title_raw, dict):
             runs = title_raw.get("runs", [{}])
-            title = title_raw.get("text", "") or (runs[0].get("text", "") if runs else "")
+            first_run = runs[0] if isinstance(runs, list) and runs and isinstance(runs[0], dict) else {}
+            title = title_raw.get("text", "") or first_run.get("text", "")
         else:
             title = str(title_raw)
 
@@ -49,7 +54,8 @@ def _parse_innertube_search_shorts(data: dict) -> tuple:
         if isinstance(author_raw, dict):
             author = author_raw.get("name", "") or str(author_raw.get("text", ""))
             ep = author_raw.get("endpoint", {}) or {}
-            author_id = author_raw.get("id", "") or ep.get("payload", {}).get("browseId", "")
+            payload = ep.get("payload", {}) if isinstance(ep, dict) else {}
+            author_id = author_raw.get("id", "") or (payload.get("browseId", "") if isinstance(payload, dict) else "")
         else:
             author = str(author_raw) if author_raw else ""
             author_id = ""
@@ -155,6 +161,8 @@ def _get_xeroxyt_duration_secs(item: dict) -> int:
 
 
 def _normalize_xeroxyt_item(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
     """Convert a Xeroxyt video/short item to Invidious-compatible format."""
     item_type = item.get("type", "")
 
@@ -263,11 +271,14 @@ def _normalize_xeroxyt_item(item: dict) -> dict | None:
 
 def _is_xeroxyt_short(item: dict) -> bool:
     """Detect if a Xeroxyt video item is a Short."""
+    if not isinstance(item, dict):
+        return False
     item_type = item.get("type", "")
     if item_type == "ShortsLockupView":
         return True
     on_tap = item.get("on_tap_endpoint") or {}
-    if isinstance(on_tap, dict) and (on_tap.get("payload") or {}).get("videoId"):
+    _payload = on_tap.get("payload") if isinstance(on_tap, dict) else None
+    if isinstance(_payload, dict) and _payload.get("videoId"):
         return True
     ep = item.get("endpoint") or {}
     if isinstance(ep, dict) and ep.get("name") == "reelWatchEndpoint":
@@ -308,6 +319,8 @@ def _parse_choco_view_count(raw: str) -> int:
 
 
 def _normalize_choco_item(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
     video_id = item.get("id") or item.get("videoId") or item.get("video_id") or ""
     if not video_id or len(video_id) < 8:
         return None
@@ -345,6 +358,8 @@ async def choco_shorts_search(q: str = Query(...), page: int = Query(1, ge=1, le
     items_raw = raw if isinstance(raw, list) else (
         raw.get("shorts") or raw.get("items") or raw.get("results") or raw.get("videos") or []
     )
+    if not isinstance(items_raw, list):
+        items_raw = []
     items = [n for item in items_raw if (n := _normalize_choco_item(item))]
     return JSONResponse({"items": items, "page": page})
 

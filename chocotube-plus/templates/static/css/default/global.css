@@ -1296,3 +1296,388 @@ html[data-density="compact"] .card-meta { font-size: 0.75rem; gap: 0.12rem; }
   html[data-density="large"] .card-title { font-size: 1.06rem; }
   html[data-density="large"] .card-meta { font-size: 0.85rem; }
 }
+
+/* ===== カスタム背景（壁紙）時の視認性 =====
+   background.js が body.has-wallpaper を付けたときだけ効く。
+   壁紙なしの通常表示には一切影響しない（全ルールが配下に限定）。
+   明るい壁紙（#f4f4f2 等）でも暗い壁紙・画像でも読めるよう、
+   (1) 壁紙の上に薄い暗幕を敷き、(2) テーマ変数を「暗い半透明面＋
+   白系文字」に差し替え、(3) 透明背景のボタン・カード・入力欄へ
+   半透明の濃い面＋ぼかし＋明るい枠線＋影を与える。
+   このファイルはテーマCSSより先に読まれるため、セレクタは
+   html body.has-wallpaper … として詳細度でテーマ側に勝たせる
+   （!important は使わない）。レイアウトは変えず色・背景・影のみ。 */
+html body.has-wallpaper {
+  --wp-surface: rgba(10, 14, 20, 0.78);
+  --wp-surface-strong: rgba(10, 14, 20, 0.90);
+  --wp-surface-hover: rgba(30, 42, 58, 0.90);
+  --wp-border: rgba(255, 255, 255, 0.34);
+  --wp-text: #f8fafc;
+  --wp-muted: #d3dde8;
+  --wp-link: #5eead4;
+  /* テーマ変数の差し替え: var(--surface) 等を使う既存コンポーネントが
+     一斉に「暗い半透明面＋白文字」になる。--accent は背景色としても
+     使われる（検索ボタン等で白文字が乗る）ため明るくしない。 */
+  --bg: rgba(10, 14, 20, 0.55);
+  --surface: var(--wp-surface);
+  --surface2: rgba(30, 42, 58, 0.85);
+  --card-bg: rgba(10, 14, 20, 0.72);
+  --border: var(--wp-border);
+  --border-glow: rgba(255, 255, 255, 0.58);
+  --text: var(--wp-text);
+  --muted: var(--wp-muted);
+  --cyan: #67e8f9;
+  --skeleton-base: rgba(30, 42, 58, 0.85);
+  --skeleton-shine: rgba(51, 65, 85, 0.85);
+  --text-primary: var(--wp-text);
+  --text-secondary: var(--wp-muted);
+  --card-border: var(--wp-border);
+  --bg-secondary: rgba(30, 42, 58, 0.85);
+  color: var(--wp-text);
+}
+/* 暗幕: 壁紙そのものは透けて見えるが、明るい壁紙でも白文字が
+   読める明るさまで落とす。z-index:-1 で本文より後ろ、壁紙より前。 */
+html body.has-wallpaper::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: rgba(7, 11, 17, 0.56);
+}
+
+/* ── 面: ヘッダー / サイドバー（ドロワー） / パネル / モーダル ── */
+html body.has-wallpaper header,
+html body.has-wallpaper .app-sidebar,
+html body.has-wallpaper .access-panel,
+html body.has-wallpaper .suggestions-list,
+html body.has-wallpaper .features-dropdown,
+html body.has-wallpaper .share-panel,
+html body.has-wallpaper .pbset-panel,
+html body.has-wallpaper .pc-tool-panel,
+html body.has-wallpaper .pc-stream-src-panel,
+html body.has-wallpaper .pl-panel,
+html body.has-wallpaper .watch-pl-popup,
+html body.has-wallpaper .dl-modal,
+html body.has-wallpaper .lib-modal,
+html body.has-wallpaper .kb-modal,
+html body.has-wallpaper .settings-section,
+html body.has-wallpaper .description-wrap,
+html body.has-wallpaper .transcript-section,
+html body.has-wallpaper .playback-info-box {
+  background-color: var(--wp-surface-strong);
+  color: var(--wp-text);
+  border-color: var(--wp-border);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
+}
+html body.has-wallpaper .sidebar-header,
+html body.has-wallpaper .sidebar-footer {
+  border-color: var(--wp-border);
+}
+
+/* ── ボタン・タブ・チップ全般（透明背景のものが壁紙に溶けないように） ── */
+html body.has-wallpaper .header-ui-btn,
+html body.has-wallpaper .header-nav-link,
+html body.has-wallpaper .header-shortcut,
+html body.has-wallpaper .header-refresh-btn,
+html body.has-wallpaper .hamburger-btn,
+html body.has-wallpaper .sidebar-theme-btn,
+html body.has-wallpaper .sidebar-close-btn,
+html body.has-wallpaper .sidebar-nav-link,
+html body.has-wallpaper .sidebar-chat-toggle-btn,
+html body.has-wallpaper .sidebar-narrow-toggle-btn,
+html body.has-wallpaper .category-tab,
+html body.has-wallpaper .home-tab,
+html body.has-wallpaper .ch-tab,
+html body.has-wallpaper .lib-tab,
+html body.has-wallpaper .lib-fav-subtab,
+html body.has-wallpaper .settings-tab,
+html body.has-wallpaper .settings-feature-chip,
+html body.has-wallpaper .preset-chip,
+html body.has-wallpaper .sub-btn,
+html body.has-wallpaper .load-more-btn,
+html body.has-wallpaper .page-btn,
+html body.has-wallpaper .pl-page-btn,
+html body.has-wallpaper .sort-btn,
+html body.has-wallpaper .lang-btn,
+html body.has-wallpaper .quality-btn,
+html body.has-wallpaper .reload-btn,
+html body.has-wallpaper .subs-refresh-btn,
+html body.has-wallpaper .subs-empty-btn,
+html body.has-wallpaper .lib-action-btn,
+html body.has-wallpaper .lib-back-btn,
+html body.has-wallpaper .lib-clear-btn,
+html body.has-wallpaper .lib-unsub-btn,
+html body.has-wallpaper .subs-unsub-btn,
+html body.has-wallpaper .fav-del-btn,
+html body.has-wallpaper .watch-dl-btn,
+html body.has-wallpaper .watch-share-btn,
+html body.has-wallpaper .watch-fav-btn,
+html body.has-wallpaper .watch-pl-btn,
+html body.has-wallpaper .dl-stream-btn,
+html body.has-wallpaper .dl-watch-btn,
+html body.has-wallpaper .dl-url-btn,
+html body.has-wallpaper .browse-url-btn,
+html body.has-wallpaper .wallpaper-apply-btn,
+html body.has-wallpaper .clip-apply-btn,
+html body.has-wallpaper .clip-clear-btn,
+html body.has-wallpaper .transcript-toggle-btn,
+html body.has-wallpaper .transcript-translate-btn,
+html body.has-wallpaper .ch-load-more,
+html body.has-wallpaper .yt-link-btn,
+html body.has-wallpaper .share-panel-item,
+html body.has-wallpaper .suggestion-item {
+  background-color: var(--wp-surface);
+  color: var(--wp-text);
+  border-color: var(--wp-border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  -webkit-backdrop-filter: blur(8px) saturate(1.15);
+  backdrop-filter: blur(8px) saturate(1.15);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+/* 枠線を持たないボタン類にも輪郭を付ける（サイズは変えない範囲で
+   既存の border:none を上書きする。border-box のため外形は不変） */
+html body.has-wallpaper .header-shortcut,
+html body.has-wallpaper .header-refresh-btn,
+html body.has-wallpaper .hamburger-btn,
+html body.has-wallpaper .sidebar-close-btn,
+html body.has-wallpaper .sidebar-nav-link,
+html body.has-wallpaper .home-tab,
+html body.has-wallpaper .ch-tab,
+html body.has-wallpaper .lib-tab,
+html body.has-wallpaper .settings-tab,
+html body.has-wallpaper .share-panel-item {
+  border: 1px solid var(--wp-border);
+}
+html body.has-wallpaper .hamburger-line {
+  background: var(--wp-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+}
+/* ホバー / アクティブでも読める濃さと文字色を保つ */
+html body.has-wallpaper .header-ui-btn:hover,
+html body.has-wallpaper .header-nav-link:hover,
+html body.has-wallpaper .header-shortcut:hover,
+html body.has-wallpaper .header-refresh-btn:hover,
+html body.has-wallpaper .hamburger-btn:hover,
+html body.has-wallpaper .sidebar-theme-btn:hover,
+html body.has-wallpaper .sidebar-close-btn:hover,
+html body.has-wallpaper .sidebar-nav-link:hover,
+html body.has-wallpaper .category-tab:hover,
+html body.has-wallpaper .home-tab:hover,
+html body.has-wallpaper .ch-tab:hover,
+html body.has-wallpaper .lib-tab:hover,
+html body.has-wallpaper .settings-tab:hover,
+html body.has-wallpaper .settings-feature-chip:hover,
+html body.has-wallpaper .preset-chip:hover,
+html body.has-wallpaper .sub-btn:hover,
+html body.has-wallpaper .load-more-btn:hover,
+html body.has-wallpaper .page-btn:hover,
+html body.has-wallpaper .sort-btn:hover,
+html body.has-wallpaper .subs-refresh-btn:hover,
+html body.has-wallpaper .lib-action-btn:hover,
+html body.has-wallpaper .watch-dl-btn:hover,
+html body.has-wallpaper .watch-share-btn:hover,
+html body.has-wallpaper .watch-fav-btn:hover,
+html body.has-wallpaper .watch-pl-btn:hover,
+html body.has-wallpaper .share-panel-item:hover,
+html body.has-wallpaper .suggestion-item:hover {
+  background-color: var(--wp-surface-hover);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.55);
+}
+html body.has-wallpaper .header-nav-link.active,
+html body.has-wallpaper .header-shortcut.active,
+html body.has-wallpaper .sidebar-nav-link.active,
+html body.has-wallpaper .category-tab.active,
+html body.has-wallpaper .home-tab.active,
+html body.has-wallpaper .ch-tab.active,
+html body.has-wallpaper .lib-tab.active,
+html body.has-wallpaper .settings-tab.active {
+  background-color: rgba(15, 118, 110, 0.92);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.55);
+}
+html body.has-wallpaper .sub-btn.subscribed {
+  background-color: rgba(15, 118, 110, 0.85);
+  color: #ffffff;
+  border-color: rgba(255, 255, 255, 0.5);
+}
+/* 危険ボタンは赤系のまま、面を濃くして明るい赤文字で読めるように */
+html body.has-wallpaper .settings-danger-btn {
+  background-color: rgba(69, 10, 10, 0.88);
+  color: #fecaca;
+  border-color: rgba(248, 113, 113, 0.75);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+html body.has-wallpaper .settings-danger-btn:hover {
+  background-color: rgba(127, 29, 29, 0.92);
+  color: #ffffff;
+  border-color: #fca5a5;
+}
+
+/* ── カード類 ── */
+html body.has-wallpaper .shortcut-card,
+html body.has-wallpaper .channel-card,
+html body.has-wallpaper .home-video-card,
+html body.has-wallpaper .home-channel-card,
+html body.has-wallpaper .home-post-card,
+html body.has-wallpaper .home-shorts-card,
+html body.has-wallpaper .ch-home-video-card,
+html body.has-wallpaper .ch-home-channel-card,
+html body.has-wallpaper .ch-home-shorts-card,
+html body.has-wallpaper .lib-channel-card,
+html body.has-wallpaper .lib-pl-card,
+html body.has-wallpaper .subs-channel-card,
+html body.has-wallpaper .short-card,
+html body.has-wallpaper .community-post {
+  background-color: var(--wp-surface);
+  color: var(--wp-text);
+  border-color: var(--wp-border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.40), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: blur(8px) saturate(1.15);
+  backdrop-filter: blur(8px) saturate(1.15);
+}
+/* リスト行カードは数が多く backdrop-filter が重いため、ぼかしの代わりに
+   不透明度を上げて読める濃さにする */
+html body.has-wallpaper .video-card,
+html body.has-wallpaper .related-card,
+html body.has-wallpaper .skeleton-card {
+  background-color: rgba(10, 14, 20, 0.82);
+  color: var(--wp-text);
+  border-bottom-color: var(--wp-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+html body.has-wallpaper .video-card:hover,
+html body.has-wallpaper .related-card:hover {
+  background-color: var(--wp-surface-hover);
+}
+html body.has-wallpaper .card-title,
+html body.has-wallpaper .related-title,
+html body.has-wallpaper .home-vc-title,
+html body.has-wallpaper .ch-home-card-title,
+html body.has-wallpaper .short-card-title {
+  color: var(--wp-text);
+}
+html body.has-wallpaper .card-meta,
+html body.has-wallpaper .card-channel,
+html body.has-wallpaper .card-stats,
+html body.has-wallpaper .related-channel,
+html body.has-wallpaper .related-views,
+html body.has-wallpaper .shortcut-sub {
+  color: var(--wp-muted);
+}
+
+/* ── 入力欄（検索ボックス / テキスト / セレクト） ── */
+html body.has-wallpaper .search-form,
+html body.has-wallpaper .home-search-form,
+html body.has-wallpaper .channel-search-form,
+html body.has-wallpaper .dl-url-input-wrap,
+html body.has-wallpaper .browse-url-form {
+  background-color: var(--wp-surface-strong);
+  border-color: var(--wp-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.40);
+  -webkit-backdrop-filter: blur(8px) saturate(1.15);
+  backdrop-filter: blur(8px) saturate(1.15);
+}
+html body.has-wallpaper .search-input,
+html body.has-wallpaper .home-search-input,
+html body.has-wallpaper .lib-search-input,
+html body.has-wallpaper .settings-text-input,
+html body.has-wallpaper .dl-url-input,
+html body.has-wallpaper .browse-url-input,
+html body.has-wallpaper .clip-field-input,
+html body.has-wallpaper .lib-modal-input,
+html body.has-wallpaper .settings-select,
+html body.has-wallpaper .region-select,
+html body.has-wallpaper .filter-select,
+html body.has-wallpaper .transcript-translate-select {
+  background-color: var(--wp-surface-strong);
+  color: var(--wp-text);
+  border-color: var(--wp-border);
+  caret-color: var(--wp-text);
+}
+/* 検索フォーム内の入力欄はフォーム側の面に任せる（二重の面にしない） */
+html body.has-wallpaper .search-form .search-input,
+html body.has-wallpaper .home-search-form .home-search-input {
+  background-color: transparent;
+}
+html body.has-wallpaper .search-input::placeholder,
+html body.has-wallpaper .home-search-input::placeholder,
+html body.has-wallpaper .lib-search-input::placeholder,
+html body.has-wallpaper .settings-text-input::placeholder,
+html body.has-wallpaper .dl-url-input::placeholder {
+  color: var(--wp-muted);
+  opacity: 1;
+}
+html body.has-wallpaper .settings-select option,
+html body.has-wallpaper .region-select option,
+html body.has-wallpaper .filter-select option {
+  background-color: #111827;
+  color: var(--wp-text);
+}
+/* 検索実行ボタンはアクセント面＋白文字のコントラストを確保 */
+html body.has-wallpaper .search-btn,
+html body.has-wallpaper .home-search-btn {
+  background-color: #0f766e;
+  color: #ffffff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+html body.has-wallpaper .search-btn:hover,
+html body.has-wallpaper .home-search-btn:hover {
+  background-color: #115e59;
+  color: #ffffff;
+}
+
+/* ── 壁紙に直接乗る見出し・ラベル・リンク ── */
+html body.has-wallpaper h1,
+html body.has-wallpaper h2,
+html body.has-wallpaper h3,
+html body.has-wallpaper .logo,
+html body.has-wallpaper .logo-name,
+html body.has-wallpaper .logo-tube,
+html body.has-wallpaper .sidebar-logo,
+html body.has-wallpaper .home-hero-logo,
+html body.has-wallpaper .home-section-title,
+html body.has-wallpaper .trending-title,
+html body.has-wallpaper .watch-title,
+html body.has-wallpaper .settings-title,
+html body.has-wallpaper .lib-title,
+html body.has-wallpaper .subs-title,
+html body.has-wallpaper .channel-name,
+html body.has-wallpaper .result-header,
+html body.has-wallpaper .comments-title,
+html body.has-wallpaper .region-label,
+html body.has-wallpaper .filter-label,
+html body.has-wallpaper .home-hero-sub,
+html body.has-wallpaper .logo-ver {
+  color: var(--wp-text);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75), 0 0 14px rgba(0, 0, 0, 0.45);
+}
+html body.has-wallpaper a {
+  color: var(--wp-link);
+}
+html body.has-wallpaper .card-channel-link,
+html body.has-wallpaper .related-ch-channel-link {
+  color: var(--wp-muted);
+}
+html body.has-wallpaper .card-channel-link:hover,
+html body.has-wallpaper .related-ch-channel-link:hover {
+  color: var(--wp-link);
+}
+html body.has-wallpaper .settings-section-title {
+  color: var(--wp-link);
+  border-bottom-color: var(--wp-border);
+}
+/* タブ列・フィルタ列の下線も壁紙上で見える明るさに */
+html body.has-wallpaper .home-tabs,
+html body.has-wallpaper .lib-tabs,
+html body.has-wallpaper .settings-tabs,
+html body.has-wallpaper .channel-tabs-bar,
+html body.has-wallpaper .filter-bar {
+  border-bottom-color: var(--wp-border);
+}

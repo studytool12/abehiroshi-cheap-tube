@@ -157,6 +157,8 @@ async def chat_relay_post(request: Request):
     同時に中継で投稿すると 429 になることがある。その場合は
     フロントが既存の案内を出し、少し待って再送すれば通る）。
     """
+    # Content-Length が無い（chunked 等）場合でも上限を効かせるため、
+    # 実バイト数でも判定する（ヘッダーだけだと素通りできた）。
     try:
         if int(request.headers.get("content-length") or 0) > _RELAY_BODY_LIMIT:
             return JSONResponse(
@@ -165,7 +167,17 @@ async def chat_relay_post(request: Request):
     except ValueError:
         pass
     try:
-        data = await request.json()
+        raw_body = await request.body()
+    except Exception:
+        raw_body = b""
+    if len(raw_body) > _RELAY_BODY_LIMIT:
+        return JSONResponse(
+            {"ok": False, "error": "invalid_request"},
+            status_code=413, headers=_NO_STORE)
+    try:
+        import json as _json
+
+        data = _json.loads(raw_body) if raw_body else None
     except Exception:
         data = None
     if not isinstance(data, dict):
