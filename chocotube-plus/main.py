@@ -47,10 +47,10 @@ _ACCESS_ALLOW_PREFIX = ("/static/",)
 def _access_restricted_response(request, client_ip=None):
     """IPブロック／非公開時の制限画面を返す。
 
-    見た目は学校フィルタのブロック画面らしい古典的な構成（白背景、左上の
-    ロゴ文字、太い紺色の罫線、青い枠のラベル箱が並ぶ表）に寄せるが、
-    ロゴ・会社名は実在の商標素材を使わず、文字表記も変えた自前の
-    HTML/CSSだけで描画する。外部画像は使わない。
+    見た目は学校フィルタのブロック画面らしい古典的な構成（白背景、青い
+    明朝体の見出し、小さい禁止アイコン、紺色の罫線、青い枠のラベル箱が
+    並ぶ表）に寄せるが、会社名は実在の商標素材を使わず、文字表記も
+    変えた自前のHTML/CSS/SVGだけで描画する。外部画像は使わない。
     """
     from html import escape
 
@@ -75,63 +75,52 @@ def _access_restricted_response(request, client_ip=None):
   body {{
     margin: 0;
     background: #ffffff;
-    color: #000000;
-    font-family: "MS PGothic", "ＭＳ Ｐゴシック", "Hiragino Kaku Gothic ProN",
-      "Yu Gothic", "游ゴシック", Meiryo, sans-serif;
-    font-size: 16px;
-    line-height: 1.55;
+    color: #111111;
+    font-family: "Hiragino Mincho ProN", "Hiragino Mincho Pro",
+      "Yu Mincho", "YuMincho", "MS PMincho", "ＭＳ Ｐ明朝", serif;
+    font-size: 17px;
+    line-height: 1.65;
   }}
-  .page {{ padding: 7px 10px 24px 12px; }}
-  .logo {{
-    display: inline-block;
-    color: #000000;
-    font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
-    font-size: 37px;
-    font-weight: 900;
-    letter-spacing: -2.5px;
-    line-height: 1.05;
-    transform: scale(0.94, 1.14);
-    transform-origin: left top;
+  .page {{ padding: 18px 14px 28px; }}
+  h1 {{
+    margin: 0 0 9px 48px;
+    color: #173a7a;
+    font-size: 20px;
+    font-weight: 700;
+    line-height: 1.45;
+    letter-spacing: 0.01em;
   }}
-  .logo .i-first {{ position: relative; }}
-  .logo .i-first::before {{
-    content: "";
-    position: absolute;
-    left: 50%;
-    top: 0.04em;
-    width: 0.15em;
-    height: 0.15em;
-    margin-left: -0.075em;
-    border-radius: 1px;
-    background: #009944;
+  .message {{
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    column-gap: 10px;
+    align-items: start;
   }}
-  .logo .reg {{
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 11px;
-    font-weight: normal;
-    letter-spacing: 0;
-    vertical-align: super;
-    margin-left: 3px;
+  .block-icon {{
+    width: 38px;
+    height: 28px;
+    margin-top: 3px;
   }}
+  .message p {{ margin: 0; }}
   .rule {{
     border: none;
-    border-top: 3.5px solid #1b2a8f;
-    margin: 13px 0 0;
+    border-top: 4px solid #1b2a8f;
+    margin: 18px 0 0;
   }}
-  .message {{ margin: 24px 0 34px; }}
-  .message p {{ margin: 0; }}
   table {{
     border-collapse: separate;
     border-spacing: 0 4px;
     font-size: 15px;
-    margin-bottom: 16px;
+    line-height: 1.45;
+    margin-top: 52px;
   }}
   th {{
     width: 150px;
     height: 34px;
     padding: 4px 8px;
-    border: 1.5px solid #2e4a9e;
-    background: #ffffff;
+    border: 1px solid #244a8f;
+    background: #f7f9fc;
+    color: #173a7a;
     font-weight: normal;
     text-align: center;
     vertical-align: middle;
@@ -142,57 +131,71 @@ def _access_restricted_response(request, client_ip=None):
     vertical-align: middle;
     overflow-wrap: anywhere;
   }}
-  .toggle-row {{ margin: 15px 0 16px 2px; }}
-  .toggle-btn {{
-    width: 72px;
-    height: 32px;
-    padding: 0;
-    border: 1px solid #8a8a8a;
-    border-radius: 3px;
-    background: linear-gradient(to bottom, #fdfdfd 0%, #f0f0f0 45%, #e2e2e2 100%);
-    color: #000000;
-    font-family: inherit;
-    font-size: 14px;
-    cursor: pointer;
+  .value-line {{
+    display: inline-block;
+    min-height: 1.45em;
+    padding: 0 3px 2px 0;
+    border-bottom: 1px solid #244a8f;
   }}
-  .toggle-btn:active {{ background: #dddddd; }}
+  .value-url {{ min-width: 190px; }}
+  .value-reason {{ min-width: 92px; }}
+  .value-ip {{ min-width: 136px; }}
+  .value-user {{ min-width: 232px; }}
+  .rule-thin {{
+    border-top-width: 1.5px;
+    margin-top: 34px;
+  }}
   .footer {{
-    margin-top: 17px;
+    margin-top: 14px;
+    font-family: "Courier New", Courier, "Hiragino Mincho ProN",
+      "Yu Mincho", "MS PMincho", serif;
     font-size: 14px;
-    line-height: 1.55;
+    line-height: 1.65;
   }}
   @media (max-width: 560px) {{
-    .logo {{ font-size: 30px; }}
-    th {{ width: 128px; padding: 4px 6px; }}
-    td {{ padding: 4px 4px 4px 7px; }}
+    body {{ font-size: 16px; }}
+    .page {{ padding: 14px 10px 24px; }}
+    h1 {{ margin-left: 44px; font-size: 18px; }}
+    .message {{ grid-template-columns: 34px minmax(0, 1fr); column-gap: 8px; }}
+    .block-icon {{ width: 34px; height: 25px; }}
+    table {{ margin-top: 38px; font-size: 14px; }}
+    th {{ width: 126px; padding: 4px 5px; }}
+    td {{ padding: 4px 3px 4px 7px; }}
+    .value-url {{ min-width: 150px; }}
+    .value-user {{ min-width: 170px; }}
   }}
 </style>
 </head>
 <body>
   <main class="page">
-    <div class="logo" aria-label="ifi1ter"><span class="i-first">ı</span>fi1ter.<span class="reg">®</span></div>
-    <hr class="rule" />
+    <h1>このWebサイトへのアクセスが禁止されています。</h1>
 
     <div class="message">
-      <p>このWebサイトへのアクセスが禁止されています。<br />
-      このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。<br />
+      <svg class="block-icon" viewBox="0 0 38 28" role="img" aria-label="アクセス禁止">
+        <rect x="1" y="1" width="36" height="26" rx="2" fill="#ffffff" stroke="#777777" stroke-width="1.4" />
+        <path d="M1 8 H37" stroke="#9a9a9a" stroke-width="1" />
+        <circle cx="5" cy="4.5" r="1.5" fill="#d94b4b" />
+        <circle cx="10" cy="4.5" r="1.5" fill="#e0a83c" />
+        <circle cx="15" cy="4.5" r="1.5" fill="#63a35c" />
+        <circle cx="19" cy="17.5" r="7" fill="none" stroke="#d40000" stroke-width="2.4" />
+        <path d="M14 12.5 L24 22.5" stroke="#d40000" stroke-width="2.4" stroke-linecap="round" />
+      </svg>
+      <p>このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。<br />
       もしどうしても見（み）たい場合（ばあい）は、先生（せんせい）に伝（つた）えましょう。</p>
     </div>
 
+    <hr class="rule" />
+
     <table id="blockDetails">
       <tbody>
-        <tr><th scope="row">URL</th><td id="blockedUrl">https://example.com/</td></tr>
-        <tr><th scope="row">ブロック理由</th><td>動画配信</td></tr>
-        <tr><th scope="row">IPアドレス</th><td>{display_ip}</td></tr>
-        <tr><th scope="row">認証ユーザー名</th><td>ゲストユーザー（GIGA端末）</td></tr>
+        <tr><th scope="row">URL</th><td><span class="value-line value-url" id="blockedUrl">https://example.com/</span></td></tr>
+        <tr><th scope="row">ブロック理由</th><td><span class="value-line value-reason">動画配信</span></td></tr>
+        <tr><th scope="row">IPアドレス</th><td><span class="value-line value-ip">{display_ip}</span></td></tr>
+        <tr><th scope="row">認証ユーザー名</th><td><span class="value-line value-user">ゲストユーザー（GIGA端末）</span></td></tr>
       </tbody>
     </table>
 
-    <hr class="rule" />
-    <div class="toggle-row">
-      <button type="button" class="toggle-btn" id="toggleDetails">表示</button>
-    </div>
-    <hr class="rule" />
+    <hr class="rule rule-thin" />
 
     <footer class="footer">
       <div>ifi1ter / © 1999 degital qrts Inc.</div>
@@ -212,10 +215,6 @@ def _access_restricted_response(request, client_ip=None):
       document.getElementById('blockedDateTime').textContent =
         now.getFullYear() + '/' + pad(now.getMonth() + 1) + '/' + pad(now.getDate()) +
         ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
-      var details = document.getElementById('blockDetails');
-      document.getElementById('toggleDetails').addEventListener('click', function () {{
-        details.style.display = details.style.display === 'none' ? '' : 'none';
-      }});
     }})();
   </script>
 </body>

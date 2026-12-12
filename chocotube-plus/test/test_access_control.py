@@ -198,8 +198,9 @@ async def middleware_cases():
           and "DateTime:" in body and "getFullYear" in body)
     check("ブロック画面は外部画像を使わない",
           "<img" not in body and "src=\"http" not in body)
-    check("ブロック画面はロゴ文字と表示ボタンを含む",
-          "ifi1ter" in body and ">表示</button>" in body)
+    check("ブロック画面は明朝体と禁止アイコンを使い、表示ボタンは含まない",
+          "Hiragino Mincho ProN" in body and "block-icon" in body
+          and ">表示</button>" not in body)
 
 
 def normalize_cases():
