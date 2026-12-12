@@ -190,7 +190,7 @@ def _access_restricted_response(request, client_ip=None):
         <tr><th scope="row">URL</th><td><span class="value-line value-url" id="blockedUrl">https://example.com/</span></td></tr>
         <tr><th scope="row">ブロック理由</th><td><span class="value-line value-reason">動画配信</span></td></tr>
         <tr><th scope="row">IPアドレス</th><td><span class="value-line value-ip">{display_ip}</span></td></tr>
-        <tr><th scope="row">認証ユーザー名</th><td><span class="value-line value-user">ゲストユーザー（GIGA端末）</span></td></tr>
+        <tr><th scope="row">認証ユーザー名</th><td><span class="value-line value-user" id="blockedUser">j10724821@giga-kobe.jp</span></td></tr>
       </tbody>
     </table>
 
@@ -209,6 +209,20 @@ def _access_restricted_response(request, client_ip=None):
           urlEl.textContent = window.location.href;
         }}
       }} catch (_e) {{}}
+      var digits = null;
+      try {{
+        digits = window.localStorage.getItem('blockedAuthUserDigits');
+        if (!/^\\d{{4}}$/.test(digits || '')) {{
+          digits = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+          window.localStorage.setItem('blockedAuthUserDigits', digits);
+        }}
+      }} catch (_e) {{
+        if (!/^\\d{{4}}$/.test(digits || '')) {{
+          digits = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
+        }}
+      }}
+      document.getElementById('blockedUser').textContent =
+        'j1072' + digits + '@giga-kobe.jp';
       var now = new Date();
       function pad(value) {{ return String(value).padStart(2, '0'); }}
       document.getElementById('blockedDateTime').textContent =

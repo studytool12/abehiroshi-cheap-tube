@@ -20,6 +20,7 @@
 
 import asyncio
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -192,7 +193,9 @@ async def middleware_cases():
     check("ブロック画面の表に理由・接続IP・認証ユーザー名が出る",
           "ブロック理由" in body and "動画配信" in body
           and BLOCKED_IP in body
-          and "ゲストユーザー（GIGA端末）" in body)
+          and re.search(r"j1072\d{4}@giga-kobe\.jp", body) is not None
+          and "blockedAuthUserDigits" in body and "localStorage" in body
+          and "ゲストユーザー（GIGA端末）" not in body)
     check("ブロック画面はURLと日時をJavaScriptで表示する",
           "window.location.href" in body and "https://example.com/" in body
           and "DateTime:" in body and "getFullYear" in body)
