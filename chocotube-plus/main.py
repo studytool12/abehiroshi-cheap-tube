@@ -76,84 +76,101 @@ def _access_restricted_response(request, client_ip=None):
     margin: 0;
     background: #ffffff;
     color: #000000;
-    font-family: "MS PGothic", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
-    font-size: 15px;
-    line-height: 1.6;
+    font-family: "MS PGothic", "ＭＳ Ｐゴシック", "Hiragino Kaku Gothic ProN",
+      "Yu Gothic", "游ゴシック", Meiryo, sans-serif;
+    font-size: 16px;
+    line-height: 1.55;
   }}
-  .page {{ padding: 8px 10px 24px; }}
+  .page {{ padding: 7px 10px 24px 12px; }}
   .logo {{
     display: inline-block;
     color: #000000;
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 34px;
+    font-family: "Arial Black", "Helvetica Neue", Arial, sans-serif;
+    font-size: 37px;
     font-weight: 900;
-    letter-spacing: -1px;
-    line-height: 1.1;
+    letter-spacing: -2.5px;
+    line-height: 1.05;
+    transform: scale(0.94, 1.14);
+    transform-origin: left top;
   }}
   .logo .i-first {{ position: relative; }}
   .logo .i-first::before {{
     content: "";
     position: absolute;
     left: 50%;
-    top: 0.08em;
-    width: 0.16em;
-    height: 0.16em;
-    margin-left: -0.08em;
-    border-radius: 50%;
+    top: 0.04em;
+    width: 0.15em;
+    height: 0.15em;
+    margin-left: -0.075em;
+    border-radius: 1px;
     background: #009944;
+  }}
+  .logo .reg {{
+    font-family: Arial, Helvetica, sans-serif;
+    font-size: 11px;
+    font-weight: normal;
+    letter-spacing: 0;
+    vertical-align: super;
+    margin-left: 3px;
   }}
   .rule {{
     border: none;
-    border-top: 3px solid #1b2a8f;
-    margin: 10px 0 18px;
+    border-top: 3.5px solid #1b2a8f;
+    margin: 13px 0 0;
   }}
-  .message {{ margin: 0 0 26px; }}
+  .message {{ margin: 24px 0 34px; }}
   .message p {{ margin: 0; }}
   table {{
     border-collapse: separate;
-    border-spacing: 0 7px;
+    border-spacing: 0 4px;
     font-size: 15px;
+    margin-bottom: 16px;
   }}
   th {{
-    width: 190px;
-    padding: 3px 10px;
+    width: 150px;
+    height: 34px;
+    padding: 4px 8px;
     border: 1.5px solid #2e4a9e;
     background: #ffffff;
     font-weight: normal;
     text-align: center;
+    vertical-align: middle;
     white-space: nowrap;
   }}
   td {{
-    padding: 3px 14px;
+    padding: 4px 6px 4px 9px;
     vertical-align: middle;
     overflow-wrap: anywhere;
   }}
-  .toggle-row {{ margin: 2px 0 4px; }}
+  .toggle-row {{ margin: 15px 0 16px 2px; }}
   .toggle-btn {{
-    padding: 3px 18px;
-    border: 1px solid #767676;
-    border-radius: 2px;
-    background: #efefef;
+    width: 72px;
+    height: 32px;
+    padding: 0;
+    border: 1px solid #8a8a8a;
+    border-radius: 3px;
+    background: linear-gradient(to bottom, #fdfdfd 0%, #f0f0f0 45%, #e2e2e2 100%);
     color: #000000;
     font-family: inherit;
     font-size: 14px;
     cursor: pointer;
   }}
-  .toggle-btn:active {{ background: #e0e0e0; }}
+  .toggle-btn:active {{ background: #dddddd; }}
   .footer {{
-    font-size: 13px;
-    line-height: 1.7;
+    margin-top: 17px;
+    font-size: 14px;
+    line-height: 1.55;
   }}
   @media (max-width: 560px) {{
-    .logo {{ font-size: 28px; }}
-    th {{ width: 128px; padding: 3px 6px; }}
-    td {{ padding: 3px 8px; }}
+    .logo {{ font-size: 30px; }}
+    th {{ width: 128px; padding: 4px 6px; }}
+    td {{ padding: 4px 4px 4px 7px; }}
   }}
 </style>
 </head>
 <body>
   <main class="page">
-    <div class="logo" aria-label="ifi1ter"><span class="i-first">ı</span>fi1ter.</div>
+    <div class="logo" aria-label="ifi1ter"><span class="i-first">ı</span>fi1ter.<span class="reg">®</span></div>
     <hr class="rule" />
 
     <div class="message">
