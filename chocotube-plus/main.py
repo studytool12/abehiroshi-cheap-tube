@@ -47,10 +47,10 @@ _ACCESS_ALLOW_PREFIX = ("/static/",)
 def _access_restricted_response(request, client_ip=None):
     """IPブロック／非公開時の制限画面を返す。
 
-    見た目は学校フィルタのブロック画面らしい古典的な構成（白背景、赤い
-    禁止マーク、枠付きメッセージ、項目名列が色付きの表）に寄せるが、
+    見た目は学校フィルタのブロック画面らしい古典的な構成（白背景、左上の
+    ロゴ文字、太い紺色の罫線、青い枠のラベル箱が並ぶ表）に寄せるが、
     ロゴ・会社名は実在の商標素材を使わず、文字表記も変えた自前の
-    HTML/CSS とインラインSVGだけで描画する。外部画像は使わない。
+    HTML/CSSだけで描画する。外部画像は使わない。
     """
     from html import escape
 
@@ -75,119 +75,94 @@ def _access_restricted_response(request, client_ip=None):
   body {{
     margin: 0;
     background: #ffffff;
-    color: #333333;
-    font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, Arial, sans-serif;
+    color: #000000;
+    font-family: "MS PGothic", "Hiragino Kaku Gothic ProN", "Yu Gothic", Meiryo, sans-serif;
     font-size: 15px;
-    line-height: 1.7;
+    line-height: 1.6;
   }}
-  .page {{
-    width: min(760px, calc(100% - 32px));
-    margin: 44px auto 36px;
-  }}
-  .brand {{
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    padding-bottom: 14px;
-    border-bottom: 3px solid #d71920;
-  }}
-  .prohibition {{
-    flex: 0 0 auto;
-    width: 58px;
-    height: 58px;
-  }}
+  .page {{ padding: 8px 10px 24px; }}
   .logo {{
-    color: #164e7e;
+    display: inline-block;
+    color: #000000;
     font-family: Arial, Helvetica, sans-serif;
-    font-size: 38px;
-    font-weight: 700;
-    font-style: italic;
-    letter-spacing: -1.5px;
-    line-height: 1;
+    font-size: 34px;
+    font-weight: 900;
+    letter-spacing: -1px;
+    line-height: 1.1;
   }}
-  .logo .one {{ color: #d71920; }}
-  .company {{
-    margin-top: 5px;
-    color: #666666;
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 13px;
-    letter-spacing: .04em;
+  .logo .i-first {{ position: relative; }}
+  .logo .i-first::before {{
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 0.08em;
+    width: 0.16em;
+    height: 0.16em;
+    margin-left: -0.08em;
+    border-radius: 50%;
+    background: #009944;
   }}
-  .message {{
-    margin-top: 26px;
-    padding: 22px 24px;
-    border: 1px solid #aebfcd;
-    background: #f7fafc;
+  .rule {{
+    border: none;
+    border-top: 3px solid #1b2a8f;
+    margin: 10px 0 18px;
   }}
-  .message h1 {{
-    margin: 0 0 14px;
-    color: #c8000a;
-    font-size: 21px;
-    line-height: 1.45;
-  }}
+  .message {{ margin: 0 0 26px; }}
   .message p {{ margin: 0; }}
   table {{
-    width: 100%;
-    margin-top: 22px;
-    border-collapse: collapse;
-    table-layout: fixed;
-    font-size: 14px;
-  }}
-  th, td {{
-    padding: 10px 12px;
-    border: 1px solid #9fb3c8;
-    vertical-align: top;
-    overflow-wrap: anywhere;
+    border-collapse: separate;
+    border-spacing: 0 7px;
+    font-size: 15px;
   }}
   th {{
-    width: 180px;
-    background: #dbe7f3;
-    color: #173f5f;
-    font-weight: 700;
-    text-align: left;
-  }}
-  td {{ background: #ffffff; }}
-  .footer {{
-    margin-top: 30px;
-    padding-top: 14px;
-    border-top: 1px solid #c9d4df;
-    color: #666666;
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 12px;
+    width: 190px;
+    padding: 3px 10px;
+    border: 1.5px solid #2e4a9e;
+    background: #ffffff;
+    font-weight: normal;
     text-align: center;
+    white-space: nowrap;
   }}
-  .footer .datetime {{ margin-top: 4px; }}
+  td {{
+    padding: 3px 14px;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+  }}
+  .toggle-row {{ margin: 2px 0 4px; }}
+  .toggle-btn {{
+    padding: 3px 18px;
+    border: 1px solid #767676;
+    border-radius: 2px;
+    background: #efefef;
+    color: #000000;
+    font-family: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }}
+  .toggle-btn:active {{ background: #e0e0e0; }}
+  .footer {{
+    font-size: 13px;
+    line-height: 1.7;
+  }}
   @media (max-width: 560px) {{
-    .page {{ margin-top: 24px; }}
-    .prohibition {{ width: 46px; height: 46px; }}
-    .logo {{ font-size: 30px; }}
-    .message {{ padding: 18px; }}
-    .message h1 {{ font-size: 18px; }}
-    th {{ width: 118px; }}
-    th, td {{ padding: 9px; }}
+    .logo {{ font-size: 28px; }}
+    th {{ width: 128px; padding: 3px 6px; }}
+    td {{ padding: 3px 8px; }}
   }}
 </style>
 </head>
 <body>
   <main class="page">
-    <header class="brand" aria-label="ifi1ter">
-      <svg class="prohibition" viewBox="0 0 100 100" role="img" aria-label="禁止マーク" xmlns="http://www.w3.org/2000/svg">
-        <circle cx="50" cy="50" r="42" fill="#ffffff" stroke="#d71920" stroke-width="11" />
-        <line x1="21" y1="79" x2="79" y2="21" stroke="#d71920" stroke-width="11" stroke-linecap="round" />
-      </svg>
-      <div>
-        <div class="logo">ifi<span class="one">1</span>ter</div>
-        <div class="company">degital qrts</div>
-      </div>
-    </header>
+    <div class="logo" aria-label="ifi1ter"><span class="i-first">ı</span>fi1ter.</div>
+    <hr class="rule" />
 
-    <section class="message">
-      <h1>このWebサイトへのアクセスが禁止されています。</h1>
-      <p>このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。<br />
+    <div class="message">
+      <p>このWebサイトへのアクセスが禁止されています。<br />
+      このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。<br />
       もしどうしても見（み）たい場合（ばあい）は、先生（せんせい）に伝（つた）えましょう。</p>
-    </section>
+    </div>
 
-    <table>
+    <table id="blockDetails">
       <tbody>
         <tr><th scope="row">URL</th><td id="blockedUrl">https://example.com/</td></tr>
         <tr><th scope="row">ブロック理由</th><td>動画配信</td></tr>
@@ -196,9 +171,15 @@ def _access_restricted_response(request, client_ip=None):
       </tbody>
     </table>
 
+    <hr class="rule" />
+    <div class="toggle-row">
+      <button type="button" class="toggle-btn" id="toggleDetails">表示</button>
+    </div>
+    <hr class="rule" />
+
     <footer class="footer">
       <div>ifi1ter / © 1999 degital qrts Inc.</div>
-      <div class="datetime">DateTime: <span id="blockedDateTime"></span></div>
+      <div>DateTime: <span id="blockedDateTime"></span></div>
     </footer>
   </main>
   <script>
@@ -214,6 +195,10 @@ def _access_restricted_response(request, client_ip=None):
       document.getElementById('blockedDateTime').textContent =
         now.getFullYear() + '/' + pad(now.getMonth() + 1) + '/' + pad(now.getDate()) +
         ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+      var details = document.getElementById('blockDetails');
+      document.getElementById('toggleDetails').addEventListener('click', function () {{
+        details.style.display = details.style.display === 'none' ? '' : 'none';
+      }});
     }})();
   </script>
 </body>
