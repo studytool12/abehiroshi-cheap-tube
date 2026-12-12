@@ -292,6 +292,103 @@ async def api_owner_site_config(request: Request):
     }
 
 
+# ---- アクセス制限（v1.51・owner 専用） ----
+# IPブロックリストと公開／非公開の切替、個人アカウント例外の設定。
+# 正は Worker KV の site_config で、ここは検証して中継するだけ。
+# ブロック対象IPの平文はこの owner 専用経路でだけ扱い、公開の
+# /api/site-settings にはハッシュだけが載る（core.py 参照）。
+
+def _access_control_worker_error(status: int, result: dict, fallback: str):
+    if status == 404 and result.get("error") == "not_found":
+        return JSONResponse(
+            {"ok": False, "message": "アクセス制限はまだ準備中です（認証サーバーの対応待ち）"},
+            status_code=503,
+        )
+    if status == 400:
+        return JSONResponse(
+            {"ok": False, "message": result.get("error") or "設定が正しくありません"},
+            status_code=400,
+        )
+    if status == 502:
+        return JSONResponse({"ok": False, "message": "認証サーバーに接続できませんでした"}, status_code=502)
+    return JSONResponse({"ok": False, "message": fallback}, status_code=status)
+
+
+@router.get("/api/owner/access-control")
+async def api_owner_access_control(request: Request):
+    """現在の公開状態・ブロック中IP一覧・個人アカウント例外を返す。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    status, result = await _worker_get("/api/owner/access-control", {"token": token})
+    if status != 200 or not result.get("ok"):
+        return _access_control_worker_error(status, result, "アクセス制限の読み込みに失敗しました")
+    return {
+        "ok": True,
+        "site_public": result.get("site_public") is not False,
+        "blocked_ips": result.get("blocked_ips") or [],
+        "ip_block_personal_exempt": result.get("ip_block_personal_exempt") is True,
+    }
+
+
+@router.post("/api/owner/access-control")
+async def api_owner_access_control_update(request: Request):
+    """公開／非公開の切替、IPブロックの追加・解除、個人アカウント例外の切替。
+    変更した項目だけを送る。自動で誰かをブロックする挙動はなく、手動のみ。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    payload: dict = {"token": token}
+    if "site_public" in data:
+        if not isinstance(data["site_public"], bool):
+            return JSONResponse({"ok": False, "message": "公開状態の設定が正しくありません"}, status_code=400)
+        payload["site_public"] = data["site_public"]
+    if "ip_block_personal_exempt" in data:
+        if not isinstance(data["ip_block_personal_exempt"], bool):
+            return JSONResponse({"ok": False, "message": "個人アカウント例外の設定が正しくありません"}, status_code=400)
+        payload["ip_block_personal_exempt"] = data["ip_block_personal_exempt"]
+    if "add_blocked_ip" in data:
+        add = data["add_blocked_ip"]
+        if not isinstance(add, dict):
+            return JSONResponse({"ok": False, "message": "IPアドレスが正しくありません"}, status_code=400)
+        normalized = core.normalize_block_target(add.get("ip"))
+        if normalized is None:
+            return JSONResponse(
+                {"ok": False, "message": "IPアドレス／範囲の形式が正しくありません（例：203.0.113.10、203.0.113.0/24、203.0.113.）"},
+                status_code=400,
+            )
+        note = add.get("note") or ""
+        if not isinstance(note, str) or len(note) > 100:
+            return JSONResponse({"ok": False, "message": "メモは100文字までで入力してください"}, status_code=400)
+        payload["add_blocked_ip"] = {"ip": normalized, "note": note.strip()}
+    if "remove_blocked_ip" in data:
+        normalized = core.normalize_block_target(data.get("remove_blocked_ip"))
+        if normalized is None:
+            return JSONResponse({"ok": False, "message": "IPアドレス／範囲の形式が正しくありません"}, status_code=400)
+        payload["remove_blocked_ip"] = normalized
+    if len(payload) == 1:
+        return JSONResponse({"ok": False, "message": "変更する項目がありません"}, status_code=400)
+    status, result = await _worker_post("/api/owner/access-control", payload)
+    if status != 200 or not result.get("ok"):
+        return _access_control_worker_error(status, result, "アクセス制限の変更に失敗しました")
+    # 変更をこのプロセスへすぐ反映させる（60秒キャッシュの待ちをなくす）。
+    _reset_site_settings_cache()
+    return {
+        "ok": True,
+        "site_public": result.get("site_public") is not False,
+        "blocked_ips": result.get("blocked_ips") or [],
+        "ip_block_personal_exempt": result.get("ip_block_personal_exempt") is True,
+    }
+
+
 @router.get("/api/owner/stats")
 async def api_owner_stats(request: Request):
     if not await is_owner(request):
@@ -765,4 +862,7 @@ async def api_site_settings(request: Request):
         "search_priority": settings.get("search_priority") or ["self", "worker"],
         "emergency": settings.get("emergency") is True,
         "ttl": settings.get("ttl") or {"videoinfo_hours": 24, "search_hours": 1, "thumb_max_age": 86400},
+        # v1.51: 公開状態だけは公開情報として返す。ブロック対象IP（平文も
+        # ハッシュも）はここには出さない。
+        "site_public": settings.get("site_public") is not False,
     }

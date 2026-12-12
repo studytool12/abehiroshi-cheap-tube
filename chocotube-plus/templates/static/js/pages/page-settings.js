@@ -1294,6 +1294,171 @@ function initOwnerPanel() {
     setWallpaper(null);
   });
 
+  /* アクセス制限（v1.51・owner 専用）。
+   * 公開／非公開の切替、IPブロックの追加・解除、個人アカウント例外。
+   * データは Worker の KV にあり、ここは /api/owner/access-control の
+   * 中継を叩くだけ。IPをブロックするときは、学校などの共有IPでは
+   * 同じIPの全員がブロックされる旨を必ず確認ダイアログで警告する。 */
+  const acPublicStateEl = document.getElementById('ownerSitePublicState');
+  const acPublicToggleBtn = document.getElementById('ownerSitePublicToggleBtn');
+  const acPublicMessageEl = document.getElementById('ownerSitePublicMessage');
+  const acRefreshBtn = document.getElementById('ownerAccessRefreshBtn');
+  const acBlockIpInput = document.getElementById('ownerBlockIpInput');
+  const acBlockIpNoteInput = document.getElementById('ownerBlockIpNoteInput');
+  const acBlockIpAddBtn = document.getElementById('ownerBlockIpAddBtn');
+  const acBlockedListEl = document.getElementById('ownerBlockedIpList');
+  const acBlockIpMessageEl = document.getElementById('ownerBlockIpMessage');
+  const acExemptEnabled = document.getElementById('ownerIpExemptEnabled');
+  const acExemptSaveBtn = document.getElementById('ownerIpExemptSaveBtn');
+  const acExemptMessageEl = document.getElementById('ownerIpExemptMessage');
+  const showAcPublicMessage = (text) => { if (acPublicMessageEl) acPublicMessageEl.textContent = text; };
+  const showAcBlockMessage = (text) => { if (acBlockIpMessageEl) acBlockIpMessageEl.textContent = text; };
+  const showAcExemptMessage = (text) => { if (acExemptMessageEl) acExemptMessageEl.textContent = text; };
+  let acState = null; // { site_public, blocked_ips, ip_block_personal_exempt }
+
+  async function postAccessControl(payload) {
+    const res = await fetch('/api/owner/access-control', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) throw new Error(data.message || '失敗しました');
+    return data;
+  }
+
+  function renderAccessControl() {
+    if (!acState) return;
+    const isPublic = acState.site_public !== false;
+    if (acPublicStateEl) {
+      acPublicStateEl.textContent = isPublic
+        ? '今の状態：公開中（通常通り閲覧できます）'
+        : '今の状態：非公開中（owner 以外は閲覧できません）';
+    }
+    if (acPublicToggleBtn) {
+      acPublicToggleBtn.textContent = isPublic ? '非公開にする' : '公開に戻す';
+    }
+    if (acExemptEnabled) acExemptEnabled.checked = acState.ip_block_personal_exempt === true;
+    if (!acBlockedListEl) return;
+    acBlockedListEl.textContent = '';
+    const list = Array.isArray(acState.blocked_ips) ? acState.blocked_ips : [];
+    if (!list.length) {
+      const empty = document.createElement('div');
+      empty.className = 'settings-row-desc';
+      empty.textContent = 'ブロック中のIP・範囲はありません';
+      acBlockedListEl.appendChild(empty);
+      return;
+    }
+    list.forEach((entry) => {
+      const row = document.createElement('div');
+      row.className = 'wallpaper-custom-row';
+      const label = document.createElement('span');
+      label.className = 'settings-row-desc';
+      const added = entry.added_at ? formatUserDate(entry.added_at) : '';
+      label.textContent = entry.ip
+        + (entry.ip.includes('/') ? '（範囲）' : '')
+        + (entry.note ? `（${entry.note}）` : '')
+        + (added ? `／追加：${added}` : '');
+      row.appendChild(label);
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+      removeBtn.textContent = '解除する';
+      removeBtn.addEventListener('click', async () => {
+        if (!window.confirm(`${entry.ip} のブロックを解除します。よろしいですか？`)) return;
+        removeBtn.disabled = true;
+        try {
+          acState = await postAccessControl({ remove_blocked_ip: entry.ip });
+          renderAccessControl();
+          showAcBlockMessage(`${entry.ip} のブロックを解除しました`);
+        } catch (e) { showAcBlockMessage(e.message); } finally { removeBtn.disabled = false; }
+      });
+      row.appendChild(removeBtn);
+      acBlockedListEl.appendChild(row);
+    });
+  }
+
+  async function loadAccessControl() {
+    if (!acPublicStateEl && !acBlockedListEl) return;
+    try {
+      const res = await fetch('/api/owner/access-control', { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        showAcPublicMessage(data.message || 'アクセス制限の読み込みに失敗しました');
+        return;
+      }
+      acState = data;
+      renderAccessControl();
+    } catch (_e) {
+      showAcPublicMessage('認証サーバーに接続できませんでした');
+    }
+  }
+
+  /* IPブロックの追加。共有IPの警告を必ず出してから実行する。
+   * extraWarning にはユーザー一覧からの導線で数えた同IPの他ユーザー数
+   * などの追加文を渡す。 */
+  async function blockIpWithConfirm(ip, note, extraWarning) {
+    const isRange = ip.includes('/') || ip.endsWith('.');
+    const warning = `${ip} をブロックします。\n\n`
+      + '注意：このIPは共有IP（学校など）の可能性があり、その場合は同じIPの全員がブロックされて見られなくなります。\n'
+      + (isRange ? 'これは範囲指定です。範囲内のすべてのIPアドレスがブロックされます。\n' : '')
+      + (extraWarning ? extraWarning + '\n' : '')
+      + '特定の個人だけを切りたい場合は、ユーザー管理でその人を「停止する」のが本筋です。\n\n'
+      + '本当にブロックしますか？';
+    if (!window.confirm(warning)) return false;
+    acState = await postAccessControl({ add_blocked_ip: { ip, note: note || '' } });
+    renderAccessControl();
+    return true;
+  }
+
+  if (acRefreshBtn) acRefreshBtn.addEventListener('click', loadAccessControl);
+  if (acPublicToggleBtn) {
+    acPublicToggleBtn.addEventListener('click', async () => {
+      if (!acState) { await loadAccessControl(); if (!acState) return; }
+      const nextPublic = acState.site_public === false;
+      const confirmText = nextPublic
+        ? 'サイトを公開に戻します。全員が通常通り閲覧できるようになります。よろしいですか？'
+        : 'サイトを非公開にします。owner 以外は閲覧できなくなります（ログイン画面には到達できます）。よろしいですか？';
+      if (!window.confirm(confirmText)) return;
+      acPublicToggleBtn.disabled = true;
+      try {
+        acState = await postAccessControl({ site_public: nextPublic });
+        renderAccessControl();
+        showAcPublicMessage(nextPublic ? '公開に戻しました' : '非公開にしました（owner だけ閲覧できます）');
+      } catch (e) { showAcPublicMessage(e.message); } finally { acPublicToggleBtn.disabled = false; }
+    });
+  }
+  if (acBlockIpAddBtn) {
+    acBlockIpAddBtn.addEventListener('click', async () => {
+      const ip = (acBlockIpInput && acBlockIpInput.value || '').trim();
+      if (!ip) { showAcBlockMessage('IPアドレス／範囲を入力してください'); return; }
+      const note = (acBlockIpNoteInput && acBlockIpNoteInput.value || '').trim();
+      acBlockIpAddBtn.disabled = true;
+      try {
+        if (await blockIpWithConfirm(ip, note, '')) {
+          if (acBlockIpInput) acBlockIpInput.value = '';
+          if (acBlockIpNoteInput) acBlockIpNoteInput.value = '';
+          showAcBlockMessage(`${ip} をブロックしました`);
+        }
+      } catch (e) { showAcBlockMessage(e.message); } finally { acBlockIpAddBtn.disabled = false; }
+    });
+  }
+  if (acExemptSaveBtn) {
+    acExemptSaveBtn.addEventListener('click', async () => {
+      acExemptSaveBtn.disabled = true;
+      try {
+        acState = await postAccessControl({
+          ip_block_personal_exempt: !!(acExemptEnabled && acExemptEnabled.checked),
+        });
+        renderAccessControl();
+        showAcExemptMessage(acState.ip_block_personal_exempt
+          ? '個人アカウント例外をオンにしました（ブロック中のIPでも個人ログイン済みの人は閲覧できます）'
+          : '個人アカウント例外をオフにしました（ブロック中のIPからは個人アカウントでも閲覧できません）');
+      } catch (e) { showAcExemptMessage(e.message); } finally { acExemptSaveBtn.disabled = false; }
+    });
+  }
+
   /* ユーザー管理（v1.78・owner 専用）。
    * 個人ユーザーの一覧・作成・レベル変更・停止・個別ログアウト・
    * パスワード再発行。データは Worker の KV にあり、ここは
@@ -1347,6 +1512,18 @@ function initOwnerPanel() {
     userCreatedEl.appendChild(pw);
   }
 
+  // 一覧読み込み時の全ユーザー（同IPの他ユーザー数を数えるために保持）。
+  let loadedUsers = [];
+
+  function countOtherUsersOnIp(user, ip) {
+    return loadedUsers.filter((other) => {
+      if (!other || other.id === user.id) return false;
+      if (other.lastIp === ip) return true;
+      return Array.isArray(other.ipHistory)
+        && other.ipHistory.some((h) => h && h.ip === ip);
+    }).length;
+  }
+
   function renderUserItem(user) {
     const wrap = document.createElement('div');
     wrap.className = 'settings-row settings-row--col';
@@ -1363,6 +1540,20 @@ function initOwnerPanel() {
     const views = (user.viewToday === null || user.viewToday === undefined) ? '—' : String(user.viewToday);
     headDesc.textContent = `最終ログイン：${formatUserDate(user.lastLoginAt)}／ログイン ${user.loginCount ?? 0} 回／今日の視聴 ${views} 回／今日のDL ${user.dlToday ?? '—'} 回`;
     head.appendChild(headDesc);
+    // v1.51: 最終接続IPと直近の接続IP履歴を名前の近くに表示する。
+    const ipDesc = document.createElement('div');
+    ipDesc.className = 'settings-row-desc';
+    if (user.lastIp) {
+      const history = Array.isArray(user.ipHistory) ? user.ipHistory : [];
+      const past = history.filter((h) => h && h.ip && h.ip !== user.lastIp)
+        .map((h) => h.ip);
+      ipDesc.textContent = `最終接続IP：${user.lastIp}`
+        + (user.lastIpAt ? `（${formatUserDate(user.lastIpAt)}）` : '')
+        + (past.length ? `／過去のIP：${past.join('、')}` : '');
+    } else {
+      ipDesc.textContent = '最終接続IP：まだ記録がありません';
+    }
+    head.appendChild(ipDesc);
     wrap.appendChild(head);
 
     const row = document.createElement('div');
@@ -1395,13 +1586,13 @@ function initOwnerPanel() {
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.className = 'settings-danger-btn wallpaper-apply-btn';
-    toggleBtn.textContent = user.disabled ? '再開する' : '停止する';
+    toggleBtn.textContent = user.disabled ? '再開する' : '停止する（閲覧不可）';
     toggleBtn.addEventListener('click', async () => {
-      if (!user.disabled && !window.confirm(`${user.name} さんを停止します。その人はログインできなくなります。よろしいですか？`)) return;
+      if (!user.disabled && !window.confirm(`${user.name} さんのアカウントを停止します。停止した瞬間から、その人は個人アカウントでは閲覧できなくなります（ログイン中のセッションもその場で無効になります）。よろしいですか？`)) return;
       toggleBtn.disabled = true;
       try {
         await postUserApi('/api/owner/users/update', { id: user.id, disabled: !user.disabled });
-        showUserMessage(user.disabled ? `${user.name} さんを再開しました` : `${user.name} さんを停止しました`);
+        showUserMessage(user.disabled ? `${user.name} さんを再開しました` : `${user.name} さんを停止しました（個人アカウントでは閲覧できません）`);
         await loadUsers();
       } catch (e) { showUserMessage(e.message); } finally { toggleBtn.disabled = false; }
     });
@@ -1436,6 +1627,28 @@ function initOwnerPanel() {
     });
     row.appendChild(resetBtn);
 
+    // v1.51: その人の最終接続IPをワンタップでブロックリストへ追加する。
+    // 共有IPの警告に、同IPから接続した他の個人ユーザーの人数を含める。
+    if (user.lastIp) {
+      const blockIpBtn = document.createElement('button');
+      blockIpBtn.type = 'button';
+      blockIpBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+      blockIpBtn.textContent = 'このIPをブロック';
+      blockIpBtn.addEventListener('click', async () => {
+        const others = countOtherUsersOnIp(user, user.lastIp);
+        const extra = others > 0
+          ? `記録上、同じIPから接続した他の個人ユーザーが ${others} 人います。その人たちもブロックされます。`
+          : '記録上、同じIPから接続した他の個人ユーザーはいません。ただし記録にない人も同じIPを使っている可能性があります。';
+        blockIpBtn.disabled = true;
+        try {
+          if (await blockIpWithConfirm(user.lastIp, `${user.name || ''} の接続IP`, extra)) {
+            showUserMessage(`${user.lastIp} をブロックしました（解除は下の「アクセス制限」から）`);
+          }
+        } catch (e) { showUserMessage(e.message); } finally { blockIpBtn.disabled = false; }
+      });
+      row.appendChild(blockIpBtn);
+    }
+
     wrap.appendChild(row);
     return wrap;
   }
@@ -1451,6 +1664,7 @@ function initOwnerPanel() {
         return;
       }
       const users = Array.isArray(data.users) ? data.users : [];
+      loadedUsers = users;
       userListEl.textContent = '';
       users.forEach((user) => userListEl.appendChild(renderUserItem(user)));
       if (userCountEl) userCountEl.textContent = users.length ? `${users.length} 人` : 'まだいません';
@@ -1636,7 +1850,7 @@ function initOwnerPanel() {
   if (fbRefreshBtn) fbRefreshBtn.addEventListener('click', refreshFeedback);
   // owner パネルを開いたときにも一覧を読み込む。
   const _origRefreshOwnerInfo = refreshOwnerInfo;
-  refreshOwnerInfo = function () { _origRefreshOwnerInfo(); refreshFeedback(); };
+  refreshOwnerInfo = function () { _origRefreshOwnerInfo(); refreshFeedback(); loadAccessControl(); };
 }
 
 })();

@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import ipaddress
 import os
 import pathlib
 import re
@@ -36,7 +37,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.50"
+APP_VERSION = "1.51"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -264,9 +265,177 @@ def _clean_ttl(raw) -> dict:
     return out
 
 
+# ── アクセス制限（v1.51：IPブロック＋公開／非公開） ─────────────────────────
+# 設定の正は Worker KV の site_config（site_public / blocked_ips /
+# ip_block_personal_exempt）。ブロック対象IP・範囲の平文は owner 専用
+# エンドポイントでだけ返し、公開の /api/site-settings には SHA-256
+# ハッシュだけを載せる（アプリ側はクライアントIPを同じ形に正規化して
+# ハッシュで照合する）。前方一致は CIDR（例：203.0.113.0/24）として
+# 保存し、公開設定にはプレフィックス長とネットワークのハッシュだけを載せる。
+# 既定は「公開・ブロックなし・個人アカウント例外なし」で、設定が読めない
+# ときもこの既定に倒れる（Worker 障害で全員が締め出されるのを防ぐ既存方針）。
+
+
+def normalize_ip(raw) -> str | None:
+    """IPアドレス文字列を正規化する（IPv6 は圧縮表記）。不正なら None。"""
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip().strip("[]")
+    if not text or len(text) > 64:
+        return None
+    # IPv4 にポートが付いた形（"203.0.113.1:1234"）はポートを落とす。
+    if text.count(":") == 1 and "." in text:
+        text = text.rsplit(":", 1)[0]
+    try:
+        return ipaddress.ip_address(text).compressed
+    except ValueError:
+        return None
+
+
+def normalize_block_target(raw) -> str | None:
+    """IPブロック対象を正規化する。
+
+    単一IPのほか、前方一致として CIDR（203.0.113.0/24、
+    2001:db8::/32）と IPv4 の末尾ドット表記（203.0.113. は /24、
+    203.0. は /16）を受け付ける。誤って広範囲を止めないよう、
+    IPv4 は /16〜/32、IPv6 は /32〜/128 の範囲だけを許可する。
+    単一IP相当（/32・/128）は通常のIP表記へ寄せる。
+    """
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text or len(text) > 80:
+        return None
+
+    # IPv4 の前方一致表記。"203.0.113." / "203.0." だけを許可し、
+    # /8 相当の "203." は広すぎるため受け付けない。
+    if text.endswith(".") and ":" not in text and "/" not in text:
+        parts = text[:-1].split(".")
+        if len(parts) not in (2, 3):
+            return None
+        try:
+            octets = [int(part) for part in parts]
+        except ValueError:
+            return None
+        if any(str(octet) != part or not 0 <= octet <= 255
+               for octet, part in zip(octets, parts)):
+            return None
+        prefix_length = len(parts) * 8
+        network_ip = ".".join(str(octet) for octet in octets + [0] * (4 - len(octets)))
+        return f"{network_ip}/{prefix_length}"
+
+    if "/" in text:
+        address_text, separator, prefix_text = text.rpartition("/")
+        if not separator or not prefix_text.isdigit():
+            return None
+        normalized = normalize_ip(address_text)
+        if normalized is None:
+            return None
+        address = ipaddress.ip_address(normalized)
+        prefix_length = int(prefix_text)
+        min_prefix = 16 if address.version == 4 else 32
+        if not min_prefix <= prefix_length <= address.max_prefixlen:
+            return None
+        if prefix_length == address.max_prefixlen:
+            return normalized
+        network = ipaddress.ip_network(f"{normalized}/{prefix_length}", strict=False)
+        return network.compressed
+
+    return normalize_ip(text)
+
+
+def client_ip_from(request) -> str:
+    """クライアントIPを返す。既存実装（ログイン失敗・昇格レート制限など）と
+    同じく、--proxy-headers 前提で X-Forwarded-For の先頭を使い、なければ
+    接続元を使う。判定を新規に甘くしないため方式は揃える。"""
+    forwarded = request.headers.get("x-forwarded-for")
+    if forwarded:
+        first = forwarded.split(",")[0].strip()
+        if first:
+            return first
+    return (request.client.host if request.client else None) or "unknown"
+
+
+def blocked_ip_hash(normalized_ip: str) -> str:
+    """ブロック照合用ハッシュ（Worker 側は保存済みIPの sha256Hex と一致させる）。"""
+    return hashlib.sha256(normalized_ip.encode("utf-8")).hexdigest()
+
+
+def _clean_blocked_ip_hashes(raw) -> list:
+    """Worker から来たブロックIPのハッシュ一覧を整える。"""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw[:500]:
+        if isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item):
+            out.append(item)
+    return out
+
+
+def blocked_prefix_hash(canonical_network: str) -> str:
+    """前方一致（CIDR）の照合用ハッシュ。Worker 側と文字列を一致させる。"""
+    return hashlib.sha256(f"prefix:{canonical_network}".encode("utf-8")).hexdigest()
+
+
+def _clean_blocked_ip_prefix_hashes(raw) -> list:
+    """Worker から来た前方一致ブロックの {prefix_length, hash} 一覧を整える。"""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    seen = set()
+    for item in raw[:500]:
+        if not isinstance(item, dict):
+            continue
+        prefix_length = item.get("prefix_length")
+        hash_value = item.get("hash")
+        if (
+            isinstance(prefix_length, int)
+            and not isinstance(prefix_length, bool)
+            and 16 <= prefix_length <= 128
+            and isinstance(hash_value, str)
+            and re.fullmatch(r"[0-9a-f]{64}", hash_value)
+            and (prefix_length, hash_value) not in seen
+        ):
+            seen.add((prefix_length, hash_value))
+            out.append({"prefix_length": prefix_length, "hash": hash_value})
+    return out
+
+
+def is_ip_blocked(normalized_ip: str, settings: dict) -> bool:
+    """正規化済みクライアントIPが単一IP／前方一致ブロックに当たるか。"""
+    if blocked_ip_hash(normalized_ip) in (settings.get("blocked_ip_hashes") or []):
+        return True
+    prefix_specs = settings.get("blocked_ip_prefix_hashes") or []
+    if not prefix_specs:
+        return False
+    try:
+        address = ipaddress.ip_address(normalized_ip)
+    except ValueError:
+        return False
+    hashes_by_length: dict[int, set] = {}
+    for spec in prefix_specs:
+        if isinstance(spec, dict):
+            hashes_by_length.setdefault(spec.get("prefix_length"), set()).add(spec.get("hash"))
+    for prefix_length, hashes in hashes_by_length.items():
+        if not isinstance(prefix_length, int):
+            continue
+        # IPv4 の範囲指定は /16〜/32、IPv6 は /32〜/128。アドレス族が
+        # 合わないプレフィックス長は照合しない。
+        if address.version == 4 and not 16 <= prefix_length <= 32:
+            continue
+        if address.version == 6 and not 32 <= prefix_length <= 128:
+            continue
+        network = ipaddress.ip_network(
+            f"{normalized_ip}/{prefix_length}", strict=False
+        ).compressed
+        if blocked_prefix_hash(network) in hashes:
+            return True
+    return False
+
+
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
-    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD)}
+    defaults = {"bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -291,6 +460,14 @@ async def get_site_settings() -> dict:
                 "ttl": _clean_ttl(data.get("ttl")),
                 # v1.46 自動帯域ガード：月間ペース推定で帯域モードを自動で節約に倒す。
                 "bandwidth_guard": _clean_bandwidth_guard(data.get("bandwidth_guard")),
+                # v1.51 アクセス制限：非公開は明示的に false のときだけ。
+                # ブロック対象はハッシュのみ受け取り、平文は受け取らない。
+                "site_public": data.get("site_public") is not False,
+                "blocked_ip_hashes": _clean_blocked_ip_hashes(data.get("blocked_ip_hashes")),
+                "blocked_ip_prefix_hashes": _clean_blocked_ip_prefix_hashes(
+                    data.get("blocked_ip_prefix_hashes")
+                ),
+                "ip_block_personal_exempt": data.get("ip_block_personal_exempt") is True,
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"

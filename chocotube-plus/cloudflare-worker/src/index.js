@@ -33,6 +33,10 @@
  *                                     お知らせバナー）と累計アクセス数を返す（公開）
  *   - POST /api/owner/site-config   : owner 専用。帯域モード・固定壁紙・
  *                                     サムネイル画質・お知らせバナーを変更する
+ *   - GET  /api/owner/access-control: owner 専用。公開状態・IPブロック一覧・
+ *                                     個人アカウント例外を返す（v1.51）
+ *   - POST /api/owner/access-control: owner 専用。公開／非公開の切替、
+ *                                     IPブロックの追加・解除、例外の切替（v1.51）
  *   - POST /api/stats/access        : 累計アクセス数を増やす（ログイン時にアプリが呼ぶ）
  *   - GET  /api/stats/bandwidth     : 帯域の月次累積を返す（v1.47）
  *   - POST /api/stats/bandwidth     : 帯域の月次累積を記録する（v1.47・アプリが定期的に呼ぶ）
@@ -231,6 +235,14 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/owner/site-config") {
       return handleOwnerSiteConfig(request, env);
+    }
+
+    if (request.method === "GET" && url.pathname === "/api/owner/access-control") {
+      return handleOwnerAccessControlGet(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/access-control") {
+      return handleOwnerAccessControl(request, env);
     }
 
     if (request.method === "POST" && url.pathname === "/api/stats/access") {
@@ -778,6 +790,182 @@ async function listUserRecords(env) {
   return records;
 }
 
+/** IPアドレスとして妥当な文字列か（アプリ側で正規化済みの値の受け入れ検査）。 */
+function isPlausibleIp(value) {
+  if (typeof value !== "string" || value.length === 0 || value.length > 64) return false;
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(value)) {
+    return value.split(".").every((part) => Number(part) <= 255);
+  }
+  // IPv6（圧縮表記を含む）。16進とコロン・ドット（IPv4埋め込み）だけを許す。
+  return value.includes(":") && /^[0-9a-fA-F:.]+$/.test(value);
+}
+
+function parseIpv4(value) {
+  if (typeof value !== "string") return null;
+  const parts = value.split(".");
+  if (parts.length !== 4) return null;
+  const octets = [];
+  for (const part of parts) {
+    if (!/^(0|[1-9]\d*)$/.test(part)) return null;
+    const octet = Number(part);
+    if (octet > 255) return null;
+    octets.push(octet);
+  }
+  return octets;
+}
+
+function parseIpv6(value) {
+  if (typeof value !== "string" || !value.includes(":") || value.includes("%")) {
+    return null;
+  }
+  let text = value;
+  if (text.includes(".")) {
+    const lastColon = text.lastIndexOf(":");
+    if (lastColon < 0) return null;
+    const octets = parseIpv4(text.slice(lastColon + 1));
+    if (!octets) return null;
+    const high = ((octets[0] << 8) | octets[1]).toString(16);
+    const low = ((octets[2] << 8) | octets[3]).toString(16);
+    text = `${text.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const parseGroups = (part) => {
+    if (part === "") return [];
+    const groups = [];
+    for (const group of part.split(":")) {
+      if (!/^[0-9a-fA-F]{1,4}$/.test(group)) return null;
+      groups.push(parseInt(group, 16));
+    }
+    return groups;
+  };
+  if (halves.length === 1) {
+    const groups = parseGroups(halves[0]);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = parseGroups(halves[0]);
+  const right = parseGroups(halves[1]);
+  if (!left || !right || left.length + right.length >= 8) return null;
+  return [
+    ...left,
+    ...Array(8 - left.length - right.length).fill(0),
+    ...right,
+  ];
+}
+
+function formatIpv6(groups) {
+  let bestStart = -1;
+  let bestLength = 0;
+  let currentStart = -1;
+  let currentLength = 0;
+  groups.forEach((group, index) => {
+    if (group === 0) {
+      if (currentStart < 0) currentStart = index;
+      currentLength++;
+      if (currentLength > bestLength) {
+        bestStart = currentStart;
+        bestLength = currentLength;
+      }
+    } else {
+      currentStart = -1;
+      currentLength = 0;
+    }
+  });
+  const hex = groups.map((group) => group.toString(16));
+  if (bestLength < 2) return hex.join(":");
+  const left = hex.slice(0, bestStart).join(":");
+  const right = hex.slice(bestStart + bestLength).join(":");
+  return `${left}::${right}`;
+}
+
+/**
+ * IPブロック対象をアプリ側 core.normalize_block_target と同じ形へ正規化する。
+ * 単一IP、CIDR（203.0.113.0/24 / 2001:db8::/32）、IPv4末尾ドット
+ * （203.0.113. = /24、203.0. = /16）を受け付ける。広すぎる指定を防ぐため
+ * IPv4 は /16〜/32、IPv6 は /32〜/128 だけを許可する。
+ */
+function normalizeBlockedTarget(value) {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text || text.length > 80) return null;
+
+  if (text.endsWith(".") && !text.includes(":") && !text.includes("/")) {
+    const parts = text.slice(0, -1).split(".");
+    if (parts.length !== 2 && parts.length !== 3) return null;
+    const octets = [];
+    for (const part of parts) {
+      if (!/^(0|[1-9]\d*)$/.test(part) || Number(part) > 255) return null;
+      octets.push(Number(part));
+    }
+    while (octets.length < 4) octets.push(0);
+    return `${octets.join(".")}/${parts.length * 8}`;
+  }
+
+  if (text.includes("/")) {
+    const slash = text.lastIndexOf("/");
+    const addressText = text.slice(0, slash);
+    const prefixText = text.slice(slash + 1);
+    if (!/^\d+$/.test(prefixText)) return null;
+    const prefixLength = Number(prefixText);
+    const ipv4 = parseIpv4(addressText);
+    if (ipv4) {
+      if (prefixLength < 16 || prefixLength > 32) return null;
+      if (prefixLength === 32) return ipv4.join(".");
+      const network = ipv4.map((octet, index) => {
+        const bits = Math.max(0, Math.min(8, prefixLength - index * 8));
+        const mask = bits === 0 ? 0 : (0xff << (8 - bits)) & 0xff;
+        return octet & mask;
+      });
+      return `${network.join(".")}/${prefixLength}`;
+    }
+    const ipv6 = parseIpv6(addressText);
+    if (!ipv6 || prefixLength < 32 || prefixLength > 128) return null;
+    if (prefixLength === 128) return formatIpv6(ipv6);
+    const network = ipv6.map((group, index) => {
+      const bits = Math.max(0, Math.min(16, prefixLength - index * 16));
+      const mask = bits === 0 ? 0 : (0xffff << (16 - bits)) & 0xffff;
+      return group & mask;
+    });
+    return `${formatIpv6(network)}/${prefixLength}`;
+  }
+
+  const ipv4 = parseIpv4(text);
+  if (ipv4) return ipv4.join(".");
+  const ipv6 = parseIpv6(text);
+  return ipv6 ? formatIpv6(ipv6) : null;
+}
+
+/** 接続IP履歴を {ip, at} の配列（直近5件）に整える。 */
+function cleanIpHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (item && isPlausibleIp(item.ip) && typeof item.at === "string") {
+      out.push({ ip: item.ip, at: item.at });
+    }
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/**
+ * 個人ユーザーの接続IPを記録する（v1.51）。最終接続IPと直近の異なるIP
+ * 5件までの履歴を持つ。記録が変わったときだけ true を返す（呼び出し側は
+ * true のときだけ KV へ書き戻し、書き込みを増やさない）。
+ */
+function recordUserIp(rec, ip) {
+  if (!isPlausibleIp(ip)) return false;
+  const nowIso = new Date().toISOString();
+  const history = cleanIpHistory(rec.ipHistory);
+  const last = history[0];
+  const stale = !rec.lastIpAt || Date.now() - Date.parse(rec.lastIpAt) > 60 * 60 * 1000;
+  if (rec.lastIp === ip && last && last.ip === ip && !stale) return false;
+  rec.lastIp = ip;
+  rec.lastIpAt = nowIso;
+  rec.ipHistory = [{ ip, at: nowIso }, ...history.filter((h) => h.ip !== ip)].slice(0, 5);
+  return true;
+}
+
 /** owner 向けに返す形（ハッシュは絶対に含めない）。 */
 function publicUser(rec, extra = {}) {
   return {
@@ -788,6 +976,10 @@ function publicUser(rec, extra = {}) {
     createdAt: rec.createdAt || null,
     lastLoginAt: rec.lastLoginAt || null,
     loginCount: rec.loginCount || 0,
+    // v1.51: 最終接続IPと直近の接続IP履歴（owner の管理用）。
+    lastIp: isPlausibleIp(rec.lastIp) ? rec.lastIp : null,
+    lastIpAt: typeof rec.lastIpAt === "string" ? rec.lastIpAt : null,
+    ipHistory: cleanIpHistory(rec.ipHistory),
     ...extra,
   };
 }
@@ -880,6 +1072,9 @@ async function handleUserLogin(request, env) {
   );
   rec.lastLoginAt = new Date().toISOString();
   rec.loginCount = (rec.loginCount || 0) + 1;
+  // v1.51: アプリが渡した実クライアントIPを最終接続IPとして記録する
+  // （このリクエスト自体はアプリサーバー経由のため、接続元では分からない）。
+  recordUserIp(rec, body && typeof body.ip === "string" ? body.ip : "");
   await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
   await env.ABE_CONFIG.delete(rateKey);
   return jsonResponse({
@@ -901,6 +1096,12 @@ async function handleUserVerify(request, env, url) {
   const rec = await resolveUserToken(env, token);
   if (!rec) {
     return jsonResponse({ ok: false, error: "invalid_token" }, 403);
+  }
+  // v1.51: アプリが接続IPを渡してきたら、変わったとき（または1時間以上
+  // 古いとき）だけ最終接続IPを更新する。アプリ側の検証キャッシュにより
+  // ここに来るのは最大でも数分ごとなので、KV 書き込みは増えない。
+  if (recordUserIp(rec, url.searchParams.get("ip") || "")) {
+    await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
   }
   return jsonResponse({
     ok: true,
@@ -959,6 +1160,9 @@ async function handleOwnerUsersCreate(request, env) {
     createdAt: new Date().toISOString(),
     lastLoginAt: null,
     loginCount: 0,
+    lastIp: null,
+    lastIpAt: null,
+    ipHistory: [],
   };
   await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
   return jsonResponse({ ok: true, user: publicUser(rec), password });
@@ -1929,6 +2133,33 @@ function cleanBandwidthGuard(raw) {
   return out;
 }
 
+// v1.51 アクセス制限：公開／非公開（site_public、既定は公開）、IPブロック
+// リスト（blocked_ips）、個人アカウント例外（ip_block_personal_exempt、
+// 既定オフ）。ブロック対象IP・範囲の平文は owner 専用APIでだけ返し、公開の
+// /api/site-settings には SHA-256 ハッシュだけを載せる（アプリは
+// クライアントIPを正規化してハッシュで照合する）。前方一致は CIDR として
+// 保存し、公開設定にはプレフィックス長とネットワークのハッシュだけを載せる。
+const BLOCKED_IPS_MAX = 200;
+
+function cleanBlockedIps(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const target = normalizeBlockedTarget(item.ip);
+    if (!target || seen.has(target)) continue;
+    seen.add(target);
+    out.push({
+      ip: target,
+      note: typeof item.note === "string" ? item.note.slice(0, 100) : "",
+      added_at: typeof item.added_at === "string" ? item.added_at : null,
+    });
+    if (out.length >= BLOCKED_IPS_MAX) break;
+  }
+  return out;
+}
+
 function cleanSearchPriority(raw) {
   if (!Array.isArray(raw) || raw.length !== SEARCH_BACKENDS.length) return [...DEFAULT_SEARCH_PRIORITY];
   const seen = new Set();
@@ -1952,7 +2183,7 @@ function workerMsHeaders(t0) {
 }
 
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL }, bandwidth_guard: { ...DEFAULT_BANDWIDTH_GUARD } };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL }, bandwidth_guard: { ...DEFAULT_BANDWIDTH_GUARD }, site_public: true, blocked_ips: [], ip_block_personal_exempt: false };
   // 高速化：60秒以内の再読ならメモリ内の値を返す（KV 読みを省く）。
   if (_siteConfigMemCache && Date.now() - _siteConfigMemCacheAt < SITE_CONFIG_MEM_TTL_MS) {
     return _siteConfigMemCache;
@@ -1988,6 +2219,10 @@ async function readSiteConfig(env) {
       ttl: cleanTtl(parsed.ttl),
       // v1.46 自動帯域ガードの設定（判定はアプリ側）。
       bandwidth_guard: cleanBandwidthGuard(parsed.bandwidth_guard),
+      // v1.51 アクセス制限。非公開は明示的に false のときだけ。
+      site_public: parsed.site_public !== false,
+      blocked_ips: cleanBlockedIps(parsed.blocked_ips),
+      ip_block_personal_exempt: parsed.ip_block_personal_exempt === true,
     };
     _siteConfigMemCache = cfg;
     _siteConfigMemCacheAt = Date.now();
@@ -2013,6 +2248,22 @@ async function handleSiteSettings(env) {
   const raw = await env.ABE_CONFIG.get("total_access");
   const total = raw === null ? 0 : Number(raw);
   const loginHash = await env.ABE_CONFIG.get("login_password_hash");
+  // v1.51: ブロック対象IP・範囲は平文を出さず、照合用ハッシュだけを返す。
+  // 前方一致はプレフィックス長だけを添え、ネットワーク自体はハッシュ化する。
+  const blockedEntries = cfg.blocked_ips || [];
+  const blockedIpHashes = await Promise.all(
+    blockedEntries
+      .filter((entry) => !entry.ip.includes("/"))
+      .map((entry) => sha256Hex(entry.ip)),
+  );
+  const blockedIpPrefixHashes = await Promise.all(
+    blockedEntries
+      .filter((entry) => entry.ip.includes("/"))
+      .map(async (entry) => ({
+        prefix_length: Number(entry.ip.slice(entry.ip.lastIndexOf("/") + 1)),
+        hash: await sha256Hex(`prefix:${entry.ip}`),
+      })),
+  );
   return jsonResponse({
     ok: true,
     bandwidth_mode: cfg.bandwidth_mode,
@@ -2023,6 +2274,10 @@ async function handleSiteSettings(env) {
     emergency: cfg.emergency,
     ttl: cfg.ttl,
     bandwidth_guard: cfg.bandwidth_guard,
+    site_public: cfg.site_public !== false,
+    blocked_ip_hashes: blockedIpHashes,
+    blocked_ip_prefix_hashes: blockedIpPrefixHashes,
+    ip_block_personal_exempt: cfg.ip_block_personal_exempt === true,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -2172,6 +2427,95 @@ async function handleOwnerSiteConfig(request, env) {
   }
   await writeSiteConfig(env, cfg);
   return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl, bandwidth_guard: cfg.bandwidth_guard });
+}
+
+/**
+ * GET /api/owner/access-control（owner 専用・v1.51）
+ * 公開状態・ブロック中IP一覧（平文）・個人アカウント例外を返す。
+ * 平文を返すのはこの owner 専用経路だけ。
+ */
+async function handleOwnerAccessControlGet(request, env, url) {
+  const token = await requireOwnerTokenFromQuery(request, env, url);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const cfg = await readSiteConfig(env);
+  return jsonResponse({
+    ok: true,
+    site_public: cfg.site_public !== false,
+    blocked_ips: cfg.blocked_ips || [],
+    ip_block_personal_exempt: cfg.ip_block_personal_exempt === true,
+  });
+}
+
+/**
+ * POST /api/owner/access-control（owner 専用・v1.51）
+ * リクエスト JSON: { "token": "...",
+ *   "site_public"?: true|false,
+ *   "ip_block_personal_exempt"?: true|false,
+ *   "add_blocked_ip"?: { "ip": "203.0.113.10" | "203.0.113.0/24", "note": "メモ" },
+ *   "remove_blocked_ip"?: "203.0.113.10" | "203.0.113.0/24" }
+ * 変更した項目だけを更新する。自動で誰かをブロックする挙動はなく手動のみ。
+ */
+async function handleOwnerAccessControl(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const cfg = await readSiteConfig(env);
+  if (body.site_public !== undefined) {
+    if (body.site_public !== true && body.site_public !== false) {
+      return jsonResponse({ ok: false, error: "公開状態の設定が正しくありません" }, 400);
+    }
+    cfg.site_public = body.site_public;
+  }
+  if (body.ip_block_personal_exempt !== undefined) {
+    if (body.ip_block_personal_exempt !== true && body.ip_block_personal_exempt !== false) {
+      return jsonResponse({ ok: false, error: "個人アカウント例外の設定が正しくありません" }, 400);
+    }
+    cfg.ip_block_personal_exempt = body.ip_block_personal_exempt;
+  }
+  if (body.add_blocked_ip !== undefined) {
+    const add = body.add_blocked_ip;
+    const target = add && typeof add === "object"
+      ? normalizeBlockedTarget(add.ip)
+      : null;
+    if (!target) {
+      return jsonResponse({ ok: false, error: "IPアドレス／範囲の形式が正しくありません" }, 400);
+    }
+    const note = typeof add.note === "string" ? add.note.slice(0, 100) : "";
+    const list = cleanBlockedIps(cfg.blocked_ips);
+    const existing = list.find((entry) => entry.ip === target);
+    if (existing) {
+      existing.note = note;
+    } else {
+      if (list.length >= BLOCKED_IPS_MAX) {
+        return jsonResponse({ ok: false, error: "ブロックできるIP・範囲の上限に達しています" }, 400);
+      }
+      list.push({ ip: target, note, added_at: new Date().toISOString() });
+    }
+    cfg.blocked_ips = list;
+  }
+  if (body.remove_blocked_ip !== undefined) {
+    const target = normalizeBlockedTarget(body.remove_blocked_ip);
+    if (!target) {
+      return jsonResponse({ ok: false, error: "IPアドレス／範囲の形式が正しくありません" }, 400);
+    }
+    cfg.blocked_ips = cleanBlockedIps(cfg.blocked_ips).filter(
+      (entry) => entry.ip !== target,
+    );
+  }
+  await writeSiteConfig(env, cfg);
+  return jsonResponse({
+    ok: true,
+    site_public: cfg.site_public !== false,
+    blocked_ips: cfg.blocked_ips || [],
+    ip_block_personal_exempt: cfg.ip_block_personal_exempt === true,
+  });
 }
 
 /**

@@ -191,13 +191,18 @@ async def _worker_get(path: str, params: dict) -> tuple[int, dict]:
         return 502, {"ok": False, "error": "worker_unreachable"}
 
 
-async def worker_user_login(passphrase: str) -> tuple[int, dict]:
+async def worker_user_login(passphrase: str, ip: str | None = None) -> tuple[int, dict]:
     """個人パスワードで Worker にログインする。
     成功：(200, {ok, token, expiresAt, user: {id, name, level}})。
     パスワード違い・停止中：(403, ...)。Worker 未対応：(404, ...)。
     呼び出し側（routers.vip の upgrade）は 200 のときだけ個人ログインとして
-    扱い、それ以外は従来の合言葉エラーと同じ応答に倒す。"""
-    return await _worker_post("/api/users/login", {"passphrase": passphrase})
+    扱い、それ以外は従来の合言葉エラーと同じ応答に倒す。
+    v1.51: 接続IPを一緒に渡し、Worker がその人の最終接続IPとして記録する
+    （このサーバー経由だと Worker からは実クライアントIPが見えないため）。"""
+    payload: dict = {"passphrase": passphrase}
+    if ip:
+        payload["ip"] = ip
+    return await _worker_post("/api/users/login", payload)
 
 
 # ── 個人トークンの検証（プロセス内キャッシュ） ─────────────────────────────
@@ -226,16 +231,22 @@ def _clean_user(raw) -> dict | None:
     }
 
 
-async def verify_user_token(token: str) -> dict | None:
+async def verify_user_token(token: str, ip: str | None = None) -> dict | None:
     """個人トークンを検証し、{id, name, level} を返す。無効なら None。
-    Worker 未対応（404）のときも None（個人ログイン自体が存在しない扱い）。"""
+    Worker 未対応（404）のときも None（個人ログイン自体が存在しない扱い）。
+    v1.51: キャッシュ切れで Worker に聞き直すときだけ接続IPも渡し、
+    Worker 側で最終接続IPを更新させる（キャッシュ中は問い合わせ自体が
+    ないため、KV 書き込みは最大でも検証間隔ごと・変化時のみに抑えられる）。"""
     if not token:
         return None
     now = time.time()
     cached = _user_verify_cache.get(token)
     if cached and now - cached[1] < _VERIFY_CACHE_TTL:
         return cached[0]
-    status, result = await _worker_get("/api/users/verify", {"token": token})
+    params: dict = {"token": token}
+    if ip:
+        params["ip"] = ip
+    status, result = await _worker_get("/api/users/verify", params)
     user = _clean_user(result.get("user")) if status == 200 and result.get("ok") else None
     _user_verify_cache[token] = (user, now)
     return user
@@ -262,4 +273,6 @@ async def current_user(request: Request) -> dict | None:
     token = request.cookies.get(USER_COOKIE_NAME)
     if not token:
         return None
-    return await verify_user_token(token)
+    import core
+
+    return await verify_user_token(token, ip=core.client_ip_from(request))

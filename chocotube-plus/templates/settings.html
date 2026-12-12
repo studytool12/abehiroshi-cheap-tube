@@ -500,7 +500,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">ユーザー管理</div>
-              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（視聴1日5回・画質144pまで・最低音質・通信制限あり・ダウンロード不可）／ VIP（視聴1日50回・画質720pまで、ダウンロード1日10回）／ プレミアム（視聴・画質は無制限、ダウンロード1日30回、経路の単一選択などプレミアム限定機能あり）から選べます。パスワードは作成したときに一度だけ表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません</div>
+              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（視聴1日5回・画質144pまで・最低音質・通信制限あり・ダウンロード不可）／ VIP（視聴1日50回・画質720pまで、ダウンロード1日10回）／ プレミアム（視聴・画質は無制限、ダウンロード1日30回、経路の単一選択などプレミアム限定機能あり）から選べます。パスワードは作成したときに一度だけ表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません。「停止する（閲覧不可）」は、その人のアカウントを停止して個人アカウントでは閲覧できなくします。停止した瞬間から効き、ログイン中のセッションもその場で無効になります（IPブロックの個人アカウント例外も、停止中の人には効きません）</div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="text" class="settings-text-input" id="ownerUserNameInput" placeholder="名前（例：たろう）" maxlength="32" autocomplete="off" />
@@ -762,6 +762,49 @@
               <button class="settings-danger-btn wallpaper-apply-btn" id="ownerOwnerPassphraseBtn" type="button">変更する</button>
             </div>
             <div class="settings-row-desc" id="ownerOwnerPassphraseMessage"></div>
+          </div>
+        </section>
+
+        <section class="settings-section">
+          <div class="settings-section-title">アクセス制限</div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">サイトの公開／非公開</div>
+              <div class="settings-row-desc">非公開にすると、owner 以外はサイトを閲覧できなくなります（制限画面が表示されます）。owner でログインしていれば、非公開中でも常に閲覧できます。ログイン画面には誰でも到達できるので、owner は新しい場所からでもログインして戻せます</div>
+            </div>
+            <div class="settings-row-desc" id="ownerSitePublicState">読み込み中…</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerSitePublicToggleBtn" type="button">読み込み中…</button>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerAccessRefreshBtn" type="button">表示を更新する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerSitePublicMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">IPアドレスのブロック</div>
+              <div class="settings-row-desc">指定したIPアドレスからのアクセスをブロックします。前方一致の範囲指定（例：203.0.113.0/24、203.0.113.）も使えます。注意：学校などの共有回線では全員のIPが同じことが多く、その場合は同じIP・範囲の全員がブロックされます。特定の個人だけを切りたい場合は、上の「ユーザー管理」でその人を「停止する」のが本筋です。owner はブロック中のIPからでも常に閲覧できます</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="text" class="settings-text-input" id="ownerBlockIpInput" placeholder="IPアドレス／範囲（例：203.0.113.10、203.0.113.0/24）" maxlength="80" autocomplete="off" />
+              <input type="text" class="settings-text-input" id="ownerBlockIpNoteInput" placeholder="メモ（任意・100文字まで）" maxlength="100" autocomplete="off" />
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerBlockIpAddBtn" type="button">ブロックする</button>
+            </div>
+            <div id="ownerBlockedIpList"></div>
+            <div class="settings-row-desc" id="ownerBlockIpMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">個人アカウント例外</div>
+              <div class="settings-row-desc">オンにすると、ブロック中のIPからでも個人アカウント（個人パスワード）でログイン済みの人は閲覧できます。学校のようにIPを共有している場合に、回線ごとブロックしつつ個人パスワードを持つ人だけ通す、という運用ができます。問題のある個人は「ユーザー管理」の停止で切ってください。オフのときはブロック中のIPからは個人アカウントでも閲覧できません（既定はオフ）。非公開中はこの例外は効かず、owner だけが閲覧できます</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerIpExemptEnabled" /> 個人アカウントでログイン済みの人は通す</label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerIpExemptSaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerIpExemptMessage"></div>
           </div>
         </section>
 
