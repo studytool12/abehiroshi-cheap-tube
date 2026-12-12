@@ -174,7 +174,8 @@
     #send-btn:hover { opacity: 0.9; }
     #send-btn:active { transform: scale(0.97); }
     #send-btn:disabled { opacity: 0.45; cursor: default; box-shadow: none; }
-    #status-line { font-size: 0.78rem; color: var(--muted); min-height: 1em; }
+    #status-line { font-size: 0.78rem; color: var(--muted); min-height: 1em; cursor: pointer; }
+    #char-count { margin-left: auto; font-size: 0.75rem; color: var(--muted); }
     #status-line.error { color: var(--error); }
   </style>
 </head>
@@ -195,10 +196,11 @@
       <div class="composer-row">
         <input id="name-input" type="text" maxlength="20" placeholder="表示名" autocomplete="off">
         <span class="role-badge" id="my-role">…</span>
+        <span id="char-count">0 / 500</span>
       </div>
       <div class="composer-row">
         <textarea id="text-input" rows="1" maxlength="500" placeholder="メッセージを入力（500文字まで）"></textarea>
-        <button id="send-btn" type="button">送信</button>
+        <button id="send-btn" type="button" disabled>送信</button>
       </div>
       <div id="status-line"></div>
     </div>
@@ -215,11 +217,14 @@
   var sendBtn = document.getElementById('send-btn');
   var statusEl = document.getElementById('status-line');
   var roleEl = document.getElementById('my-role');
+  var countEl = document.getElementById('char-count');
+  var MAX_SHOWN = 300;
 
   var creds = { token: '', proof: '' };
   var lastId = '';
   var knownIds = {};
   var started = false;
+  var ready = false;   // bootstrap 成功後に true（それまでポーリングしない）
 
   try { nameEl.value = localStorage.getItem('chat_name') || ''; } catch (e) {}
 
@@ -235,20 +240,25 @@
   }
 
   function roleLabel(role) {
-    return role === 'owner' ? 'OWNER' : role === 'vip' ? 'VIP' : 'FREE';
+    return role === 'owner' ? 'OWNER' : role === 'vip' ? 'VIP' : '一般';
   }
 
   function fmtTime(ts) {
     var d = new Date(ts);
+    if (isNaN(d.getTime())) return '';
     var hh = String(d.getHours()).padStart(2, '0');
     var mm = String(d.getMinutes()).padStart(2, '0');
     return hh + ':' + mm;
   }
 
-  function renderMessage(m) {
-    if (knownIds[m.id]) return;
+  // advanceCursor: ポーリングで受け取った分だけ受信位置を進める。
+  // 自分の送信分で進めると、その直前に他人が投稿した未受信分を
+  // 次回ポーリングが飛ばしてしまい、再読み込みまで見えなくなる。
+  // 自分の分は knownIds で重複を防ぎ、次回ポーリングで位置が追いつく。
+  function renderMessage(m, advanceCursor) {
+    if (!m || m.id == null || knownIds[m.id]) return false;
     knownIds[m.id] = true;
-    if (String(m.id) > lastId) lastId = String(m.id);
+    if (advanceCursor && String(m.id) > lastId) lastId = String(m.id);
     var empty = document.getElementById('empty-notice');
     if (empty) empty.remove();
     var div = document.createElement('div');
@@ -258,7 +268,19 @@
       '<span class="role-badge ' + esc(m.role) + '">' + roleLabel(m.role) + '</span>' +
       '<span>' + fmtTime(m.ts) + '</span></div>' +
       '<div class="text">' + esc(m.text) + '</div>';
-    messagesEl.appendChild(div);
+    div.dataset.id = m.id;
+    // id 順に差し込む。自分の投稿を先に表示した後で、その直前の
+    // 他人の投稿がポーリングで届いても順序が逆にならない。
+    var before = null;
+    var existing = messagesEl.querySelectorAll('.msg');
+    for (var j = 0; j < existing.length; j++) {
+      if (existing[j].dataset.id > String(m.id)) { before = existing[j]; break; }
+    }
+    messagesEl.insertBefore(div, before);
+    // 長時間開きっぱなしでも DOM が際限なく増えないよう古い分を落とす。
+    var shown = messagesEl.querySelectorAll('.msg');
+    for (var i = 0; i < shown.length - MAX_SHOWN; i++) shown[i].remove();
+    return true;
   }
 
   function nearBottom() {
@@ -280,7 +302,8 @@
     if (!res.ok) throw new Error('fetch_failed');
     var data = await res.json();
     var stick = nearBottom() || !started;
-    (data.messages || []).forEach(renderMessage);
+    var added = 0;
+    (data.messages || []).forEach(function (m) { if (renderMessage(m, true)) added++; });
     if (!started) {
       started = true;
       var notice = document.getElementById('loading-notice');
@@ -294,15 +317,27 @@
       }
     }
     if (stick) messagesEl.scrollTop = messagesEl.scrollHeight;
+    return added;
   }
 
   var pollFailures = 0;
+  var pollTimer = null;
+  var pollRunning = false;
 
   async function poll() {
+    if (pollRunning) return;
+    pollRunning = true;
     try {
-      await fetchMessages();
+      // 非表示タブでは取得しない（帯域と Worker の無駄を省く）。
+      // 表示に戻ったら visibilitychange で即座に再開する。
+      if (document.hidden) return;
+      var added = await fetchMessages();
       pollFailures = 0;
-      setStatus('', false);
+      if (added > 0 && !nearBottom()) {
+        setStatus('新着メッセージがあります（タップで一番下へ）', false);
+      } else {
+        setStatus('', false);
+      }
     } catch (e) {
       if (e && e.message === 'login_required') {
         setStatus('ログインの有効期限が切れています。再ログインしてください。', true);
@@ -315,13 +350,34 @@
           setStatus('接続できませんでした。自動で再試行しています…', true);
         }
       }
+    } finally {
+      pollRunning = false;
+      clearTimeout(pollTimer);
+      pollTimer = setTimeout(poll, POLL_MS);
     }
-    setTimeout(poll, POLL_MS);
   }
 
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && ready && !pollRunning) {
+      clearTimeout(pollTimer);
+      poll();
+    }
+  });
+  statusEl.addEventListener('click', function () {
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    setStatus('', false);
+  });
+
+  var sending = false;
+
+  function updateCount() { countEl.textContent = textEl.value.length + ' / 500'; }
+
   async function send() {
-    var text = textEl.value.trim();
+    if (sending || !ready) return;   // 二重投稿防止／bootstrap 前は送らない
+    var sentValue = textEl.value;
+    var text = sentValue.trim();
     if (!text) return;
+    sending = true;
     var name = nameEl.value.trim();
     try { localStorage.setItem('chat_name', name); } catch (e) {}
     sendBtn.disabled = true;
@@ -334,7 +390,7 @@
       });
       var data = await res.json().catch(function () { return {}; });
       if (res.status === 429) {
-        setStatus('連投制限中です。少し待ってから送ってください。', true);
+        setStatus('連投制限中です。少し待ってから送ってください（入力内容は残っています）。', true);
         return;
       }
       if (res.status === 401) {
@@ -342,43 +398,60 @@
         return;
       }
       if (!res.ok || !data.ok) {
-        setStatus('送信に失敗しました。', true);
+        setStatus(data.error === 'invalid_text'
+          ? 'メッセージは500文字までです（入力内容は残っています）。'
+          : '送信に失敗しました（入力内容は残っています）。もう一度送信してください。', true);
         return;
       }
-      textEl.value = '';
+      // 送信中に書き足した分まで消さない。
+      if (textEl.value === sentValue) textEl.value = '';
+      updateCount();
       setStatus('', false);
-      renderMessage(data.message);
+      renderMessage(data.message, false);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {
-      setStatus('送信に失敗しました。接続を確認してください。', true);
+      setStatus('送信に失敗しました。接続を確認してください（入力内容は残っています）。', true);
     } finally {
+      sending = false;
       sendBtn.disabled = false;
       textEl.focus();
     }
   }
 
   sendBtn.addEventListener('click', send);
+  textEl.addEventListener('input', updateCount);
   textEl.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // 日本語入力の変換確定の Enter では送信しない。
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       send();
     }
   });
 
   (async function init() {
-    try {
-      var res = await fetch('/api/chat/bootstrap', { credentials: 'same-origin' });
-      if (!res.ok) throw new Error('bootstrap_failed');
-      var data = await res.json();
-      creds.token = data.token || '';
-      creds.proof = data.proof || '';
-      roleEl.textContent = roleLabel(data.role || 'free');
-      roleEl.className = 'role-badge ' + (data.role || 'free');
-    } catch (e) {
-      setStatus('ログイン情報の取得に失敗しました。再ログインしてください。', true);
-      return;
+    // 一時的な接続失敗でチャットが使えなくならないよう数回試す。
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        var res = await fetch('/api/chat/bootstrap', { credentials: 'same-origin' });
+        // セッション切れだとログイン画面へ飛ばされ HTML が返る。
+        if (!res.ok || (res.redirected && res.url.indexOf('/login') !== -1)) {
+          throw new Error('bootstrap_failed');
+        }
+        var data = await res.json();
+        if (!data || !data.ok) throw new Error('bootstrap_failed');
+        creds.token = data.token || '';
+        creds.proof = data.proof || '';
+        roleEl.textContent = roleLabel(data.role || 'free');
+        roleEl.className = 'role-badge ' + (data.role || 'free');
+        sendBtn.disabled = false;
+        ready = true;
+        poll();
+        return;
+      } catch (e) {
+        if (attempt < 2) await new Promise(function (r) { setTimeout(r, 2000 * (attempt + 1)); });
+      }
     }
-    poll();
+    setStatus('ログイン情報の取得に失敗しました。再ログインするか、ページを再読み込みしてください。', true);
   })();
 })();
 </script>

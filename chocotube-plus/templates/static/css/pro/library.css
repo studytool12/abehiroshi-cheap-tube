@@ -5,11 +5,11 @@
 /* ===== LIBRARY PAGE ===== */
 
 body.page-library .lib-import-msg.lib-import-ok {
-  color: #c89968;
+  color: #5fb3a6;
 }
 
 body.page-library .lib-import-msg.lib-import-err {
-  color: #d49060;
+  color: #5eead4;
 }
 
 /* ===== TABS ===== */
@@ -19,17 +19,17 @@ body.page-library .lib-import-msg.lib-import-err {
 /* ===== CHANNEL GRID ===== */
 
 body.page-library .lib-unsub-btn {
-  color: #d49060;
+  color: #5eead4;
 }
 
 body.page-library .lib-unsub-btn:hover {
-  border-color: #d49060;
+  border-color: #5eead4;
 }
 
 /* ===== HISTORY TOOLBAR ===== */
 
 body.page-library .lib-clear-btn {
-  color: #d49060;
+  color: #5eead4;
 }
 
 /* ===== HISTORY DATE TAG ===== */
@@ -41,7 +41,7 @@ body.page-library .lib-clear-btn {
 /* ===== PLAYLIST VIDEO LIST ===== */
 
 body.page-library .lib-pl-item-remove:hover {
-  color: #d49060;
+  color: #5eead4;
 }
 
 /* ===== NEW PLAYLIST MODAL ===== */
@@ -49,7 +49,7 @@ body.page-library .lib-pl-item-remove:hover {
 /* ===== FAVORITE CARD WRAP (individual delete) ===== */
 
 body.page-library .fav-del-btn {
-  background: rgba(26, 14, 8, 0.82);
+  background: rgba(11, 21, 20, 0.82);
 }
 
 /* ===== FAVORITES SUB-TABS ===== */
@@ -59,11 +59,11 @@ body.page-library .fav-del-btn {
 /* ===== PLAYLIST / MIX FAVORITE BUTTON ===== */
 
 .pl-fav-btn:hover {
-  color: #b8512a;
+  color: #0891b2;
 }
 
 .pl-fav-btn.active {
-  color: #b8512a;
+  color: #0891b2;
 }
 
 /* ===== DOWNLOAD PAGE ===== */
@@ -71,33 +71,33 @@ body.page-library .fav-del-btn {
 /* ===== URL INPUT FORM ===== */
 
 body.page-dl .dl-form-icon {
-  background: rgba(160, 82, 45, 0.15);
-  border: 1.5px solid rgba(160, 82, 45, 0.35);
-  box-shadow: 0 0 28px rgba(160, 82, 45, 0.2);
+  background: rgba(20, 184, 166, 0.15);
+  border: 1.5px solid rgba(20, 184, 166, 0.35);
+  box-shadow: 0 0 28px rgba(20, 184, 166, 0.2);
 }
 
 body.page-dl .dl-url-input:focus {
-  box-shadow: 0 0 0 3px rgba(160, 82, 45, 0.15);
+  box-shadow: 0 0 0 3px rgba(20, 184, 166, 0.15);
 }
 
 body.page-dl .dl-url-btn:hover {
-  background: #6b3410;
+  background: #0f4f4a;
 }
 
 body.page-dl .dl-url-error {
-  color: #d49060;
+  color: #5eead4;
 }
 
 /* ===== RESULT AREA ===== */
 
 body.page-dl .dl-spinner {
-  border: 3px solid rgba(160, 82, 45, 0.25);
+  border: 3px solid rgba(20, 184, 166, 0.25);
 }
 
 @keyframes dl-spin { to { transform: rotate(360deg); } }
 
 body.page-dl .dl-fetch-error {
-  color: #d49060;
+  color: #5eead4;
 }
 
 /* ===== HERO ===== */
@@ -110,41 +110,41 @@ body.page-dl .dl-fetch-error {
 }
 
 body.page-dl .dl-stream-btn:hover {
-  background: #6b3410;
+  background: #0f4f4a;
 }
 
 body.page-dl .dl-instance-item:hover {
-  background: rgba(160, 82, 45, 0.12);
+  background: rgba(20, 184, 166, 0.12);
 }
 
 body.page-dl .dl-watch-btn {
-  background: rgba(160, 82, 45, 0.12);
+  background: rgba(20, 184, 166, 0.12);
 }
 
 body.page-dl .dl-yt-link {
-  color: #cd853f;
+  color: #2dd4bf;
 }
 
 /* ===== DOWNLOAD SECTIONS ===== */
 
 body.page-dl .dls-item:hover {
-  background: rgba(160, 82, 45, 0.05);
+  background: rgba(20, 184, 166, 0.05);
 }
 
 body.page-dl .dls-item-sheet:hover {
-  background: rgba(160, 82, 45, 0.08);
+  background: rgba(20, 184, 166, 0.08);
 }
 
 body.page-dl .dls-btn {
-  background: rgba(160, 82, 45, 0.13);
+  background: rgba(20, 184, 166, 0.13);
 }
 
 body.page-dl .dls-thumb-card:hover {
-  box-shadow: 0 4px 16px rgba(160, 82, 45, 0.15);
+  box-shadow: 0 4px 16px rgba(20, 184, 166, 0.15);
 }
 
 body.page-dl .dls-thumb-card-btn {
-  background: rgba(160, 82, 45, 0.12);
+  background: rgba(20, 184, 166, 0.12);
 }
 
 @media (max-width: 520px) {

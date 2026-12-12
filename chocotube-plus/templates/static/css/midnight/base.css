@@ -6,29 +6,29 @@
   --bg-deep: #04040e;
   --surface: rgba(16, 20, 48, 0.85);
   --surface2: rgba(24, 28, 68, 0.92);
-  --border: rgba(99, 140, 246, 0.25);
-  --border-glow: rgba(99, 140, 246, 0.55);
-  --accent: #4263eb;
-  --accent-bright: #91a7ff;
+  --border: rgba(45, 212, 191, 0.25);
+  --border-glow: rgba(45, 212, 191, 0.55);
+  --accent: #14b8a6;
+  --accent-bright: #5eead4;
   --cyan: #3bc9db;
   --pink: #9775fa;
-  --cocoa: #1b2340;
-  --cream: #e8ecf8;
+  --deep: #1b2340;
+  --on-deep: #e8ecf8;
   --text: #e8ecf8;
   --muted: #8a94b8;
   --card-bg: rgba(13, 16, 38, 0.78);
-  --glow-purple: rgba(66, 99, 235, 0.45);
+  --glow-purple: rgba(20, 184, 166, 0.45);
   --glow-cyan: rgba(59, 201, 219, 0.35);
   --skeleton-base: rgba(24, 28, 68, 0.9);
   --skeleton-shine: rgba(43, 50, 96, 0.9);
-  --gradient-choco: linear-gradient(135deg, #3b5bdb 0%, #748ffc 55%, #3bc9db 100%);
-  --gradient-mocha: linear-gradient(135deg, #1b2340, #3b5bdb 60%, #748ffc);
+  --gradient-accent: linear-gradient(135deg, #0f766e 0%, #2dd4bf 55%, #3bc9db 100%);
+  --gradient-deep: linear-gradient(135deg, #1b2340, #0f766e 60%, #2dd4bf);
   --shadow-soft: 0 10px 35px -10px rgba(0,0,0,0.6);
-  --shadow-glow: 0 0 25px rgba(66, 99, 235, 0.35), 0 8px 30px -10px rgba(0,0,0,0.7);
-  --accent-rgb: 66, 99, 235;
-  --accent2-rgb: 116, 143, 252;
+  --shadow-glow: 0 0 25px rgba(20, 184, 166, 0.35), 0 8px 30px -10px rgba(0,0,0,0.7);
+  --accent-rgb: 20, 184, 166;
+  --accent2-rgb: 45, 212, 191;
   --cyan-rgb: 59, 201, 219;
-  --accent-glow-rgb: 145, 167, 255;
+  --accent-glow-rgb: 94, 234, 212;
 }
 
 html { scroll-behavior: smooth; }
@@ -36,7 +36,7 @@ html { scroll-behavior: smooth; }
 body {
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   background:
-    radial-gradient(1200px 700px at 10% -10%, rgba(66, 99, 235, 0.20), transparent 60%),
+    radial-gradient(1200px 700px at 10% -10%, rgba(20, 184, 166, 0.20), transparent 60%),
     radial-gradient(900px 600px at 100% 0%, rgba(59, 201, 219, 0.12), transparent 65%),
     radial-gradient(700px 500px at 50% 100%, rgba(151, 117, 250, 0.10), transparent 70%),
     var(--bg);

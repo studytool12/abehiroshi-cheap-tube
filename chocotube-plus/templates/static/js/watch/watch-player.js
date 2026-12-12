@@ -85,7 +85,7 @@ function setupPlayer(streamData, videoId, instanceUrl) {
       } else {
         skeleton.hidden = true;
         errorEl.hidden = false;
-        errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+        errorMsg.textContent = 'ストリームURLが取得できませんでした。しばらく経ってから再試行してください。';
       }
     };
     if (hasAdaptive) {
@@ -113,8 +113,8 @@ function setupPlayer(streamData, videoId, instanceUrl) {
     const vcQualBtn = document.getElementById('vcQualBtn');
     if (vcQualBtn) {
       vcQualBtn.textContent = bestFormat.qualityLabel || bestFormat.quality || '画質';
-      const firstOpt = document.querySelector('#vcQualOpts .vctrls-dd-opt');
-      if (firstOpt) firstOpt.classList.add('active');
+      // active は setupQualities が実際に選んだ画質に付けている。
+      // ここで先頭（最高画質）を上書きしない。
     }
     // Mark "通常" as active (no individual quality buttons in panel anymore)
     document.querySelectorAll('#qualityBtns .quality-btn-track[data-track-mode="normal"]').forEach(b => b.classList.add('active'));

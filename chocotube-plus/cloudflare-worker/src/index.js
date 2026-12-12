@@ -348,11 +348,15 @@ export default {
     }
 
     if (request.method === "GET" && url.pathname === "/api/chat") {
-      return handleChatList(request, env, url);
+      // KV 照合などが例外を投げても CORS なしの素の 500 にしない
+      // （ブラウザからは理由不明の接続失敗にしか見えなくなる）。
+      return handleChatList(request, env, url).catch(() =>
+        chatJsonResponse({ ok: false, error: "chat_error" }, 500));
     }
 
     if (request.method === "POST" && url.pathname === "/api/chat") {
-      return handleChatPost(request, env);
+      return handleChatPost(request, env).catch(() =>
+        chatJsonResponse({ ok: false, error: "chat_error" }, 500));
     }
 
     // v1.28 キャッシュのヒット率と削除（owner 専用）。
@@ -561,7 +565,18 @@ async function handleDlProxy(request, env, url) {
   try {
     upstream = await fetch(parsed.toString(), { headers, redirect: "follow" });
   } catch (_e) {
-    return jsonResponse({ ok: false, error: "upstream_failed" }, 502);
+    return jsonResponse({ ok: false, error: "upstream_failed", message: "ダウンロード元に接続できませんでした。ダウンロードページから解析し直してください。" }, 502);
+  }
+  if (!upstream.ok) {
+    // 上流エラー（URL期限切れの403等）の本文を attachment で返すと、
+    // エラーページが動画ファイルとして保存されてしまう。理由が
+    // 分かるJSONエラーにして、本文は読まずに捨てる。
+    try { if (upstream.body) await upstream.body.cancel(); } catch (_e) {}
+    return jsonResponse({
+      ok: false,
+      error: "upstream_error",
+      message: `ダウンロード元がエラー（HTTP ${upstream.status}）を返しました。ストリームの有効期限が切れている可能性があるため、ダウンロードページから解析し直してください。`,
+    }, 502);
   }
   const respHeaders = new Headers();
   respHeaders.set(
@@ -1491,7 +1506,9 @@ async function chatAuthRole(env, creds) {
       const level = USER_LEVELS.includes(rec.level) ? rec.level : 0;
       return level >= 1 ? "vip" : "free";
     }
-    return null;
+    // トークンが期限切れ・失効していても、ログイン済み proof が
+    // 有効なら free として受け付ける（下の proof 照合へ落とす）。
+    // バッジは下がるが、チャット自体が 401 で使えなくはならない。
   }
   const proof = creds && typeof creds.proof === "string" ? creds.proof : "";
   if (!proof) return null;
@@ -1519,7 +1536,20 @@ async function readChatMessages(env) {
     const raw = await env.ABE_CONFIG.get(CHAT_MESSAGES_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    // 壊れたエントリ（null・型違い）が混ざっても一覧全体を落とさない。
+    return parsed
+      .filter((m) => m && typeof m === "object"
+        && (typeof m.id === "string" || typeof m.id === "number")
+        && typeof m.name === "string" && typeof m.text === "string"
+        && Number.isFinite(m.ts))
+      .map((m) => ({
+        id: String(m.id),
+        name: m.name,
+        role: m.role === "owner" || m.role === "vip" ? m.role : "free",
+        text: m.text,
+        ts: m.ts,
+      }));
   } catch (_e) {
     return [];
   }
@@ -1556,14 +1586,23 @@ async function handleChatPost(request, env) {
   const role = await chatAuthRole(env, body);
   if (!role) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
 
-  const text = typeof body.text === "string" ? body.text.trim() : "";
-  if (!text || text.length > CHAT_MAX_TEXT_LENGTH) {
+  // 改行・タブ以外の制御文字は取り除く（表示崩れ・なりすまし対策。
+  // HTML エスケープは表示側でも行う）。
+  const text = (typeof body.text === "string" ? body.text : "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
+    .trim();
+  if (!text || [...text].length > CHAT_MAX_TEXT_LENGTH) {
     return chatJsonResponse({ ok: false, error: "invalid_text" }, 400);
   }
-  let name = typeof body.name === "string" ? body.name.trim() : "";
-  if (name.length > CHAT_MAX_NAME_LENGTH) {
-    return chatJsonResponse({ ok: false, error: "invalid_name" }, 400);
-  }
+  // 名前に改行・制御文字は入れない。長すぎる名前はエラーにせず
+  // 20文字で切り捨てる（保存済み表示名が長いだけで全投稿が
+  // 失敗する事態を避ける。サロゲートペアを割らないよう
+  // コードポイント単位で切る）。
+  let name = (typeof body.name === "string" ? body.name : "")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim();
+  name = [...name].slice(0, CHAT_MAX_NAME_LENGTH).join("").trim();
   if (!name) name = role === "owner" ? "owner" : role === "vip" ? "VIP" : "ゲスト";
 
   // 連投制限：同一 IP の前回投稿から3秒未満なら 429。

@@ -7,108 +7,108 @@
 /* ===== SUGGESTIONS ===== */
 
 .suggestions-list {
-  border: 1px solid rgba(160, 82, 45, 0.4);
-  box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 20px rgba(139, 69, 19, 0.2);
+  border: 1px solid rgba(20, 184, 166, 0.4);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 20px rgba(13, 148, 136, 0.2);
 }
 
 .suggestion-item:hover,
 .suggestion-item.active {
-  background: rgba(139, 69, 19, 0.18);
-  color: #e8c9a0;
+  background: rgba(13, 148, 136, 0.18);
+  color: #ccfbf1;
 }
 
 .suggest-history-header {
-  border-bottom: 1px solid rgba(160, 82, 45, 0.15);
+  border-bottom: 1px solid rgba(20, 184, 166, 0.15);
 }
 
 .suggest-clear-btn:hover {
-  background: rgba(139, 69, 19, 0.18);
+  background: rgba(13, 148, 136, 0.18);
 }
 
 /* ===== FILTER BAR ===== */
 
 .filter-bar {
-  background: rgba(26, 14, 8, 0.85);
-  border-bottom: 1px solid rgba(160, 82, 45, 0.18);
-  box-shadow: 0 2px 20px rgba(139, 69, 19, 0.08);
+  background: rgba(11, 21, 20, 0.85);
+  border-bottom: 1px solid rgba(20, 184, 166, 0.18);
+  box-shadow: 0 2px 20px rgba(13, 148, 136, 0.08);
 }
 
 .filter-select {
-  background: rgba(45, 26, 16, 0.85);
-  border: 1px solid rgba(160, 82, 45, 0.25);
+  background: rgba(18, 36, 34, 0.85);
+  border: 1px solid rgba(20, 184, 166, 0.25);
 }
 
 .filter-select:focus,
 .filter-select:hover {
-  box-shadow: 0 0 10px rgba(139, 69, 19, 0.3);
+  box-shadow: 0 0 10px rgba(13, 148, 136, 0.3);
 }
 
 .filter-select option {
-  background: #1f120a;
+  background: #0e1a19;
 }
 
 /* ===== FEATURES DROPDOWN ===== */
 
 .features-toggle {
-  background: rgba(45, 26, 16, 0.85);
-  border: 1px solid rgba(160, 82, 45, 0.25);
+  background: rgba(18, 36, 34, 0.85);
+  border: 1px solid rgba(20, 184, 166, 0.25);
 }
 
 .features-toggle:hover,
 .features-toggle.active {
-  box-shadow: 0 0 10px rgba(139, 69, 19, 0.3);
+  box-shadow: 0 0 10px rgba(13, 148, 136, 0.3);
 }
 
 .features-dropdown {
-  border: 1px solid rgba(160, 82, 45, 0.4);
-  box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 20px rgba(139, 69, 19, 0.2);
+  border: 1px solid rgba(20, 184, 166, 0.4);
+  box-shadow: 0 8px 32px rgba(0,0,0,0.6), 0 0 20px rgba(13, 148, 136, 0.2);
 }
 
 .feature-item:hover {
-  color: #e8c9a0;
+  color: #ccfbf1;
 }
 
 /* ===== RESULT HEADER ===== */
 
 .result-header {
-  color: #8a7864;
+  color: #6f8a84;
 }
 
 /* ===== CHANNEL CARD ===== */
 
 .channel-card-icon {
-  border: 2px solid rgba(160, 82, 45, 0.4);
-  box-shadow: 0 0 14px rgba(139, 69, 19, 0.3);
+  border: 2px solid rgba(20, 184, 166, 0.4);
+  box-shadow: 0 0 14px rgba(13, 148, 136, 0.3);
 }
 
 .verified-badge {
-  color: #1f120a;
+  color: #0e1a19;
 }
 
 .channel-card-subs {
-  color: #a89888;
+  color: #93a8a3;
 }
 
 .channel-card-desc {
-  color: #8a7864;
+  color: #6f8a84;
 }
 
 /* ===== PLAYLIST CARD ===== */
 
 .playlist-count-badge {
-  color: #deb887;
-  border: 1px solid rgba(160, 82, 45, 0.3);
+  color: #99f6e4;
+  border: 1px solid rgba(20, 184, 166, 0.3);
 }
 
 /* ===== PAGINATION ===== */
 
 .page-btn {
-  background: rgba(45, 26, 16, 0.85);
-  border: 1px solid rgba(160, 82, 45, 0.3);
+  background: rgba(18, 36, 34, 0.85);
+  border: 1px solid rgba(20, 184, 166, 0.3);
 }
 
 .page-btn:hover:not(:disabled) {
-  background: rgba(139, 69, 19, 0.15);
+  background: rgba(13, 148, 136, 0.15);
 }
 
 /* ===== RESPONSIVE ===== */
@@ -122,7 +122,7 @@
 
 /* ===== SOURCE BADGE ===== */
 [data-ui="pro"] .search-source-badge.source-invidious { background: #0d2137; color: #64b5f6; border-color: #1565c0; }
-[data-ui="pro"] .search-source-badge.source-youtubei  { background: #3a1f00; color: #ffb74d; border-color: #e65100; }
+[data-ui="pro"] .search-source-badge.source-youtubei  { background: #042f2e; color: #ffb74d; border-color: #e65100; }
 [data-ui="pro"] .search-source-badge.source-worker    { background: #2a1033; color: #ce93d8; border-color: #7b1fa2; }
 
 /* ===== SEARCH RESULTS — HORIZONTAL LIST LAYOUT ===== */

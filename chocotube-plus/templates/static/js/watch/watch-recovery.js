@@ -87,6 +87,7 @@ let _recoveryStallTimer = null;
 // リセットされ、格下げは1つの動画読み込みにつき1回だけ。
 let _hqDowngradedGen = -1;
 let _hqVideoTriedUrls = new Set();
+let _hqAudioTriedUrls = new Set();
 
 function _recoveryToast() {
   if (_playbackRecovery.notified) return;
@@ -163,13 +164,21 @@ function _muxedCandidateUrl() {
   const formats = (sd && sd.formatStreams) || [];
   const usable = formats.filter(f => f && f.url);
   if (usable.length) {
-    const preferred = ['1080p60', '1080p', '720p60', '720p', '480p', '360p', '240p', '144p'];
-    usable.sort((a, b) => {
-      const ai = preferred.indexOf(a.qualityLabel);
-      const bi = preferred.indexOf(b.qualityLabel);
-      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+    // 元リストの並びを壊さないようコピーしてから並べ替える。
+    // 画質の好み（abe_pref_quality）があればそれ以下で一番高いもの、
+    // 無ければ一番高いもの（1440p / 2160p も正しく最上位になる）。
+    const sorted = [...usable].sort((a, b) => {
+      const ha = (typeof abeFormatHeight === 'function') ? abeFormatHeight(a) : (parseInt(a.qualityLabel) || 0);
+      const hb = (typeof abeFormatHeight === 'function') ? abeFormatHeight(b) : (parseInt(b.qualityLabel) || 0);
+      if (hb !== ha) return hb - ha;
+      return (parseInt(b.fps) || 0) - (parseInt(a.fps) || 0);
     });
-    return usable[0].url;
+    const pref = (typeof abePrefQuality === 'function') ? abePrefQuality() : null;
+    if (pref && typeof abePickByPrefQuality === 'function') {
+      const picked = abePickByPrefQuality(sorted, pref);
+      if (picked) return picked.url;
+    }
+    return sorted[0].url;
   }
   if (typeof lastNormalStreamSrc !== 'undefined' && lastNormalStreamSrc) return lastNormalStreamSrc;
   return '';
@@ -233,13 +242,18 @@ function handlePlaybackFailure(reason) {
     _playbackRecovery.reset();
     _recoveryGen = gen;
     _hqVideoTriedUrls = new Set();
+    _hqAudioTriedUrls = new Set();
   }
 
   const action = _playbackRecovery.onFailure();
   if (action === 'wait') {
     if (!_recoveryWaitTimer) {
+      const waitGen = gen;
       _recoveryWaitTimer = setTimeout(() => {
         _recoveryWaitTimer = null;
+        // 待っている間に別の動画へ移っていたら、前の動画の失敗を
+        // 新しい動画のリカバリとして数えない。
+        if (waitGen !== ((typeof _reloadGen !== 'undefined') ? _reloadGen : 0)) return;
         handlePlaybackFailure(reason);
       }, _playbackRecovery.waitMs());
     }
@@ -324,14 +338,21 @@ function _initHQAudioRecovery(player) {
   audio.addEventListener('error', () => {
     if (typeof hqActive === 'undefined' || !hqActive) return;
     const select = document.getElementById('hqAudioSelect');
-    const currentUrl = select ? select.value : (audio.src || '');
+    const currentUrl = audio.src || (select ? select.value : '');
     if (!currentUrl) return;
+    // 試行済みを覚える。従来は「現在と違う最初の形式」を選び続け、
+    // 3形式以上あると死んだ形式同士を行き来して全体リカバリへ
+    // 進めなかった。
+    _hqAudioTriedUrls.add(currentUrl);
+    if (select && select.value) _hqAudioTriedUrls.add(select.value);
     const next = (typeof streamAudioFormats !== 'undefined' ? streamAudioFormats : [])
       .map(f => f && f.url)
-      .find(u => u && u !== currentUrl && u !== audio.src);
+      .find(u => u && !_hqAudioTriedUrls.has(u));
     if (next) {
+      _hqAudioTriedUrls.add(next);
       // 映像はそのまま、音声だけ差し替える（再取得はしない）。
-      // select の表示とは一時的にずれるが、選び直せば同期する。
+      // select の表示も合わせておく。
+      if (select) { try { select.value = next; } catch (_) {} }
       audio.src = next;
       try { audio.currentTime = player.currentTime; } catch (_) {}
       if (!player.paused) audio.play().catch(() => {});

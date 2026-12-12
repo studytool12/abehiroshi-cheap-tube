@@ -1275,3 +1275,19 @@ main {
   opacity: 1;
   transform: translateX(-50%) translateY(0);
 }
+
+/* ===== 表示の自由度: カード密度（設定ページ abe_pref_density） =====
+   base.html が html[data-density] を付ける。テーマCSSより詳細度が高いので
+   どのテーマでも効く。standard（未指定）は従来どおり。 */
+html[data-density="compact"] .video-card { padding: 0.35rem 0; }
+html[data-density="compact"] .thumb-wrap { flex-basis: 148px; width: 148px; border-radius: 8px; }
+html[data-density="compact"] .card-info { padding-left: 0.65rem; }
+html[data-density="compact"] .card-title { font-size: 0.9rem; line-height: 1.35; }
+html[data-density="compact"] .card-meta { font-size: 0.75rem; gap: 0.12rem; }
+@media (min-width: 640px) {
+  html[data-density="large"] .video-card { padding: 0.95rem 0; }
+  html[data-density="large"] .thumb-wrap { flex-basis: 264px; width: 264px; border-radius: 12px; }
+  html[data-density="large"] .card-info { padding-left: 1.15rem; }
+  html[data-density="large"] .card-title { font-size: 1.06rem; }
+  html[data-density="large"] .card-meta { font-size: 0.85rem; }
+}

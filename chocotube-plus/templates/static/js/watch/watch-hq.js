@@ -93,12 +93,14 @@ function applyHQStream(restoreTime, autoplay) {
   const audio = document.getElementById('hqAudio');
   const status = document.getElementById('hqStatus');
 
-  const videoUrl = videoSelect.value;
-  const audioUrl = audioSelect.value;
+  const videoUrl = videoSelect ? videoSelect.value : '';
+  const audioUrl = audioSelect ? audioSelect.value : '';
 
   if (!videoUrl || !audioUrl) {
-    status.textContent = 'ストリームが見つかりません';
-    status.className = 'hq-status hq-fail';
+    if (status) {
+      status.textContent = 'ストリームが見つかりません';
+      status.className = 'hq-status hq-fail';
+    }
     return;
   }
 
@@ -110,6 +112,10 @@ function applyHQStream(restoreTime, autoplay) {
   audio.src = audioUrl;
   audio.volume = volState.vol;
   audio.muted = volState.muted;
+  // 映像側の再生速度に音声も合わせる（src 張り直しで 1x に戻らない
+  // よう defaultPlaybackRate も揃える）。
+  audio.playbackRate = player.playbackRate;
+  audio.defaultPlaybackRate = player.defaultPlaybackRate || player.playbackRate;
 
   setupHQSync(player, audio);
 
@@ -123,14 +129,20 @@ function applyHQStream(restoreTime, autoplay) {
     tryAutoplay(player, audio);
   }
 
-  status.textContent = '';
-  status.className = 'hq-status';
+  if (status) {
+    status.textContent = '';
+    status.className = 'hq-status';
+  }
   // v1.41: HQの映像・音声の選択をサマリー行に反映する。
   if (typeof updateStreamSummary === 'function') updateStreamSummary();
 }
 
 function initHQMode(streamData) {
-  const adaptiveFormats = streamData.adaptiveFormats || [];
+  // 新しい形式リストが来たら、リカバリの試行済み記録は捨てる
+  // （前の動画で死んだ形式を新しい動画でも避け続けないため）。
+  try { _hqAudioTriedUrls = new Set(); } catch (_) {}
+  try { _hqVideoTriedUrls = new Set(); } catch (_) {}
+  const adaptiveFormats = (streamData && streamData.adaptiveFormats) || [];
 
   function videoHeight(f) {
     const fromLabel = parseInt(f.qualityLabel);
@@ -154,7 +166,7 @@ function initHQMode(streamData) {
   const CODEC_PREF = { 'H.264': 0, 'VP9': 1, 'AV1': 2 };
 
   const videoFormats = adaptiveFormats
-    .filter(f => f.type && f.type.startsWith('video/'))
+    .filter(f => f && f.url && f.type && f.type.startsWith('video/'))
     .sort((a, b) => {
       const hDiff = videoHeight(b) - videoHeight(a);
       if (hDiff !== 0) return hDiff;
@@ -162,7 +174,7 @@ function initHQMode(streamData) {
     });
 
   const audioFormats = adaptiveFormats
-    .filter(f => f.type && f.type.startsWith('audio/'))
+    .filter(f => f && f.url && f.type && f.type.startsWith('audio/'))
     .sort((a, b) => (parseInt(b.bitrate) || 0) - (parseInt(a.bitrate) || 0));
 
   if (audioFormats.length > 0) {
@@ -220,6 +232,14 @@ function initHQMode(streamData) {
     document.querySelectorAll('.vctrls-dd-wrap.dd-open').forEach(w => w.classList.remove('dd-open'));
   }
 
+  // 自由度設定 abe_pref_quality があれば、HQ／ペア再生の初期映像も
+  // 好み以下で一番高い画質にする（形式リストはレベル制限済みなので
+  // 上限は超えない）。無ければ従来通り最高画質。
+  const _prefQ = (typeof abePrefQuality === 'function') ? abePrefQuality() : null;
+  const _prefFmt = (_prefQ && typeof abePickByPrefQuality === 'function')
+    ? abePickByPrefQuality(videoFormats, _prefQ) : null;
+  const _defaultVideoUrl = _prefFmt ? _prefFmt.url : (videoFormats[0] && videoFormats[0].url);
+
   videoSelect.innerHTML = '';
   if (vcHQVidOpts) vcHQVidOpts.innerHTML = '';
   videoFormats.forEach((f, i) => {
@@ -229,7 +249,7 @@ function initHQMode(streamData) {
     const opt = document.createElement('option');
     opt.value = f.url;
     opt.textContent = label;
-    if (i === 0) opt.selected = true; // always pick the best (sorted highest first)
+    if (f.url === _defaultVideoUrl) opt.selected = true;
     videoSelect.appendChild(opt);
 
     if (vcHQVidOpts) {

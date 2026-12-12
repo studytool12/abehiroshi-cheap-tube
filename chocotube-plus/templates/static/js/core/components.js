@@ -183,7 +183,7 @@ function updateShortsShelfSources(shelfEl, sources) {
   const sourcesEl = shelfEl.querySelector('.shorts-shelf-sources');
   if (!sourcesEl) return;
   const SOURCE_LABELS = {
-    choco: 'チョコAPI',
+    choco: '自前API',
     xeroxyt: 'Xeroxyt',
     cse: 'CSE',
     invidious: 'Invidious',

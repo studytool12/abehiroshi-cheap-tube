@@ -92,6 +92,21 @@
 
         <div class="settings-row">
           <div class="settings-row-info">
+            <div class="settings-row-label">画質の好み</div>
+            <div class="settings-row-desc">動画を開いたときに優先する画質。レベル上限を超える画質は上限までになります</div>
+          </div>
+          <select class="settings-select" id="prefQualitySelect">
+            <option value="auto" selected>自動（おすすめ）</option>
+            <option value="144">144p（節約）</option>
+            <option value="360">360p</option>
+            <option value="480">480p</option>
+            <option value="720">720p</option>
+            <option value="1080">1080p</option>
+          </select>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
             <div class="settings-row-label">デフォルト音量</div>
             <div class="settings-row-desc">動画を開いたときに自動的に適用される音量</div>
           </div>
@@ -151,6 +166,32 @@
     <!-- ===== 画面・壁紙タブ（v1.4） ===== -->
     <div class="settings-tab-panel" data-panel="appearance">
       <section class="settings-section">
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">カードの密度</div>
+            <div class="settings-row-desc">動画一覧のサムネイルと文字の大きさ。次に開いたときもそのまま効きます</div>
+          </div>
+          <select class="settings-select" id="prefDensitySelect">
+            <option value="standard" selected>標準</option>
+            <option value="compact">コンパクト（たくさん表示）</option>
+            <option value="large">大きめ（見やすく）</option>
+          </select>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">アクセントカラー</div>
+            <div class="settings-row-desc">ボタンやリンクなどの差し色。テーマの色より優先されます</div>
+          </div>
+          <select class="settings-select" id="prefAccentSelect">
+            <option value="teal" selected>ティール（標準）</option>
+            <option value="blue">ブルー</option>
+            <option value="violet">バイオレット</option>
+            <option value="pink">ピンク</option>
+            <option value="green">グリーン</option>
+          </select>
+        </div>
 
         <div class="settings-row settings-row--col">
           <div class="settings-row-info">

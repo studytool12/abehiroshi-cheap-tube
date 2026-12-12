@@ -11,13 +11,13 @@ body.page-settings .settings-header {
 /* ===== SECTION ===== */
 
 body.page-settings .settings-section-title {
-  background: rgba(160, 82, 45, 0.06);
+  background: rgba(20, 184, 166, 0.06);
 }
 
 /* ===== ROW ===== */
 
 body.page-settings .settings-row:hover {
-  background: rgba(160, 82, 45, 0.04);
+  background: rgba(20, 184, 166, 0.04);
 }
 
 /* ===== SELECT ===== */
@@ -27,7 +27,7 @@ body.page-settings .settings-row:hover {
 /* ===== DANGER BUTTON ===== */
 
 body.page-settings .settings-danger-btn {
-  color: #d49060;
+  color: #5eead4;
 }
 
 /* ===== TOAST ===== */
@@ -52,27 +52,27 @@ body.page-settings .settings-danger-btn {
 }
 
 body.page-channel .home-featured-iframe-box {
-  background: #150b06;
+  background: #080f0e;
 }
 
 body.page-channel .home-vc-thumb-wrap {
-  background: #241612;
+  background: #101d1b;
 }
 
 body.page-channel .home-ch-icon {
-  background: #3a2418;
+  background: #1a2e2b;
 }
 
 body.page-channel .home-ch-icon-placeholder {
-  background: #3a2418;
+  background: #1a2e2b;
 }
 
 body.page-channel .home-post-avatar {
-  background: #3a2418;
+  background: #1a2e2b;
 }
 
 body.page-channel .home-post-avatar-ph {
-  background: #3a2418;
+  background: #1a2e2b;
 }
 
 @media (max-width: 768px) {
@@ -108,5 +108,5 @@ body.page-channel .home-post-avatar-ph {
 }
 
 body.page-channel .home-vc-playlist-placeholder {
-  background: #241612;
+  background: #101d1b;
 }

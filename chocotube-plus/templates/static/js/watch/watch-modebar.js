@@ -158,11 +158,11 @@ function initModeBar(videoId) {
         doStreamAlt(_vid).catch(() => {
           if (_skel) _skel.hidden = true;
           errorEl.hidden = false;
-          errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+          errorMsg.textContent = 'ストリームURLが取得できませんでした。しばらく経ってから再試行してください。';
         });
       } else {
         errorEl.hidden = false;
-        errorMsg.textContent = 'このAPIではストリームURLが取得できませんでした。YouTubeで視聴してください。';
+        errorMsg.textContent = 'ストリームURLが取得できませんでした。しばらく経ってから再試行してください。';
       }
     }
   });

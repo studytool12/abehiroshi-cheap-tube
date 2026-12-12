@@ -392,7 +392,7 @@ body.page-watch .vctrls-btn:hover {
   background: rgba(255,255,255,0.1);
 }
 body.page-watch .vctrls-btn-active {
-  color: var(--accent-bright, #38bdf8);
+  color: var(--accent-bright, #0ea5a4);
   background: rgba(255,255,255,0.12);
 }
 body.page-watch .vctrls-btn svg { display: block; }
@@ -3314,7 +3314,7 @@ body.page-watch .dl-upgrade-text {
   margin-bottom: 0.6rem;
 }
 body.page-watch .dl-upgrade-link {
-  color: var(--accent-bright, #38bdf8);
+  color: var(--accent-bright, #0ea5a4);
   font-size: 0.88rem;
 }
 body.page-watch .dl-limit-banner {
@@ -3355,7 +3355,7 @@ body.page-watch .playback-info-title { flex: 1; }
 body.page-watch .playback-info-toggle {
   font-size: 1.1rem;
   line-height: 1;
-  color: var(--accent-bright, #0000cc);
+  color: var(--accent-bright, #0d9488);
   flex-shrink: 0;
   transition: transform 0.2s;
 }
@@ -3404,12 +3404,12 @@ body.page-watch .clip-field-input::placeholder {
   opacity: 0.6;
 }
 body.page-watch .clip-field-input:focus {
-  border-color: var(--accent-bright, #0000cc);
+  border-color: var(--accent-bright, #0d9488);
   background: rgba(139,92,246,0.08);
 }
 body.page-watch .clip-plus {
   font-size: 1.1rem;
-  color: var(--accent-bright, #0000cc);
+  color: var(--accent-bright, #0d9488);
   flex-shrink: 0;
   padding-bottom: 0.42rem;
   line-height: 1;
@@ -3439,7 +3439,7 @@ body.page-watch .clip-apply-btn {
   transition: background 0.15s, opacity 0.15s;
   white-space: nowrap;
 }
-body.page-watch .clip-apply-btn:hover { background: var(--accent-bright, #0000cc); }
+body.page-watch .clip-apply-btn:hover { background: var(--accent-bright, #0d9488); }
 body.page-watch .clip-apply-btn:disabled { opacity: 0.4; cursor: default; }
 body.page-watch .clip-clear-btn {
   padding: 0.42rem 0.8rem;
@@ -3455,7 +3455,7 @@ body.page-watch .clip-clear-btn {
 body.page-watch .clip-clear-btn:hover { background: rgba(255,255,255,0.13); }
 body.page-watch .clip-active-label {
   font-size: 0.74rem;
-  color: #0000cc;
+  color: #0d9488;
   margin-top: -0.3rem;
 }
 
@@ -3534,7 +3534,7 @@ body.page-watch .sleep-btn.active {
 body.page-watch .sleep-remaining {
   font-size: 0.8rem;
   font-weight: 700;
-  color: var(--accent-bright, #0000cc);
+  color: var(--accent-bright, #0d9488);
   white-space: nowrap;
 }
 body.page-watch .switch-btn {
@@ -3552,7 +3552,7 @@ body.page-watch .switch-btn {
   flex-shrink: 0;
 }
 body.page-watch .switch-btn[data-state="checked"] {
-  background: var(--accent-bright, #0000cc);
+  background: var(--accent-bright, #0d9488);
 }
 body.page-watch .switch-thumb {
   position: absolute;

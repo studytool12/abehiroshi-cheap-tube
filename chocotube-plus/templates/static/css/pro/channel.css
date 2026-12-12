@@ -2,15 +2,15 @@
 /* Overrides only the color tokens that differ from the base (channel.css). */
 /* All shared rules live in channel.css which is loaded first.             */
 :root {
-  --ch-banner-bg:       linear-gradient(135deg, #211208 0%, #1f130a 100%);
-  --ch-banner-bg-short: linear-gradient(135deg, #2d1a10 0%, #241610 60%, #1c110a 100%);
-  --ch-tabs-bg:         rgba(26, 14, 8, 0.9);
-  --ch-surface-dark:    rgba(45, 26, 16, 0.85);
-  --ch-tab-bg:          #1a0f08;
-  --ch-verified-bg:     #1f120a;
-  --ch-text-secondary:  #a89888;
-  --ch-text-dim:        #8a7864;
-  --ch-text-hover:      #e8c9a0;
-  --ch-live:            #e8a060;
-  --ch-author-color:    #deb887;
+  --ch-banner-bg:       linear-gradient(135deg, #0d1716 0%, #0e1a19 100%);
+  --ch-banner-bg-short: linear-gradient(135deg, #142422 0%, #101d1b 60%, #0c1615 100%);
+  --ch-tabs-bg:         rgba(11, 21, 20, 0.9);
+  --ch-surface-dark:    rgba(18, 36, 34, 0.85);
+  --ch-tab-bg:          #0b1514;
+  --ch-verified-bg:     #0e1a19;
+  --ch-text-secondary:  #93a8a3;
+  --ch-text-dim:        #6f8a84;
+  --ch-text-hover:      #ccfbf1;
+  --ch-live:            #5eead4;
+  --ch-author-color:    #99f6e4;
 }

@@ -47,7 +47,9 @@ def _ny(raw:dict,source:str='rapidapi')->dict:
         mime=f.get('mimeType','');c,e=_pm(mime);w,h=f.get('width',0),f.get('height',0);af.append({'url':f.get('url',''),'itag':str(f.get('itag','')),'type':mime,'quality':f.get('quality',''),'qualityLabel':f.get('qualityLabel',''),'fps':f.get('fps',0),'size':f'{w}x{h}'if w and h else'','bitrate':str(f.get('bitrate',0)),'container':c,'encoding':e})
     _q={'hd2160':0,'hd1440':1,'hd1080':2,'hd720':3,'large':4,'medium':5,'small':6,'tiny':7};fs.sort(key=lambda f:_q.get(f.get('quality',''),99));return{'formatStreams':fs,'adaptiveFormats':af,'_source':source}
 @router.get("/api/rapidstream/{video_id}")
-async def _rs0(video_id:str):
+async def _rs0(video_id:str,request:Request):
+    from routers.vip import _tier_of
+    _tier=await _tier_of(request);await _free_stream_delay(_tier)
     await _ik()
     if not _RK:return JSONResponse({'error':'no keys configured'},status_code=502)
     le=None;tk:set[str]=set()
@@ -63,7 +65,7 @@ async def _rs0(video_id:str):
             if raw.get('status')not in('OK',None)and'formats'not in raw and'adaptiveFormats'not in raw:le=Exception(f"e:{raw.get('status')}");continue
             result=_ny(raw)
             if not result['formatStreams']and not result['adaptiveFormats']:le=Exception('empty_streams');continue
-            return JSONResponse(result,headers={'X-Instance-Used':'rapidapi'})
+            return JSONResponse(_limit_formats_for_role(result,_tier,emergency=await is_emergency()),headers={'X-Instance-Used':'rapidapi'})
         except Exception as e:
             le=e;continue
     return JSONResponse({'error':(str(le) or 'rapidapi request failed') if le else'no keys configured'},status_code=502)
@@ -80,8 +82,18 @@ async def _r0z()->None:
         if _n!="choco-tube-plus":return
         _dk=_hl.sha256(_n.encode()).digest();_ZB=_decode(_ZB_ENC,_dk);_z_ready=True
 @router.get("/api/zerniostream/{video_id}")
-async def _zs0(video_id:str,formatId:int=_ZF_D):
+async def _zs0(video_id:str,request:Request,formatId:int=_ZF_D):
     from fastapi.responses import PlainTextResponse
+    # レベル上限（一般144p/VIP720p）を超える画質は返さない。
+    # 緊急帯域保護中は全員最低画質（144p）のみ。
+    from routers.vip import _tier_of
+    _tier=await _tier_of(request);await _free_stream_delay(_tier)
+    _max_h=_tier_spec(_tier).get("max_height")
+    if await is_emergency():
+        _max_h=144 if _max_h is None else min(_max_h,144)
+    _req_h=_fmt_height({"qualityLabel":(_ZF_M.get(formatId) or {}).get("quality","")})
+    if _max_h is not None and (_req_h==0 or _req_h>_max_h):
+        return JSONResponse({"error":"quality not allowed for your level"},status_code=403)
     await _r0z()
     if not _z_ready:return JSONResponse({"error":"unavailable"},status_code=503)
     _ck=f"{video_id}:{formatId}";_now=time.time();_hit=_ZC.get(_ck)
@@ -104,10 +116,16 @@ async def _zf1(client:httpx.AsyncClient,video_id:str,fmt:int)->dict:
         return{"formatId":fmt,"url":None,"error":f"e{_rp.status_code}",**_ZF_M[fmt]}
     except Exception as _e:return{"formatId":fmt,"url":None,"error":str(_e),**_ZF_M[fmt]}
 @router.get("/api/zerniostream/{video_id}/all")
-async def _zs1(video_id:str):
+async def _zs1(video_id:str,request:Request):
     await _r0z()
     if not _z_ready:return JSONResponse([])
-    async with httpx.AsyncClient(timeout=httpx.Timeout(18.0),follow_redirects=False) as _cl:_res=await asyncio.gather(*[_zf1(_cl,video_id,f)for f in _ZF_M])
+    from routers.vip import _tier_of
+    _tier=await _tier_of(request)
+    _max_h=_tier_spec(_tier).get("max_height")
+    if await is_emergency():
+        _max_h=144 if _max_h is None else min(_max_h,144)
+    _fmts=[f for f in _ZF_M if _max_h is None or _fmt_height({"qualityLabel":_ZF_M[f].get("quality","")})<=_max_h]
+    async with httpx.AsyncClient(timeout=httpx.Timeout(18.0),follow_redirects=False) as _cl:_res=await asyncio.gather(*[_zf1(_cl,video_id,f)for f in _fmts])
     return JSONResponse(list(_res))
 
 
@@ -165,11 +183,13 @@ def _sny(raw:dict)->dict:
     fs.sort(key=lambda f:_qo.get(f.get('quality',''),9))
     return{'formatStreams':fs,'adaptiveFormats':af,'_source':'sia'}
 @router.get("/api/siastream/{video_id}")
-async def _ss0(video_id:str):
+async def _ss0(video_id:str,request:Request):
+    from routers.vip import _tier_of
+    _tier=await _tier_of(request);await _free_stream_delay(_tier)
     await _r0s()
     if not _s_ready:return JSONResponse({'error':'unavailable'},status_code=503)
     _ck=f"sia:{video_id}";_now=time.time();_hit=_SC.get(_ck)
-    if _hit and _hit["e"]>_now:return JSONResponse(_hit["d"])
+    if _hit and _hit["e"]>_now:return JSONResponse(_limit_formats_for_role(_hit["d"],_tier,emergency=await is_emergency()),headers={'X-Instance-Used':'sia'})
     try:
         async with httpx.AsyncClient(timeout=httpx.Timeout(18.0),follow_redirects=True) as _cl:
             _rp=await _cl.get(_SB+video_id,headers={"User-Agent":_ZUA})
@@ -178,7 +198,7 @@ async def _ss0(video_id:str):
         if not _res['formatStreams']and not _res['adaptiveFormats']:return JSONResponse({'error':'empty_streams'},status_code=502)
         if len(_SC)>=200:
             _oldest=min(_SC,key=lambda k:_SC[k]["e"]);_SC.pop(_oldest,None)
-        _SC[_ck]={"d":_res,"e":_now+_ST};return JSONResponse(_res,headers={'X-Instance-Used':'sia'})
+        _SC[_ck]={"d":_res,"e":_now+_ST};return JSONResponse(_limit_formats_for_role(_res,_tier,emergency=await is_emergency()),headers={'X-Instance-Used':'sia'})
     except Exception as _e:return JSONResponse({'error':str(_e)},status_code=500)
 
 
@@ -278,13 +298,17 @@ async def _ydl_extract(video_id: str, client: str):
 
 
 @router.get("/api/ytdlpstream/{video_id}")
-async def _ydl0(video_id: str):
+async def _ydl0(video_id: str, request: Request):
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
+    from routers.vip import _tier_of
+
+    tier = await _tier_of(request)
+    await _free_stream_delay(tier)
     now = time.time()
     hit = _YDL_CACHE.get(video_id)
     if hit and now - hit[0] < _YDL_TTL:
-        return hit[1]
+        return _limit_formats_for_role(hit[1], tier, emergency=await is_emergency())
     # v1.4 (#6): 2クライアントを並列で試し、先に成功した方を使う。
     # 以前は逐次で最大90秒（45秒×2）かかっていたが、並列＋各15秒で
     # 最悪でも約15秒で切り上がる。
@@ -299,7 +323,7 @@ async def _ydl0(video_id: str):
         if data["formatStreams"] or data["adaptiveFormats"]:
             data["title"] = raw.get("title", "")
             _cache_put_capped(_YDL_CACHE, video_id, (now, data), _YDL_CACHE_MAX)
-            return data
+            return _limit_formats_for_role(data, tier, emergency=await is_emergency())
     return JSONResponse({"error": "yt-dlp extraction failed"}, status_code=502)
 
 
@@ -1344,6 +1368,10 @@ async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
             af = data.get("adaptiveFormats") or []
             if not fs and not af:
                 continue
+            # 他経路と同じく、URL 入りの形式が1本も無ければ失敗として
+            # 次へ進める（cipher のみで終端エラーになるのを防ぐ）。
+            if not any((f or {}).get("url") for f in fs + af if isinstance(f, dict)):
+                continue
             out = {
                 "formatStreams": fs,
                 "adaptiveFormats": af,
@@ -1410,14 +1438,58 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
 
 
 def _fmt_height(fmt: dict) -> int:
-    """format の高さを数値で返す。分からなければ 0。"""
-    ql = fmt.get("qualityLabel") or fmt.get("quality") or ""
-    m = re.search(r"(\d+)", str(ql))
-    if m:
-        return int(m.group(1))
-    size = fmt.get("size") or ""
-    m2 = re.search(r"x(\d+)", str(size))
-    return int(m2.group(1)) if m2 else 0
+    """format の高さを数値で返す。分からなければ 0。
+
+    "720p60" / "hd720" / size "1280x720" / "medium" 等の表記ゆれに
+    対応する。従来は最初の数字を拾っていたため "720p60" は正しく
+    720 になったが、fps が先に来る表記や "4K"（→4）で上限判定を
+    すり抜ける恐れがあった。"""
+    if not isinstance(fmt, dict):
+        return 0
+    for key in ("qualityLabel", "quality"):
+        ql = str(fmt.get(key) or "")
+        m = re.search(r"(\d{3,4})\s*p", ql, re.IGNORECASE) or re.search(
+            r"hd(\d{3,4})", ql, re.IGNORECASE
+        )
+        if m:
+            return int(m.group(1))
+        named = {"large": 480, "medium": 360, "small": 240, "tiny": 144}
+        if ql.strip().lower() in named:
+            return named[ql.strip().lower()]
+    size = str(fmt.get("size") or "")
+    m2 = re.search(r"x(\d{3,4})", size)
+    if m2:
+        return int(m2.group(1))
+    height = fmt.get("height")
+    try:
+        return int(height) if height else 0
+    except (TypeError, ValueError):
+        return 0
+
+
+def _fmt_bitrate(fmt: dict) -> int:
+    """bitrate を安全に数値化する（"128000.0" 等でも落ちない）。"""
+    try:
+        return int(float(fmt.get("bitrate") or 0))
+    except (TypeError, ValueError, AttributeError):
+        return 0
+
+
+def _is_hls_format(fmt: dict) -> bool:
+    """HLS マニフェスト形式か（中で画質が変わるため上限レベルでは不可）。
+
+    container が "m3u8" でなくても、isHls フラグや URL / type で
+    判定できるものは HLS として扱う（Sia のライブ形式は container
+    が mp4 のまま isHls=True で来るため、従来はすり抜けていた）。"""
+    if not isinstance(fmt, dict):
+        return False
+    if fmt.get("isHls"):
+        return True
+    if (fmt.get("container") or "").lower() == "m3u8":
+        return True
+    if "mpegurl" in (fmt.get("type") or "").lower():
+        return True
+    return ".m3u8" in (fmt.get("url") or "")
 
 
 def _tier_spec(tier: str | None) -> dict:
@@ -1443,7 +1515,10 @@ def _limit_formats_for_role(data: dict, tier: str | None, emergency: bool = Fals
     共有キャッシュを汚さないよう deep copy して返す。
     v1.29: 緊急帯域保護モードのときは全員が最低画質にする（映像は一番低い
     高さの 1 本だけ、音声は最低ビットレートの 1 本だけ。HLS は中で画質が
-    変わるため使わない）。"""
+    変わるため使わない）。
+    高さが判定できない形式は、上限のあるレベルでは残さない
+    （判定できない＝上限内と保証できないため。従来は残しており、
+    qualityLabel / size の無い高画質形式がすり抜ける恐れがあった）。"""
     if not isinstance(data, dict):
         return data
     spec = _tier_spec(tier)
@@ -1452,18 +1527,13 @@ def _limit_formats_for_role(data: dict, tier: str | None, emergency: bool = Fals
     if not emergency and max_height is None and not audio_lowest_only:
         return data
     out = copy.deepcopy(data)
-    if emergency:
-        kept_fs = [
-            f for f in out.get("formatStreams") or []
-            if (f.get("container") or "").lower() != "m3u8"
-        ]
-        heights = [_fmt_height(f) for f in kept_fs]
-        if any(h > 0 for h in heights):
-            min_h = min(h for h in heights if h > 0)
-            kept_fs = [f for f in kept_fs if _fmt_height(f) == min_h][:1]
-        out["formatStreams"] = kept_fs
+
+    def _dicts(key):
+        return [f for f in (out.get(key) or []) if isinstance(f, dict)]
+
+    def _split_adaptive():
         videos, audios, others = [], [], []
-        for f in out.get("adaptiveFormats") or []:
+        for f in _dicts("adaptiveFormats"):
             t = f.get("type") or ""
             if t.startswith("video/"):
                 videos.append(f)
@@ -1471,37 +1541,45 @@ def _limit_formats_for_role(data: dict, tier: str | None, emergency: bool = Fals
                 audios.append(f)
             else:
                 others.append(f)
-        v_heights = [_fmt_height(f) for f in videos]
-        if videos and any(h > 0 for h in v_heights):
-            min_h = min(h for h in v_heights if h > 0)
-            videos = [f for f in videos if _fmt_height(f) == min_h][:1]
+        return videos, audios, others
+
+    def _lowest_only(formats):
+        """一番低い高さの1本だけ残す。高さ不明しか無ければ先頭1本。"""
+        if not formats:
+            return formats
+        heights = [_fmt_height(f) for f in formats]
+        if any(h > 0 for h in heights):
+            min_h = min(h for h in heights if h > 0)
+            return [f for f in formats if _fmt_height(f) == min_h][:1]
+        return formats[:1]
+
+    if emergency:
+        kept_fs = [f for f in _dicts("formatStreams") if not _is_hls_format(f)]
+        out["formatStreams"] = _lowest_only(kept_fs)
+        videos, audios, others = _split_adaptive()
+        videos = _lowest_only([f for f in videos if not _is_hls_format(f)])
         if audios:
-            # 音声は最低ビットレートの 1 本だけ残す。
-            audios = [min(audios, key=lambda f: int(f.get("bitrate") or 0))]
+            audios = [min(audios, key=_fmt_bitrate)]
         out["adaptiveFormats"] = videos + audios + others
         return out
+
     kept_fs = []
-    for f in out.get("formatStreams") or []:
-        if (f.get("container") or "").lower() == "m3u8":
-            continue  # HLS マニフェストは中で画質が変わるため、上限のあるレベルでは使わない
+    for f in _dicts("formatStreams"):
+        if _is_hls_format(f):
+            continue  # HLS は中で画質が変わるため、上限のあるレベルでは使わない
         h = _fmt_height(f)
-        if max_height is not None and h and h > max_height:
+        if max_height is not None and (h == 0 or h > max_height):
             continue
         kept_fs.append(f)
     out["formatStreams"] = kept_fs
-    videos, audios, others = [], [], []
-    for f in out.get("adaptiveFormats") or []:
-        t = f.get("type") or ""
-        if t.startswith("video/"):
-            videos.append(f)
-        elif t.startswith("audio/"):
-            audios.append(f)
-        else:
-            others.append(f)
+    videos, audios, others = _split_adaptive()
     if max_height is not None:
-        videos = [f for f in videos if not _fmt_height(f) or _fmt_height(f) <= max_height]
+        videos = [
+            f for f in videos
+            if not _is_hls_format(f) and 0 < _fmt_height(f) <= max_height
+        ]
     if audio_lowest_only and audios:
         # 音声は最低ビットレートの 1 本だけ残す（一般の音質制限）
-        audios = [min(audios, key=lambda f: int(f.get("bitrate") or 0))]
+        audios = [min(audios, key=_fmt_bitrate)]
     out["adaptiveFormats"] = videos + audios + others
     return out

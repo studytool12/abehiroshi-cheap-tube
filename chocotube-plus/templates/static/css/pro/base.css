@@ -2,33 +2,33 @@
 [hidden] { display: none !important; }
 
 :root {
-  --bg: #1a0e08;
-  --bg-deep: #120904;
-  --surface: rgba(45, 26, 16, 0.85);
-  --surface2: rgba(60, 35, 22, 0.92);
-  --border: rgba(210, 140, 70, 0.22);
-  --border-glow: rgba(218, 165, 90, 0.55);
-  --accent: #8b4513;
-  --accent-bright: #d2691e;
-  --cyan: #f4a460;       /* caramel "highlight" */
-  --pink: #cd853f;       /* mocha tint */
-  --cocoa: #4a2818;
-  --cream: #f5ead8;
-  --text: #f5ead8;
-  --muted: #b8a48f;
-  --card-bg: rgba(38, 22, 14, 0.78);
-  --glow-purple: rgba(139, 69, 19, 0.45);     /* keep var name; now warm */
-  --glow-cyan: rgba(218, 165, 32, 0.4);
-  --skeleton-base: rgba(45, 26, 16, 0.9);
-  --skeleton-shine: rgba(74, 42, 22, 0.9);
-  --gradient-choco: linear-gradient(135deg, #8b4513 0%, #c46a25 50%, #f4a460 100%);
-  --gradient-mocha: linear-gradient(135deg, #4a2818, #8b4513 60%, #d2691e);
+  --bg: #0b1514;
+  --bg-deep: #060d0c;
+  --surface: rgba(18, 36, 34, 0.85);
+  --surface2: rgba(24, 48, 45, 0.92);
+  --border: rgba(94, 234, 212, 0.22);
+  --border-glow: rgba(94, 234, 212, 0.55);
+  --accent: #0d9488;
+  --accent-bright: #2dd4bf;
+  --cyan: #5eead4;       /* teal highlight */
+  --pink: #2dd4bf;       /* teal tint */
+  --deep: #134e4a;
+  --on-deep: #e6f4f1;
+  --text: #e6f4f1;
+  --muted: #9db8b2;
+  --card-bg: rgba(15, 32, 30, 0.78);
+  --glow-purple: rgba(13, 148, 136, 0.45);     /* keep var name */
+  --glow-cyan: rgba(45, 212, 191, 0.4);
+  --skeleton-base: rgba(18, 36, 34, 0.9);
+  --skeleton-shine: rgba(20, 60, 56, 0.9);
+  --gradient-accent: linear-gradient(135deg, #0d9488 0%, #14b8a6 50%, #5eead4 100%);
+  --gradient-deep: linear-gradient(135deg, #134e4a, #0d9488 60%, #2dd4bf);
   --shadow-soft: 0 10px 35px -10px rgba(0,0,0,0.6);
-  --shadow-glow: 0 0 25px rgba(210, 105, 30, 0.35), 0 8px 30px -10px rgba(0,0,0,0.7);
-  --accent-rgb: 139, 69, 19;
-  --accent2-rgb: 160, 82, 45;
-  --cyan-rgb: 210, 105, 30;
-  --accent-glow-rgb: 222, 184, 135;
+  --shadow-glow: 0 0 25px rgba(45, 212, 191, 0.35), 0 8px 30px -10px rgba(0,0,0,0.7);
+  --accent-rgb: 13, 148, 136;
+  --accent2-rgb: 20, 184, 166;
+  --cyan-rgb: 45, 212, 191;
+  --accent-glow-rgb: 153, 246, 228;
 }
 
 html { scroll-behavior: smooth; }
@@ -36,9 +36,9 @@ html { scroll-behavior: smooth; }
 body {
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   background:
-    radial-gradient(1200px 700px at 10% -10%, rgba(210, 105, 30, 0.18), transparent 60%),
-    radial-gradient(900px 600px at 100% 0%, rgba(139, 69, 19, 0.22), transparent 65%),
-    radial-gradient(700px 500px at 50% 100%, rgba(244, 164, 96, 0.1), transparent 70%),
+    radial-gradient(1200px 700px at 10% -10%, rgba(45, 212, 191, 0.18), transparent 60%),
+    radial-gradient(900px 600px at 100% 0%, rgba(13, 148, 136, 0.22), transparent 65%),
+    radial-gradient(700px 500px at 50% 100%, rgba(94, 234, 212, 0.1), transparent 70%),
     var(--bg);
   background-attachment: fixed;
   color: var(--text);

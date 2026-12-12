@@ -92,20 +92,28 @@ class ChatRoomStore:
 
     async def wait_since(self, after: int, timeout: float) -> list[dict]:
         """after より新しいメッセージを返す。無ければ最大 timeout 秒待つ。"""
+        deadline = asyncio.get_running_loop().time() + timeout
         async with self._cond:
-            msgs = self._since(after)
-            if msgs or timeout <= 0:
-                return msgs
-            if self._waiters >= MAX_WAITERS:
-                return []
-            self._waiters += 1
-            try:
-                await asyncio.wait_for(self._cond.wait(), timeout)
-            except asyncio.TimeoutError:
-                return []
-            finally:
-                self._waiters -= 1
-            return self._since(after)
+            while True:
+                msgs = self._since(after)
+                if msgs or timeout <= 0:
+                    return msgs
+                remaining = deadline - asyncio.get_running_loop().time()
+                if remaining <= 0:
+                    return []
+                if self._waiters >= MAX_WAITERS:
+                    return []
+                self._waiters += 1
+                try:
+                    await asyncio.wait_for(self._cond.wait(), remaining)
+                except asyncio.TimeoutError:
+                    return []
+                finally:
+                    self._waiters -= 1
+                # 起こされても自分の after より新しい分が無いことがある
+                # （after が先行している等）。そのまま空で返すと
+                # クライアントが即座に再ポーリングして空回りするので、
+                # 期限まで待機を続ける。
 
     # ── 書き込み ─────────────────────────────────────────────────────────
     def _check_rate(self, key: str, now: float) -> None:

@@ -60,6 +60,9 @@ function initSettings() {
 
   const thumbnailModeSelect   = document.getElementById('thumbnailModeSelect');
   const streamSourceSelect    = document.getElementById('streamSourceSelect');
+  const prefQualitySelect     = document.getElementById('prefQualitySelect');
+  const prefDensitySelect     = document.getElementById('prefDensitySelect');
+  const prefAccentSelect      = document.getElementById('prefAccentSelect');
 
   const searchRegionSelect    = document.getElementById('searchRegionSelect');
   const searchSortSelect      = document.getElementById('searchSortSelect');
@@ -76,6 +79,26 @@ function initSettings() {
   const titleDisguiseCustomInput = document.getElementById('titleDisguiseCustomInput');
 
   speedSelect.value            = String(settings.defaultSpeed);
+  try {
+    const prefSpeed = localStorage.getItem('abe_pref_speed');
+    if (prefSpeed && [...speedSelect.options].some(o => o.value === prefSpeed)) {
+      speedSelect.value = prefSpeed;
+    } else {
+      localStorage.setItem('abe_pref_speed', speedSelect.value);
+    }
+    if (prefQualitySelect) {
+      const q = localStorage.getItem('abe_pref_quality') || 'auto';
+      prefQualitySelect.value = [...prefQualitySelect.options].some(o => o.value === q) ? q : 'auto';
+    }
+    if (prefDensitySelect) {
+      const d = localStorage.getItem('abe_pref_density') || 'standard';
+      prefDensitySelect.value = [...prefDensitySelect.options].some(o => o.value === d) ? d : 'standard';
+    }
+    if (prefAccentSelect) {
+      const a = localStorage.getItem('abe_pref_accent') || 'teal';
+      prefAccentSelect.value = [...prefAccentSelect.options].some(o => o.value === a) ? a : 'teal';
+    }
+  } catch (_) {}
   loopToggle.checked           = !!settings.loop;
   autoplayNextToggle.checked   = !!settings.autoplayNext;
   autoplayToggle.checked       = settings.autoplay !== false;
@@ -130,6 +153,7 @@ function initSettings() {
       thumbnailMode:   thumbnailModeSelect.value,
       streamSource:    streamSourceSelect ? streamSourceSelect.value : (getSettings().streamSource || 'companion'),
     });
+    try { localStorage.setItem('abe_pref_speed', speedSelect.value); } catch (_) {}
     showToast();
   }
 
@@ -183,6 +207,26 @@ function initSettings() {
   savePositionToggle.addEventListener('change', persistPlayback);
   thumbnailModeSelect.addEventListener('change', persistPlayback);
   if (streamSourceSelect) streamSourceSelect.addEventListener('change', persistPlayback);
+  if (prefQualitySelect) prefQualitySelect.addEventListener('change', () => {
+    try { localStorage.setItem('abe_pref_quality', prefQualitySelect.value); } catch (_) {}
+    showToast();
+  });
+  if (prefDensitySelect) prefDensitySelect.addEventListener('change', () => {
+    try {
+      if (prefDensitySelect.value === 'standard') localStorage.removeItem('abe_pref_density');
+      else localStorage.setItem('abe_pref_density', prefDensitySelect.value);
+    } catch (_) {}
+    if (typeof window.__applyDisplayPrefs === 'function') window.__applyDisplayPrefs();
+    showToast();
+  });
+  if (prefAccentSelect) prefAccentSelect.addEventListener('change', () => {
+    try {
+      if (prefAccentSelect.value === 'teal') localStorage.removeItem('abe_pref_accent');
+      else localStorage.setItem('abe_pref_accent', prefAccentSelect.value);
+    } catch (_) {}
+    if (typeof window.__applyDisplayPrefs === 'function') window.__applyDisplayPrefs();
+    showToast();
+  });
 
   searchRegionSelect.addEventListener('change', persistSearch);
   searchSortSelect.addEventListener('change', persistSearch);
@@ -217,6 +261,14 @@ function initSettings() {
     localStorage.removeItem('chocotube_settings');
     // v1.4: 壁紙も一緒にリセットする
     try { localStorage.removeItem('choco_wallpaper'); } catch (_) {}
+    try {
+      ['abe_pref_speed', 'abe_pref_quality', 'abe_pref_density', 'abe_pref_accent']
+        .forEach(k => localStorage.removeItem(k));
+    } catch (_) {}
+    if (prefQualitySelect) prefQualitySelect.value = 'auto';
+    if (prefDensitySelect) prefDensitySelect.value = 'standard';
+    if (prefAccentSelect) prefAccentSelect.value = 'teal';
+    if (typeof window.__applyDisplayPrefs === 'function') window.__applyDisplayPrefs();
     if (typeof window.applyWallpaper === 'function') window.applyWallpaper();
     const def = getSettings();
     speedSelect.value            = String(def.defaultSpeed);

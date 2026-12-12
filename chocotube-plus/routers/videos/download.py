@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import os
 import time
 from urllib.parse import quote, urlparse
@@ -8,8 +9,13 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 import core
-from routers.users import SHARED_VIP_DL_DAILY_LIMIT, USER_COOKIE_NAME
-from routers.vip import VIP_COOKIE_NAME, WORKER_BASE_URL, _role_of
+from routers.users import (
+    LEVELS,
+    LEVEL_PREMIUM,
+    LEVEL_VIP,
+    USER_COOKIE_NAME,
+)
+from routers.vip import VIP_COOKIE_NAME, WORKER_BASE_URL, _role_of, _tier_of, _worker_verify
 
 router = APIRouter()
 
@@ -69,8 +75,11 @@ async def _worker_dl_consume(token: str) -> tuple[bool, dict]:
     return False, {}
 
 
-async def _worker_dl_status(token: str) -> dict:
-    """Worker の /api/dl/status を呼ぶ。失敗時は Free 扱いで返す。"""
+async def _worker_dl_status(token: str) -> dict | None:
+    """Worker の /api/dl/status を呼ぶ。失敗時は None（残り回数不明）。
+
+    以前は失敗時に Free（残り0回）として返していたため、VIP・
+    プレミアムの画面に「あと0回」と誤表示されていた。"""
     client = await core.get_client()
     for attempt in range(2):
         try:
@@ -88,39 +97,68 @@ async def _worker_dl_status(token: str) -> dict:
                 continue
         except Exception:
             break
-    return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0}
+    return None
 
 
-def _dl_token_of(request: Request) -> str:
+async def _dl_token_of(request: Request) -> str:
     """ダウンロード回数のカウントに使うトークン。
     共有 VIP クッキーか、個人ユーザー（v1.78）のクッキーのどちらか。
-    Worker はどちらのトークンでも、その人のレベルに応じた上限で数える。"""
-    return (
-        request.cookies.get(VIP_COOKIE_NAME)
-        or request.cookies.get(USER_COOKIE_NAME)
-        or ""
-    )
+    Worker はどちらのトークンでも、その人のレベルに応じた上限で数える。
+
+    判定順は _role_of / _tier_of と揃える（有効な共有 VIP が先）。
+    ただし期限切れ等の無効な共有 VIP クッキーが残っていると、
+    個人ユーザーで VIP・プレミアムなのに無効トークンで数えに行き、
+    consume が 403 になってダウンロードできなくなっていた。
+    無効な共有クッキーは飛ばして個人トークンを使う
+    （_worker_verify は5分キャッシュ済みなので追加の往復はほぼ無い）。"""
+    vip_token = request.cookies.get(VIP_COOKIE_NAME)
+    user_token = request.cookies.get(USER_COOKIE_NAME)
+    if vip_token and (not user_token or await _worker_verify(vip_token) in ("vip", "owner")):
+        return vip_token
+    return user_token or vip_token or ""
 
 
 @router.get("/api/dl/status")
 async def api_dl_status(request: Request):
     """今日のダウンロード権限と残り回数を返す（画面表示用）。
-    一般は limit 0、owner は unlimited。"""
-    role = await _role_of(request)
+    一般は limit 0、owner は unlimited。
+
+    role は互換のため従来通り "free" / "vip" / "owner"
+    （プレミアムも "vip"。視聴画面のモーダル等がこの値で判定する）。
+    レベルの区別が要る画面向けに tier（"general" / "vip" /
+    "premium" / "owner"）も併せて返す。以前はプレミアムでも
+    role しか無く、ダウンロード画面のプレミアム表示が働かなかった。
+    Worker に届かないときは remaining を None（不明）にする。
+    「あと0回」と誤表示しないため。"""
+    tier = await _tier_of(request)
     emergency = await core.is_emergency()
-    if role == "owner":
-        return {"ok": True, "role": "owner", "unlimited": True, "used": 0, "remaining": None, "limit": None, "emergency": emergency}
-    if role == "vip":
-        data = await _worker_dl_status(_dl_token_of(request))
+    if tier == "owner":
+        return {"ok": True, "role": "owner", "tier": "owner", "unlimited": True, "used": 0, "remaining": None, "limit": None, "emergency": emergency}
+    if tier in ("vip", "premium"):
+        fallback_limit = LEVELS[LEVEL_PREMIUM if tier == "premium" else LEVEL_VIP]["dl_daily_limit"]
+        data = await _worker_dl_status(await _dl_token_of(request))
+        if not data or data.get("role") == "free":
+            # Worker 不達、またはトークンが解決できなかった。
+            # 残りは不明として返す（上限はレベル仕様の値）。
+            return {
+                "ok": True,
+                "role": "vip",
+                "tier": tier,
+                "used": None,
+                "remaining": None,
+                "limit": fallback_limit,
+                "emergency": emergency,
+            }
         return {
             "ok": True,
             "role": "vip",
+            "tier": tier,
             "used": data.get("used", 0),
-            "remaining": data.get("remaining", 0),
-            "limit": data.get("limit", SHARED_VIP_DL_DAILY_LIMIT),
+            "remaining": data.get("remaining"),
+            "limit": data.get("limit", fallback_limit),
             "emergency": emergency,
         }
-    return {"ok": True, "role": "free", "used": 0, "remaining": 0, "limit": 0, "emergency": emergency}
+    return {"ok": True, "role": "free", "tier": "general", "used": 0, "remaining": 0, "limit": 0, "emergency": emergency}
 
 
 async def _worker_view_consume(ip: str, user_token: str | None = None, vip_token: str | None = None) -> dict | None:
@@ -223,27 +261,32 @@ _DL_PUBLIC_BASE = os.environ.get(
 # Liveness probe for the public base: short timeout, result cached in
 # memory for a short while so /download does not probe on every request.
 _DL_PROBE_TTL = 60.0
-_dl_probe_cache = {"time": 0.0, "alive": False}
+_dl_probe_cache: dict = {"time": None, "alive": False}
+_dl_probe_lock = asyncio.Lock()
 
 
 async def _dl_public_alive() -> bool:
     if not _DL_PUBLIC_BASE:
         return False
-    now = time.monotonic()
-    if now - _dl_probe_cache["time"] < _DL_PROBE_TTL:
-        return bool(_dl_probe_cache["alive"])
-    alive = False
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(connect=2.0, read=3.0, write=2.0, pool=2.0)) as probe:
-            resp = await probe.get(f"{_DL_PUBLIC_BASE}/dl")
-            # ngrok answers with its own error page (Ngrok-Error-Code
-            # header, e.g. ERR_NGROK_3200) while the tunnel is down; any
-            # other response means the PC endpoint itself answered.
-            alive = "ngrok-error-code" not in resp.headers
-    except Exception:
+    # ロックで直列化し、キャッシュ失効直後の並行ダウンロードが
+    # 全員プローブ（最大数秒）を撃たないようにする。
+    async with _dl_probe_lock:
+        now = time.monotonic()
+        cached_at = _dl_probe_cache["time"]
+        if cached_at is not None and now - cached_at < _DL_PROBE_TTL:
+            return bool(_dl_probe_cache["alive"])
         alive = False
-    _dl_probe_cache.update(time=now, alive=alive)
-    return alive
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(connect=2.0, read=3.0, write=2.0, pool=2.0)) as probe:
+                resp = await probe.get(f"{_DL_PUBLIC_BASE}/dl")
+                # ngrok answers with its own error page (Ngrok-Error-Code
+                # header, e.g. ERR_NGROK_3200) while the tunnel is down; any
+                # other response means the PC endpoint itself answered.
+                alive = "ngrok-error-code" not in resp.headers
+        except Exception:
+            alive = False
+        _dl_probe_cache.update(time=time.monotonic(), alive=alive)
+        return alive
 
 # Downloads use a dedicated client: the shared client's 5s connect timeout
 # is too tight for media hosts, and its 18s read timeout can abort slow
@@ -279,14 +322,83 @@ def _host_allowed(url: str) -> bool:
     return any(host == suffix[1:] or host.endswith(suffix) for suffix in _ALLOWED_HOST_SUFFIXES)
 
 
+# 二重消費防止：同じ人が同じファイル（URL＋ファイル名）を短時間に
+# 再要求しても、回数は1回だけ数える。対象は二重クリック、ブラウザや
+# ダウンロードマネージャの再試行・レジューム（Range 付き再要求。
+# via=pc の中継経路では /download 自体に再要求が来る）、上流失敗後の
+# やり直し。プロセス内メモリのみで、再起動で消える（その場合は
+# 従来通り数えるだけ）。キーはトークンを含むためハッシュ化して持つ。
+_DL_DEDUPE_TTL = 600.0
+_DL_DEDUPE_MAX = 1000
+_dl_recent_consumes: dict[str, float] = {}
+_dl_consume_locks: dict[str, asyncio.Lock] = {}
+
+
+async def _consume_download(request: Request, role: str | None, url: str, filename: str) -> JSONResponse | None:
+    """VIP のダウンロード回数を1回消費する。owner は数えない。
+    消費できたら None、できなければエラー応答を返す。
+    同じファイルへの並行要求だけをキー別ロックで直列化し、
+    二重クリックでも二重消費しない（別ファイル同士は並行のまま）。"""
+    if role != "vip":
+        return None
+    token = await _dl_token_of(request)
+    key = hashlib.sha256(f"{token}\0{url}\0{filename}".encode()).hexdigest()
+    lock = _dl_consume_locks.setdefault(key, asyncio.Lock())
+    try:
+        async with lock:
+            now = time.monotonic()
+            seen_at = _dl_recent_consumes.get(key)
+            if seen_at is not None and now - seen_at < _DL_DEDUPE_TTL:
+                return None
+            ok, data = await _worker_dl_consume(token)
+            if not ok:
+                return JSONResponse(
+                    {"error": "download_unavailable", "message": "認証サーバーに接続できませんでした。しばらく経ってからもう一度お試しください。"},
+                    status_code=502,
+                )
+            if not data.get("allowed"):
+                return JSONResponse(
+                    {"error": "download_limit", "message": _DL_LIMIT_MESSAGE},
+                    status_code=403,
+                )
+            if len(_dl_recent_consumes) >= _DL_DEDUPE_MAX:
+                for stale in [k for k, t in _dl_recent_consumes.items() if now - t >= _DL_DEDUPE_TTL]:
+                    del _dl_recent_consumes[stale]
+                if len(_dl_recent_consumes) >= _DL_DEDUPE_MAX:
+                    _dl_recent_consumes.clear()
+            _dl_recent_consumes[key] = now
+            return None
+    finally:
+        # ロックは消さずに残す（待機中の要求と競合しないため）。
+        # 増えすぎたら使用中でないものだけ掃除する。
+        if len(_dl_consume_locks) > _DL_DEDUPE_MAX:
+            for k in [k for k, lk in _dl_consume_locks.items() if not lk.locked()]:
+                del _dl_consume_locks[k]
+
+
 @router.get("/download")
 async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default="")):
+    # HEAD は回数を消費しない。Starlette は GET ルートに HEAD も
+    # 通すため、そのままだとリンクチェッカーやダウンロード
+    # マネージャの事前確認だけで1回消費してしまう。
+    if request.method == "HEAD":
+        return JSONResponse(
+            {"error": "method_not_allowed", "message": "HEADではダウンロードできません。"},
+            status_code=405,
+        )
     if not _host_allowed(url):
-        return JSONResponse({"error": "host not allowed"}, status_code=400)
+        return JSONResponse(
+            {"error": "host_not_allowed", "message": "このURLはダウンロードできません。ダウンロードページから解析し直してください。"},
+            status_code=400,
+        )
+    filename = (filename or "").strip()[:200] or "download"
     # v1.18 VIP 区別化：メディアのダウンロードは VIP 以上だけ。
     # サムネイル（ytimg）は画像のため対象外。
+    # 回数の消費は、実際に渡せることが分かってから行う
+    # （PC中継オフ・上流失敗で回数だけ失わないため）。
     host = (urlparse(url).hostname or "").lower()
     is_thumbnail = host.endswith(".ytimg.com") or host == "ytimg.com"
+    role = None
     if not is_thumbnail:
         role = await _role_of(request)
         if role is None:
@@ -301,19 +413,10 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 {"error": "download_requires_vip", "message": _DL_UPGRADE_MESSAGE},
                 status_code=403,
             )
-        if role == "vip":
-            ok, data = await _worker_dl_consume(_dl_token_of(request))
-            if not ok:
-                return JSONResponse(
-                    {"error": "download_unavailable", "message": "認証サーバーに接続できませんでした。しばらく経ってからもう一度お試しください。"},
-                    status_code=502,
-                )
-            if not data.get("allowed"):
-                return JSONResponse(
-                    {"error": "download_limit", "message": _DL_LIMIT_MESSAGE},
-                    status_code=403,
-                )
     if via != "pc":
+        consume_error = await _consume_download(request, role, url, filename)
+        if consume_error is not None:
+            return consume_error
         # 帯域削減: 動画バイト列をこのサーバー経由で中継しない。
         # サーバー中継が残るのは via=pc（自宅PC中継）だけ。
         if host.endswith(".googlevideo.com") or host == "googlevideo.com":
@@ -336,6 +439,9 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
         from routers.videos.watch import _COMP_EXT_SECRET, _COMP_EXT_URLS
 
         if await _dl_public_alive():
+            consume_error = await _consume_download(request, role, url, filename)
+            if consume_error is not None:
+                return consume_error
             # Preferred path (bandwidth saving): hand the browser straight
             # to the PC's public /dl endpoint with a 302. The media bytes
             # flow PC -> browser only; this server just returns the small
@@ -392,9 +498,16 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                     status_code=502,
                 )
             return JSONResponse(
-                {"error": f"HTTP {last_status}" if last_status else "download failed"},
+                {"error": "download_failed", "message": f"ダウンロード元がエラー（HTTP {last_status}）を返しました。ダウンロードページから解析し直してください。" if last_status else "ダウンロードに失敗しました。ダウンロードページから解析し直してください。"},
                 status_code=502,
             )
+
+        # 上流が成功応答を返してから回数を消費する。ここで上限に
+        # 当たったら、バイト列は読まずに閉じて理由を返す。
+        consume_error = await _consume_download(request, role, url, filename)
+        if consume_error is not None:
+            await upstream.aclose()
+            return consume_error
 
         response_headers = {
             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
@@ -421,4 +534,7 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 {"error": "PC中継経由のダウンロードに失敗しました。自宅PCが起動しているか、中継（ngrok / Tailscale）が有効か確認してから、もう一度お試しください。"},
                 status_code=502,
             )
-        return JSONResponse({"error": "download failed"}, status_code=502)
+        return JSONResponse(
+            {"error": "download_failed", "message": "ダウンロードに失敗しました。ダウンロードページから解析し直してください。"},
+            status_code=502,
+        )

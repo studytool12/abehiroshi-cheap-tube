@@ -7,28 +7,28 @@
   --surface: rgba(255, 255, 255, 0.88);
   --surface2: rgba(255, 255, 255, 0.96);
   --border: rgba(100, 116, 139, 0.28);
-  --border-glow: rgba(124, 58, 237, 0.45);
-  --accent: #7c3aed;
-  --accent-bright: #6d28d9;
+  --border-glow: rgba(13, 148, 136, 0.45);
+  --accent: #0d9488;
+  --accent-bright: #0f766e;
   --cyan: #0891b2;
   --pink: #db2777;
-  --cocoa: #e2e8f0;
-  --cream: #ffffff;
+  --deep: #e2e8f0;
+  --on-deep: #ffffff;
   --text: #1e293b;
   --muted: #64748b;
   --card-bg: rgba(255, 255, 255, 0.82);
-  --glow-purple: rgba(124, 58, 237, 0.18);
+  --glow-purple: rgba(13, 148, 136, 0.18);
   --glow-cyan: rgba(6, 182, 212, 0.15);
   --skeleton-base: rgba(203, 213, 225, 0.9);
   --skeleton-shine: rgba(226, 232, 240, 0.9);
-  --gradient-choco: linear-gradient(135deg, #7c3aed 0%, #a78bfa 55%, #06b6d4 100%);
-  --gradient-mocha: linear-gradient(135deg, #6d28d9, #7c3aed 60%, #a78bfa);
+  --gradient-accent: linear-gradient(135deg, #0d9488 0%, #2dd4bf 55%, #06b6d4 100%);
+  --gradient-deep: linear-gradient(135deg, #0f766e, #0d9488 60%, #2dd4bf);
   --shadow-soft: 0 10px 35px -10px rgba(30, 41, 59, 0.25);
-  --shadow-glow: 0 0 25px rgba(124, 58, 237, 0.15), 0 8px 30px -10px rgba(30, 41, 59, 0.2);
-  --accent-rgb: 124, 58, 237;
-  --accent2-rgb: 139, 92, 246;
+  --shadow-glow: 0 0 25px rgba(13, 148, 136, 0.15), 0 8px 30px -10px rgba(30, 41, 59, 0.2);
+  --accent-rgb: 13, 148, 136;
+  --accent2-rgb: 20, 184, 166;
   --cyan-rgb: 6, 182, 212;
-  --accent-glow-rgb: 109, 40, 217;
+  --accent-glow-rgb: 15, 118, 110;
 }
 
 html { scroll-behavior: smooth; }
@@ -36,7 +36,7 @@ html { scroll-behavior: smooth; }
 body {
   font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   background:
-    radial-gradient(1200px 700px at 10% -10%, rgba(124, 58, 237, 0.10), transparent 60%),
+    radial-gradient(1200px 700px at 10% -10%, rgba(13, 148, 136, 0.10), transparent 60%),
     radial-gradient(900px 600px at 100% 0%, rgba(6, 182, 212, 0.08), transparent 65%),
     radial-gradient(700px 500px at 50% 100%, rgba(236, 72, 153, 0.05), transparent 70%),
     var(--bg);

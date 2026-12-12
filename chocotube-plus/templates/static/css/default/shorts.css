@@ -421,7 +421,7 @@ body.page-shorts .sf-param-select:focus {
   border: 1px solid rgba(255,255,255,0.1);
 }
 
-.shorts-source-choco   { background: rgba(205,133,63,0.18); color: #cd853f; border-color: rgba(205,133,63,0.35); }
+.shorts-source-choco   { background: rgba(13, 148, 136,0.18); color: #0d9488; border-color: rgba(13, 148, 136,0.35); }
 .shorts-source-xeroxyt { background: rgba(100,149,237,0.18); color: #6495ed; border-color: rgba(100,149,237,0.35); }
 .shorts-source-cse     { background: rgba(80,200,120,0.18); color: #50c878; border-color: rgba(80,200,120,0.35); }
 .shorts-source-invidious  { background: rgba(220,100,100,0.18); color: #e07070; border-color: rgba(220,100,100,0.35); }

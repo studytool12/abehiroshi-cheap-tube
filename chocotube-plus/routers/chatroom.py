@@ -29,7 +29,7 @@ _NO_STORE = {"Cache-Control": "no-store"}
 def _client_key(request: Request) -> str:
     """連投制限のためだけに使う。メッセージには保存しない。"""
     forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
+    if forwarded and forwarded.split(",")[0].strip():
         return forwarded.split(",")[0].strip()
     return (request.client.host if request.client else None) or "unknown"
 
@@ -66,6 +66,15 @@ async def chat_room_messages(request: Request):
 
 @router.post("/api/chatroom/messages")
 async def chat_room_post(request: Request):
+    # 本文1000字＋名前20字の JSON としては十分な上限。巨大な
+    # リクエストでメモリを圧迫されないようにする。
+    try:
+        if int(request.headers.get("content-length") or 0) > 16384:
+            return JSONResponse(
+                {"ok": False, "error": "リクエストが大きすぎます"},
+                status_code=413, headers=_NO_STORE)
+    except ValueError:
+        pass
     try:
         data = await request.json()
     except Exception:

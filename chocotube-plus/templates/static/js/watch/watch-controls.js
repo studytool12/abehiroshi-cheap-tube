@@ -100,9 +100,12 @@ async function fetchBestStream(videoId, excludeParam) {
   // したら、並列レース（auto）に自動でフォールバックする。
   if (src === 'companion') return fetchCompanionStream(videoId).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'invidious') return fetchStream(invPath).then(_requirePlayable).catch(() => fetchCompanionStream(videoId)).catch(() => fetchYtdlpStream(videoId));
-  if (src === 'rapidapi')  return fetchRapidStream(videoId);
+  // 単一取得元でも「再生できる形」か検証する（レベル制限で形式が
+  // 全て外れた場合などに、空のまま終端エラーで止まらず自動
+  // リカバリの次段へ進めるため）。
+  if (src === 'rapidapi')  return fetchRapidStream(videoId).then(_requirePlayable);
   if (src === 'zernio')    return fetchZernioStreamData(videoId);
-  if (src === 'sia')       return fetchSiaStream(videoId);
+  if (src === 'sia')       return fetchSiaStream(videoId).then(_requirePlayable);
   return fetchAutoRace(videoId, invPath);
 }
 
@@ -347,8 +350,7 @@ async function doStreamAlt(videoId, restoreTime = 0) {
           ? `${bestFormat.qualityLabel || bestFormat.quality || '?'} [${_c}]`
           : (bestFormat.qualityLabel || bestFormat.quality || '');
         if (typeof updateStreamSummary === 'function') updateStreamSummary();
-        const firstOpt2 = document.querySelector('#vcQualOpts .vctrls-dd-opt');
-        if (firstOpt2) firstOpt2.classList.add('active');
+        // active は setupQualities が実際に選んだ画質に付けている。
         document.querySelectorAll('#qualityBtns .quality-btn-track[data-track-mode="normal"]').forEach(b => b.classList.add('active'));
         if (isStreamModeActive()) {
           player.removeAttribute('hidden');
@@ -653,10 +655,20 @@ function initCustomControls() {
   // ── Speed ──
   let currentSpeed = 1;
   function setSpeed(s) {
-    currentSpeed = parseFloat(s);
+    const v = parseFloat(s);
+    // 壊れた保存値（"999" 等）で再生速度が暴走しないよう範囲を絞る。
+    if (!Number.isFinite(v) || v < 0.25 || v > 4) return;
+    currentSpeed = v;
     player.playbackRate = currentSpeed;
+    // src の張り直し（画質切替・リカバリ）で load() が走ると
+    // playbackRate は defaultPlaybackRate に戻るため、そちらにも
+    // 同じ値を入れて速度表示と実速度が食い違わないようにする。
+    player.defaultPlaybackRate = currentSpeed;
     const audio = document.getElementById('hqAudio');
-    if (hqActive && audio) audio.playbackRate = currentSpeed;
+    if (audio) {
+      audio.defaultPlaybackRate = currentSpeed;
+      if (hqActive) audio.playbackRate = currentSpeed;
+    }
     vcSpeedBtn.textContent = currentSpeed === 1 ? '1x' : currentSpeed + 'x';
     vcSpeedPanel.querySelectorAll('.vctrls-dd-opt').forEach(b => {
       b.classList.toggle('active', parseFloat(b.dataset.speed) === currentSpeed);
@@ -670,10 +682,15 @@ function initCustomControls() {
   });
 
   // Apply settings: default speed + loop + volume
-  // v1.4: 前回使った速度があればそれを優先し、無ければデフォルト速度を使う
+  // 優先順位: 自由度設定 abe_pref_speed（明示的な既定値）→
+  // 前回使った速度 → 設定のデフォルト速度。
+  // localStorage が読めない環境でも初期化全体が落ちないよう守る。
   const _initSettings = getSettings();
-  const _lastSpeed = parseFloat(localStorage.getItem('choco_last_speed') || '');
-  if (!isNaN(_lastSpeed) && _lastSpeed > 0) setSpeed(_lastSpeed);
+  const _lsGet = (k) => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const _prefSpeed = parseFloat(_lsGet('abe_pref_speed') || '');
+  const _lastSpeed = parseFloat(_lsGet('choco_last_speed') || '');
+  if (Number.isFinite(_prefSpeed) && _prefSpeed >= 0.25 && _prefSpeed <= 4) setSpeed(_prefSpeed);
+  else if (Number.isFinite(_lastSpeed) && _lastSpeed >= 0.25 && _lastSpeed <= 4) setSpeed(_lastSpeed);
   else if (_initSettings.defaultSpeed !== 1) setSpeed(_initSettings.defaultSpeed);
   player.loop = listParam ? false : !!_initSettings.loop;
 
@@ -687,7 +704,8 @@ function initCustomControls() {
     const pbToggle = document.getElementById('playbackInfoToggle');
 
     // 開閉状態を localStorage から復元（未設定時はデフォルトで開く）
-    const _pbStored = localStorage.getItem(PB_OPEN_KEY);
+    let _pbStored = null;
+    try { _pbStored = localStorage.getItem(PB_OPEN_KEY); } catch (_) {}
     let pbOpen = _pbStored === null ? true : _pbStored === '1';
     function _pbApplyOpen(open) {
       pbOpen = open;

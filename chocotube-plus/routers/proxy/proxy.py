@@ -12,9 +12,25 @@ from core import (
     fetch_innertube_videos, get_instances, get_video_back_instances,
     map_path, proxy_parallel,
 )
-from routers.vip import is_vip
+from routers.vip import _tier_of, is_vip
 
 router = APIRouter()
+
+
+async def _limit_video_data(request: Request, data, delay: bool = False):
+    """動画データ（formatStreams / adaptiveFormats 持ち）にレベル制限を
+    適用する。v1.57: プロキシ経由の動画データだけ制限が掛かっておらず、
+    一般でも上限超えの画質・音質が取得できていた漏れを塞ぐ。"""
+    if not isinstance(data, dict):
+        return data
+    if "formatStreams" not in data and "adaptiveFormats" not in data:
+        return data
+    from routers.videos.watch import _free_stream_delay, _limit_formats_for_role
+
+    tier = await _tier_of(request)
+    if delay:
+        await _free_stream_delay(tier)
+    return _limit_formats_for_role(data, tier, emergency=await core.is_emergency())
 
 
 @router.get("/proxy/main/{path:path}")
@@ -71,7 +87,10 @@ async def proxy_main(path: str, request: Request):
 
     try:
         result = await proxy_parallel(category, invidious_path)
-        return JSONResponse(result["data"])
+        data = result["data"]
+        if category == "video":
+            data = await _limit_video_data(request, data)
+        return JSONResponse(data)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 
@@ -109,6 +128,7 @@ async def proxy_stream(path: str, request: Request):
         headers = {}
         if result.get("used_instance"):
             headers["X-Instance-Used"] = result["used_instance"]
-        return JSONResponse(result["data"], headers=headers)
+        data = await _limit_video_data(request, result["data"], delay=True)
+        return JSONResponse(data, headers=headers)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)

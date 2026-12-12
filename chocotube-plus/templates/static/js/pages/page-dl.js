@@ -3,13 +3,16 @@
 
 /* ===== URL parsing ===== */
 function parseVideoId(raw) {
-  raw = raw.trim();
+  raw = String(raw || '').trim();
+  // 11文字の直後にID文字が続く場合は別物なので切り取らない
+  // （長い文字列の先頭11文字を動画IDと誤認しない）。
   const patterns = [
-    /[?&]v=([A-Za-z0-9_-]{11})/,
-    /youtu\.be\/([A-Za-z0-9_-]{11})/,
-    /shorts\/([A-Za-z0-9_-]{11})/,
-    /embed\/([A-Za-z0-9_-]{11})/,
-    /\/watch\/([A-Za-z0-9_-]{11})/,
+    /[?&]v=([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/,
+    /youtu\.be\/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/,
+    /shorts\/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/,
+    /live\/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/,
+    /embed\/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/,
+    /\/watch\/([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/,
   ];
   for (const re of patterns) {
     const m = raw.match(re);
@@ -44,8 +47,10 @@ function getStreamCodecLabel(fmt) {
     if (t.includes('opus')) return 'Opus';
     if (t.includes('aac') || t.includes('mp4a')) return 'AAC';
   }
-  if (fmt.container === 'webm') return 'VP9';
-  if (fmt.container === 'm4a' || fmt.container === 'mp4') return 'AAC';
+  if (fmt.container === 'webm') return (fmt.type || '').startsWith('audio/') ? 'Opus' : 'VP9';
+  if (fmt.container === 'm4a') return 'AAC';
+  // mp4 は映像なら H.264、音声なら AAC（以前は映像も AAC と誤表示）
+  if (fmt.container === 'mp4') return (fmt.type || '').startsWith('audio/') ? 'AAC' : 'H.264';
   return enc || fmt.container || '';
 }
 
@@ -112,18 +117,29 @@ function renderSections(videoId, streamData, meta, dlStatus) {
   // アップグレード案内を出す（サムネイルは画像のため対象外で残す）。
   // プラン体系は 一般（DL不可）／VIP（1日10回）／プレミアム（1日30回）。
   const canDownload = !dlStatus || dlStatus.role !== 'free';
+  // role は互換のためプレミアムでも "vip"。区別は tier で見る。
+  const dlTier = dlStatus ? (dlStatus.tier || dlStatus.role) : null;
+  const dlExhausted = !!(dlStatus && dlTier !== 'owner' && dlStatus.remaining === 0);
   if (dlStatus && dlStatus.role === 'free') {
     const box = document.createElement('div');
     box.className = 'dl-upgrade-box';
-    box.innerHTML = `
-      <div class="dl-upgrade-title">ダウンロードはVIP・プレミアム専用です</div>
-      <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は144pまでで、視聴は1日5回までです。VIPになると1日10回まで、プレミアムなら1日30回までダウンロードできます。</div>
-      <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
+    if (dlStatus.emergency === true) {
+      box.innerHTML = `
+        <div class="dl-upgrade-title">今はダウンロードできません</div>
+        <div class="dl-upgrade-text">緊急帯域保護モード中のため、今はダウンロードできません。しばらく経ってからもう一度お試しください。</div>`;
+    } else {
+      box.innerHTML = `
+        <div class="dl-upgrade-title">ダウンロードはVIP・プレミアム専用です</div>
+        <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は144pまでで、視聴は1日5回までです。VIPになると1日10回まで、プレミアムなら1日30回までダウンロードできます。</div>
+        <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
+    }
     container.appendChild(box);
-  } else if (dlStatus && (dlStatus.role === 'vip' || dlStatus.role === 'premium')) {
+  } else if (dlStatus && (dlTier === 'vip' || dlTier === 'premium')) {
     const banner = document.createElement('div');
     banner.className = 'dl-limit-banner';
-    banner.textContent = `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 10}回まで）`;
+    banner.textContent = dlExhausted
+      ? `今日のダウンロード回数を使い切りました（1日${dlStatus.limit ?? 10}回まで）。明日またお試しください。`
+      : `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 10}回まで）`;
     container.appendChild(banner);
   } else if (dlStatus && dlStatus.role === 'owner') {
     const banner = document.createElement('div');
@@ -234,12 +250,22 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       seen.add(t.url);
       const w = t.width || '?'; const h = t.height || '?';
       const ql = (t.quality || '').toLowerCase();
+      // /download は ytimg / googlevideo しか受け付けない。
+      // それ以外のホスト（インスタンス経由のサムネイル等）は
+      // そのまま開くリンクにしないと 400 になってしまう。
+      let isYtimg = false;
+      try {
+        const h = new URL(t.url).hostname.toLowerCase();
+        isYtimg = h === 'ytimg.com' || h.endsWith('.ytimg.com');
+      } catch (_e) { /* 不正なURLは直接リンク扱い */ }
       thumbList.push({
         label: t.quality || 'thumb',
         size: `${w}×${h}`,
         displayUrl: thumbDisplayUrl(videoId, ql),
         url: t.url,
-        proxyUrl: `/download?url=${encodeURIComponent(t.url)}&filename=${encodeURIComponent(safeTitle + '_thumb_' + ql + '.jpg')}`
+        proxyUrl: isYtimg
+          ? `/download?url=${encodeURIComponent(t.url)}&filename=${encodeURIComponent(safeTitle + '_thumb_' + ql + '.jpg')}`
+          : t.url
       });
     });
   }
@@ -361,6 +387,28 @@ function renderSections(videoId, streamData, meta, dlStatus) {
     container.appendChild(sec);
   }
 
+  // 回数を使い切っていたら、メディアのダウンロードリンクは押せない
+  // ようにする（押すと別タブに生のJSONエラーが出るだけだった）。
+  // サムネイルは回数対象外なのでそのまま使える。
+  if (dlExhausted) {
+    container.querySelectorAll('.dls-item a[href^="/download?"]').forEach(a => {
+      a.setAttribute('aria-disabled', 'true');
+      a.title = '今日のダウンロード回数を使い切りました';
+      a.style.opacity = '0.45';
+      a.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const errBox = document.getElementById('dlFetchError');
+        const errMsg = document.getElementById('dlFetchErrorMsg');
+        if (errBox && errMsg) {
+          errMsg.textContent = '今日のダウンロード回数を使い切りました。明日またお試しください。';
+          errBox.removeAttribute('hidden');
+          errBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, true);
+    });
+  }
+
   // B9修正: サムネイル・ストーリーボード節は常に表示されるため
   // container.children.length では0件を判定できない。ストリーム件数で判定する。
   if (canDownload && formatStreams.length + videoFormats.length + audioFormats.length === 0) {
@@ -386,16 +434,26 @@ async function playStreamInline(videoId) {
   let data = currentStreamData;
   if (!data) {
     try {
-      const r = await fetch(`/api/altstream/${encodeURIComponent(videoId)}`);
+      const r = await fetch(`/api/altstream/${encodeURIComponent(videoId)}`, { signal: AbortSignal.timeout(15000) });
       if (r.ok) data = await r.json();
     } catch (_e) { /* 失敗時はサムネイル表示のまま */ }
   }
+  if (currentVideoId !== videoId) return; // 別の動画に切り替わっていたら捨てる
   const fs = (data && data.formatStreams) || [];
   const muxed = fs.find(f => f.url && (f.container || '').toLowerCase() !== 'm3u8')
     || fs.find(f => f.url);
   if (!muxed) return;
   thumbEl.setAttribute('hidden', '');
   overlay.style.display = 'none';
+  // googlevideo 直リンクはIP紐付けで403になることがある。
+  // 失敗したら黒い画面のまま固まらず、サムネイル表示に戻す。
+  videoEl.onerror = () => {
+    videoEl.pause();
+    videoEl.removeAttribute('src');
+    videoEl.setAttribute('hidden', '');
+    thumbEl.removeAttribute('hidden');
+    overlay.style.display = '';
+  };
   videoEl.src = muxed.url;
   videoEl.removeAttribute('hidden');
   videoEl.play().catch(() => {});
@@ -504,6 +562,14 @@ function initDlHistory() {
     sections.addEventListener('click', (e) => {
       const a = e.target.closest('a[href^="/download?"]');
       if (!a || !currentDlMeta) return;
+      // 二重クリックで回数を二重消費しないよう、同じリンクの
+      // 連続クリックは数秒だけ無効にする（サーバー側でも防止する）。
+      const now = Date.now();
+      if (a.dataset.dlClickedAt && now - Number(a.dataset.dlClickedAt) < 3000) {
+        e.preventDefault();
+        return;
+      }
+      a.dataset.dlClickedAt = String(now);
       const row = a.closest('.dls-item, .dls-thumb-card');
       let label = '';
       if (row) {
@@ -580,7 +646,8 @@ async function fetchAndRender(videoId) {
   const videoEl  = document.getElementById('dlInlineVideo');
   const overlay  = document.getElementById('dlPlayOverlay');
   videoEl.pause();
-  videoEl.src = '';
+  videoEl.onerror = null;
+  videoEl.removeAttribute('src');
   videoEl.setAttribute('hidden', '');
   overlay.style.display = '';
 
@@ -606,20 +673,31 @@ async function fetchAndRender(videoId) {
     }
   })();
 
-  // v1.4 (#4): PC中継が原因で dlstream が失敗した場合は、その旨を
-  // 覚えておき、最終的なエラー表示で原因と対処を噛み合わせる。
-  let pcOffMsg = '';
+  // dlstream が失敗した理由を覚えておき、フォールバックも失敗した
+  // ときの最終表示で原因と対処を噛み合わせる。以前は !r.ok の時点で
+  // 本文を読まずに捨てていたため、理由が一切画面に出なかった。
+  let dlFailMsg = '';
   try {
     let streamData, meta;
     try {
-      const r = await fetch(`/api/dlstream/${videoId}`);
-      if (!r.ok) throw new Error(`dlstream ${r.status}`);
-      const d = await r.json();
-      if (d.error) throw new Error(d.error);
+      const r = await fetch(`/api/dlstream/${encodeURIComponent(videoId)}`);
+      const d = await r.json().catch(() => null);
+      if (!r.ok || !d || d.error) {
+        throw new Error((d && (d.message || d.error)) || `dlstream ${r.status}`);
+      }
       streamData = d;
       meta = d;
     } catch (dlErr) {
-      if (String(dlErr && dlErr.message || '').includes('PC中継')) pcOffMsg = String(dlErr.message);
+      const rawMsg = String((dlErr && dlErr.message) || '');
+      if (rawMsg.includes('PC中継')) {
+        dlFailMsg = rawMsg;
+      } else if (rawMsg.startsWith('not playable')) {
+        dlFailMsg = 'この動画は再生できないため、ダウンロード情報も取得できませんでした（非公開・削除済み・年齢制限などの可能性があります）。';
+      } else if (rawMsg === 'no streams') {
+        dlFailMsg = 'ダウンロード可能なストリームが見つかりませんでした。しばらく経ってからもう一度お試しください。';
+      } else if (rawMsg.includes('companion')) {
+        dlFailMsg = 'PC中継とサーバー経由の両方で取得に失敗しました。自宅PCが起動しているか確認するか、しばらく経ってからもう一度お試しください。';
+      }
       const [streamResult, videoResult] = await Promise.all([
         withRetry(() => fetchStream(`/api/stream/${videoId}`), 2),
         withRetry(() => fetchStream(`/api/videos/${videoId}`), 2)
@@ -659,10 +737,9 @@ async function fetchAndRender(videoId) {
     loading.setAttribute('hidden', '');
     sections.innerHTML = '';
     infoSk.setAttribute('hidden', '');
-    // v1.4 (#4): PC中継オフが原因ならサーバーからの文言をそのまま表示し、
-    // そうでなければ従来の案内を表示する
-    document.getElementById('dlFetchErrorMsg').textContent = pcOffMsg
-      || '情報の取得に失敗しました。別のインスタンスに切り替えてから再試行してください。';
+    // dlstream 側で分かった理由があればそれを表示する
+    document.getElementById('dlFetchErrorMsg').textContent = dlFailMsg
+      || '情報の取得に失敗しました。URLが正しいか確認して、しばらく経ってからもう一度お試しください。';
     fetchErr.removeAttribute('hidden');
     console.error(e);
   } finally {
@@ -696,7 +773,7 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   const params = new URLSearchParams(location.search);
-  const initId = params.get('v');
+  const initId = parseVideoId(params.get('v') || '');
   if (initId) {
     input.value = `https://www.youtube.com/watch?v=${initId}`;
     fetchAndRender(initId);

@@ -21,6 +21,42 @@
   <link rel="stylesheet" href="/static/css/default/settings.css?v={{ static_ver }}" />
   <link rel="stylesheet" href="/static/css/default/shorts.css?v={{ static_ver }}" />
   <script>
+    /* 表示の自由度（設定ページ）: カード密度 abe_pref_density と
+       アクセントカラー abe_pref_accent を描画前に適用する。
+       設定ページ側も window.__applyDisplayPrefs 経由で同じ適用を行う。 */
+    window.__applyDisplayPrefs = function() {
+      try {
+        var density = localStorage.getItem('abe_pref_density');
+        if (density === 'compact' || density === 'large') {
+          document.documentElement.setAttribute('data-density', density);
+        } else {
+          document.documentElement.removeAttribute('data-density');
+        }
+        var ACCENTS = {
+          blue:   ['#2563eb', '#1d4ed8', '37, 99, 235', '29, 78, 216'],
+          violet: ['#7c3aed', '#6d28d9', '124, 58, 237', '109, 40, 217'],
+          pink:   ['#db2777', '#be185d', '219, 39, 119', '190, 24, 93'],
+          green:  ['#16a34a', '#15803d', '22, 163, 74', '21, 128, 61']
+        };
+        var acc = ACCENTS[localStorage.getItem('abe_pref_accent')];
+        var st = document.documentElement.style;
+        if (acc) {
+          st.setProperty('--accent', acc[0]);
+          st.setProperty('--accent-bright', acc[1]);
+          st.setProperty('--cyan', acc[1]);
+          st.setProperty('--accent-rgb', acc[2]);
+          st.setProperty('--accent2-rgb', acc[3]);
+          st.setProperty('--accent-glow-rgb', acc[2]);
+          st.setProperty('--cyan-rgb', acc[3]);
+        } else {
+          ['--accent','--accent-bright','--cyan','--accent-rgb','--accent2-rgb','--accent-glow-rgb','--cyan-rgb']
+            .forEach(function(k) { st.removeProperty(k); });
+        }
+      } catch (e) {}
+    };
+    window.__applyDisplayPrefs();
+  </script>
+  <script>
     (function() {
       var THEMES = ['pro', 'midnight', 'light'];
       var theme = localStorage.getItem('ui-theme') || 'default';
@@ -326,7 +362,7 @@
       const THEME_ORDER = ['default', 'pro', 'midnight', 'light'];
       const THEME_LABELS = { default: 'Default', pro: 'Pro', midnight: 'Midnight', light: 'Light' };
       const VER = '{{ static_ver }}';
-      const BG = { pro: '#1a0e08', default: '#f4f4f2', midnight: '#070818', light: '#e8ecf4' };
+      const BG = { pro: '#0b1514', default: '#f4f4f2', midnight: '#070818', light: '#e8ecf4' };
 
       const current = localStorage.getItem('ui-theme') || 'default';
       label.textContent = THEME_LABELS[current] || 'Default';

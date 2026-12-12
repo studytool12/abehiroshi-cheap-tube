@@ -214,6 +214,48 @@ function renderRelated(videos) {
   lazyLoadRelatedIcons(slice, cards);
 }
 
+// ── 画質の好み（自由度設定 abe_pref_quality、例 "720" / "720p"）──
+// 設定UIは別担当。ここでは再生開始時の既定としてだけ使う。
+// レベル制限はサーバー側で形式リスト自体が絞られているため、
+// リスト内から選ぶ限り制限を超えることはない（好みが上限より
+// 高ければ、許される中で一番高い画質になる）。
+function abePrefQuality() {
+  try {
+    const raw = localStorage.getItem('abe_pref_quality');
+    if (!raw) return null;
+    const n = parseInt(String(raw).trim(), 10);
+    if (!Number.isFinite(n) || n < 144 || n > 4320) return null;
+    return n;
+  } catch (_) { return null; }
+}
+
+// 形式の高さ（px）。qualityLabel "720p60" / quality "hd720" /
+// size "1280x720" のどれからでも読めるようにする。読めなければ 0。
+function abeFormatHeight(fmt) {
+  if (!fmt) return 0;
+  const label = String(fmt.qualityLabel || fmt.quality || '');
+  const m = label.match(/(\d{3,4})\s*p/i) || label.match(/hd(\d{3,4})/i);
+  if (m) return parseInt(m[1], 10);
+  const size = String(fmt.size || '').match(/x(\d{3,4})/);
+  if (size) return parseInt(size[1], 10);
+  // "large"(480) / "medium"(360) / "small"(240) / "tiny"(144) 形式
+  const named = { large: 480, medium: 360, small: 240, tiny: 144 };
+  return named[label.toLowerCase()] || 0;
+}
+
+// 高さ降順に並んだ形式から、好み以下で一番高いものを選ぶ。
+// 好みより低い形式しか無ければ一番低いもの（好みに一番近い下側が
+// 無い＝全て好み超えのときは、帯域を一番使わない一番低いもの）。
+function abePickByPrefQuality(sortedDesc, pref) {
+  if (!sortedDesc.length) return null;
+  if (!pref) return sortedDesc[0];
+  const under = sortedDesc.find(f => {
+    const h = abeFormatHeight(f);
+    return h > 0 && h <= pref;
+  });
+  return under || sortedDesc[sortedDesc.length - 1];
+}
+
 function setupQualities(formatStreams) {
   const qualityBtns = document.getElementById('qualityBtns');
   const qualityLoading = document.getElementById('qualityLoading');
@@ -224,13 +266,18 @@ function setupQualities(formatStreams) {
   if (qualityLoading) qualityLoading.hidden = true;
   if (vcQualOpts) vcQualOpts.innerHTML = '';
 
-  if (!formatStreams || formatStreams.length === 0) return null;
+  // URL の無い形式（cipher のみ等）は選べないので最初に外す。
+  // 従来はそのまま並べて先頭を再生しようとし、空 src で止まる
+  // ことがあった。
+  const usable = (formatStreams || []).filter(f => f && f.url);
+  if (usable.length === 0) return null;
 
-  const preferred = ['1080p60', '1080p', '720p60', '720p', '480p', '360p', '240p', '144p'];
-  const sorted = [...formatStreams].sort((a, b) => {
-    const ai = preferred.indexOf(a.qualityLabel);
-    const bi = preferred.indexOf(b.qualityLabel);
-    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  // 高さ→fps の降順。従来の固定リスト方式では 1440p / 2160p 等が
+  // リスト外で最下位になり、最高画質が初期選択されなかった。
+  const sorted = [...usable].sort((a, b) => {
+    const hDiff = abeFormatHeight(b) - abeFormatHeight(a);
+    if (hDiff !== 0) return hDiff;
+    return (parseInt(b.fps) || 0) - (parseInt(a.fps) || 0);
   });
 
   function setQuality(fmt) {
@@ -294,15 +341,34 @@ function setupQualities(formatStreams) {
     }
   });
 
-  // 8.11: 低速回線・データセーバーでは初期画質を一番低くして帯域を節約する。
-  // （画質ボタンから手動で上げることはできる）
-  try {
-    const conn = navigator.connection;
-    if (conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g')) {
-      return sorted[sorted.length - 1];
-    }
-  } catch {}
-  return sorted[0];
+  // 初期画質の決定。優先順位:
+  //   1. 自由度設定 abe_pref_quality（明示的な好み。レベル制限内の
+  //      形式リストから選ぶので上限は超えない）
+  //   2. 低速回線・データセーバーでは一番低くして帯域を節約する
+  //   3. 一番高い画質
+  // （いずれも画質ボタンから手動で変えられる）
+  let chosen = null;
+  const pref = abePrefQuality();
+  if (pref) {
+    chosen = abePickByPrefQuality(sorted, pref);
+  } else {
+    try {
+      const conn = navigator.connection;
+      if (conn && (conn.saveData || conn.effectiveType === 'slow-2g' || conn.effectiveType === '2g')) {
+        chosen = sorted[sorted.length - 1];
+      }
+    } catch {}
+  }
+  if (!chosen) chosen = sorted[0];
+  // 実際に選んだ画質のボタンに active を付ける（従来は呼び出し側が
+  // 常に先頭＝最高画質を active にしていたため、データセーバー等で
+  // 低画質を選んでも表示が食い違っていた）。
+  if (vcQualOpts) {
+    vcQualOpts.querySelectorAll('.vctrls-dd-opt').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.url === chosen.url);
+    });
+  }
+  return chosen;
 }
 
 // v1.41: 現在のストリーム選択（モード・取得元・画質・形式）を

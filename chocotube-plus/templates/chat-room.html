@@ -277,6 +277,7 @@
         seen.add(m.id);
         var box = document.createElement('div');
         box.className = 'msg' + (mine.has(m.id) ? ' mine' : '');
+        box.dataset.id = m.id;
         var head = document.createElement('div');
         head.className = 'msg-head';
         var name = document.createElement('span');
@@ -311,6 +312,9 @@
     }
 
     async function poll(first) {
+      // 非表示タブではロングポーリング接続を持ち続けない
+      // （サーバーの待機枠と帯域の無駄。表示に戻れば5秒以内に再開）。
+      if (document.hidden) { setTimeout(function () { poll(first); }, 5000); return; }
       try {
         var url = '/api/chatroom/messages?after=' + cursor + '&wait=' + (first ? 0 : LONG_POLL_WAIT);
         if (boot) url += '&boot=' + encodeURIComponent(boot);
@@ -333,9 +337,13 @@
       }
     }
 
+    var sending = false;
+
     async function send() {
+      if (sending) return;   // Enter 連打・ボタン連打での二重投稿防止
       var text = textEl.value;
       if (!text.trim()) return;
+      sending = true;
       var name = nameEl.value;
       try { localStorage.setItem('chatroom_name', name); } catch (e) {}
       sendBtn.disabled = true;
@@ -349,17 +357,23 @@
         });
         var data = await res.json().catch(function () { return {}; });
         if (!res.ok || !data.ok) {
-          errEl.textContent = data.error || '送信に失敗しました。';
+          errEl.textContent = (data.error || '送信に失敗しました。') + '（入力内容は残っています）';
         } else {
           if (data.boot && boot && data.boot !== boot) { /* 再起動直後。次の poll で reset される */ }
           mine.add(data.message.id);
+          // ポーリングが先に自分の投稿を表示していたら印だけ付ける。
+          var shownMine = log.querySelector('.msg[data-id="' + data.message.id + '"]');
+          if (shownMine) shownMine.classList.add('mine');
           addMessages([data.message]);
-          textEl.value = '';
+          // 送信中に書き足した分まで消さない。受信位置 cursor は
+          // ここでは進めない（直前の他人の投稿を飛ばさないため）。
+          if (textEl.value === text) textEl.value = '';
           log.scrollTop = log.scrollHeight;
         }
       } catch (e) {
-        errEl.textContent = '送信に失敗しました。接続を確認してください。';
+        errEl.textContent = '送信に失敗しました。接続を確認してください。（入力内容は残っています）';
       }
+      sending = false;
       sendBtn.disabled = false;
       textEl.focus();
       updateCount();
