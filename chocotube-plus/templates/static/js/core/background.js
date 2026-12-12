@@ -11,16 +11,37 @@
     body.style.backgroundAttachment = '';
     body.classList.remove('has-wallpaper');
     if (!wp || wp.type === 'none' || !wp.value) return false;
-    body.classList.add('has-wallpaper');
+    // 星空は壁紙が実際に適用されたときにここで消す（呼び出し元では消さない）。
+    const removeStarfield = () => {
+      const sf = document.getElementById('starfield');
+      if (sf) sf.remove();
+    };
     if (wp.type === 'color') {
+      body.classList.add('has-wallpaper');
       body.style.backgroundColor = wp.value;
-    } else if (wp.type === 'image') {
-      body.style.backgroundImage = 'url("' + wp.value.replace(/"/g, '%22') + '")';
-      body.style.backgroundSize = 'cover';
-      body.style.backgroundPosition = 'center';
-      body.style.backgroundAttachment = 'fixed';
+      removeStarfield();
+      return true;
     }
-    return true;
+    if (wp.type === 'image') {
+      // v1.59 (n9): 画像として読めない URL（Instagram のプロフィール URL
+      // 等）は背景にしない。読み込み成功時のみ適用し、失敗時は星空の
+      // ままにする。従来は読めない URL でも has-wallpaper が付き星空が
+      // 消え、背景が真っ白になっていた。
+      const img = new Image();
+      img.onload = () => {
+        body.classList.add('has-wallpaper');
+        body.style.backgroundImage = 'url("' + wp.value.replace(/"/g, '%22') + '")';
+        body.style.backgroundSize = 'cover';
+        body.style.backgroundPosition = 'center';
+        body.style.backgroundAttachment = 'fixed';
+        removeStarfield();
+      };
+      img.onerror = () => {};
+      img.src = wp.value;
+      // 読み込み中は true を返し、サイト壁紙の二重適用を防ぐ。
+      return true;
+    }
+    return false;
   }
 
   function applyWallpaper() {
@@ -42,10 +63,9 @@
         const cached = JSON.parse(raw);
         if (cached && Date.now() - cached.ts < 10 * 60 * 1000) {
           if (cached.settings && cached.settings.wallpaper) {
-            if (paintWallpaper(cached.settings.wallpaper)) {
-              const sf = document.getElementById('starfield');
-              if (sf) sf.remove();
-            }
+            // v1.59 (n9): 星空の除去は paintWallpaper が行う（画像の
+            // 読み込み成功時のみ）。ここでは消さない。
+            paintWallpaper(cached.settings.wallpaper);
           }
           return;
         }
@@ -56,10 +76,7 @@
       .then((data) => {
         if (!data) return;
         try { sessionStorage.setItem('choco_site_settings', JSON.stringify({ settings: data, ts: Date.now() })); } catch (e) {}
-        if (data.wallpaper && paintWallpaper(data.wallpaper)) {
-          const sf = document.getElementById('starfield');
-          if (sf) sf.remove();
-        }
+        if (data.wallpaper) paintWallpaper(data.wallpaper);
       })
       .catch(() => {});
   })();

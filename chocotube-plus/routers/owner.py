@@ -851,6 +851,12 @@ def _relay_rate_ok(ip: str) -> bool:
     return True
 
 
+# v1.59 (n7): GET は POST 専用。405 を返す（404 ではなく）。
+@router.get("/api/feedback")
+async def api_feedback_get():
+    return JSONResponse({"ok": False, "error": "method_not_allowed"}, status_code=405, headers={"Cache-Control": "no-store"})
+
+
 @router.post("/api/feedback")
 async def api_feedback_relay(request: Request):
     """要望を Worker へ中継する（公開・ログイン不要）。

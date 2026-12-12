@@ -24,6 +24,32 @@ async def version():
     return {"ver": APP_VERSION}
 
 
+# v1.59 (n7): クローラー・ブラウザ向けの公開ルート。ログイン不要。
+# サイトはログイン制なので robots.txt は全面クロール禁止。
+@router.get("/robots.txt")
+async def robots_txt():
+    return Response(
+        content="User-agent: *\nDisallow: /\n",
+        media_type="text/plain",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
+@router.get("/favicon.ico")
+async def favicon_ico():
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "static", "favicon.ico")
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except Exception:
+        return Response(content=b"", media_type="image/x-icon", status_code=404)
+    return Response(
+        content=data,
+        media_type="image/x-icon",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 # ── QRコード（v1.33）─────────────────────────────────────────────────────────
 # 視聴中の動画の YouTube URL を QRコード（SVG）で返す。スマホで読み取って
 # その場で開くためのもの。videoId（11文字）以外は受け付けないので、任意の

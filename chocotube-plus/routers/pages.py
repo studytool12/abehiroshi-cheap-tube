@@ -116,7 +116,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.58"
+CURRENT_VERSION = "1.59"
 
 router = APIRouter()
 
@@ -402,6 +402,12 @@ async def login_page(request: Request):
         "login.html",
         {"turnstile_site_key": core.TURNSTILE_SITE_KEY if core.turnstile_enabled() else ""},
     )
+
+
+# v1.59 (n7): GET は POST 専用。405 を返す（404 ではなく）。
+@router.get("/api/login")
+async def api_login_get():
+    return JSONResponse({"ok": False, "error": "method_not_allowed"}, status_code=405, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/login")

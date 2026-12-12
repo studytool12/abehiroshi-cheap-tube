@@ -19,7 +19,7 @@ AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
-_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/feedback"}
+_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/feedback", "/robots.txt", "/favicon.ico"}
 # B10修正: /proxy/ を公開リストから外した（未認証で Invidious プロキシを
 # 使えてしまい、無料枠の帯域を消費される恐れがあった）。前端は同一オリジン
 # fetch で Cookie を送るため影響なし。/thumb/ も実在するルートがなく、
@@ -40,6 +40,7 @@ _ACCESS_ALLOW_EXACT = {
     "/api/vip/upgrade", "/api/vip/status", "/api/owner/status",
     "/api/site-settings", "/version",
     "/health", "/healthz", "/api/health", "/api/health/deep",
+    "/robots.txt", "/favicon.ico",
 }
 _ACCESS_ALLOW_PREFIX = ("/static/",)
 
@@ -450,7 +451,9 @@ class BrotliMiddleware:
         await responder(scope, receive, send)
 
 
-_NOSTORE_EXACT = {"/api/view/status", "/api/vip/status", "/api/site-settings", "/api/login", "/api/dl/status"}
+_NOSTORE_EXACT = {"/api/view/status", "/api/vip/status", "/api/site-settings", "/api/login", "/api/dl/status",
+                  # v1.59 (n4): ヘルス・バージョン・ログイン画面もキャッシュさせない。
+                  "/api/health", "/api/health/deep", "/version", "/healthz", "/login", "/health"}
 _NOSTORE_PREFIX = ("/api/owner/",)
 
 

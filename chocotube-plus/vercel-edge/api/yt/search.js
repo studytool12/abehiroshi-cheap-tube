@@ -145,9 +145,22 @@ function json(data, status, extraHeaders) {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      // v1.59 (m2): Vercel は Cache-Control の s-maxage を除去するため、
+      // CDN-Cache-Control でも s-maxage を指定する（Edge キャッシュ用）。
       "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "CDN-Cache-Control": "public, s-maxage=3600",
       ...(extraHeaders || {}),
     },
+  });
+}
+
+// v1.59 (m1/n1): エラー応答はキャッシュさせない。失敗した応答が
+// Edge にキャッシュされて繰り返し返るのを防ぐ。
+function jsonError(data, status, extraHeaders) {
+  return json(data, status, {
+    "Cache-Control": "no-store",
+    "CDN-Cache-Control": "no-store",
+    ...(extraHeaders || {}),
   });
 }
 
@@ -163,7 +176,7 @@ export default async function handler(request) {
     url.searchParams.get("type") || "",
   );
   if (!q || q.length > 200) {
-    return json({ ok: false, error: "invalid_query" }, 400);
+    return jsonError({ ok: false, error: "invalid_query" }, 400);
   }
 
   const body = {
@@ -204,7 +217,7 @@ export default async function handler(request) {
       ),
     );
   } catch (_e) {
-    return json({ ok: false, error: "upstream_failed" }, 502);
+    return jsonError({ ok: false, error: "upstream_failed" }, 502);
   }
 
   const results = [];
@@ -260,13 +273,15 @@ export default async function handler(request) {
       }
     }
   } catch (_e) {
-    return json({ ok: false, error: "parse_failed" }, 502);
+    return jsonError({ ok: false, error: "parse_failed" }, 502);
   }
 
   return json(
     {
       results,
-      nextpage: next ? normalizeContinuationToken(next) : null,
+      // v1.59 (n3): 結果が 0 件のときは続きトークンを返さない（同じトークンで
+      // 延々と 0 件が返る無限ループを防ぐ）。
+      nextpage: results.length === 0 ? null : (next ? normalizeContinuationToken(next) : null),
       _source: "vercel",
       _cache: "MISS",
     },

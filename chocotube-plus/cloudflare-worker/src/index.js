@@ -2198,7 +2198,9 @@ function cleanTtl(raw) {
   const sh = raw.search_hours;
   if (Number.isInteger(sh) && sh >= 1 && sh <= 24) out.search_hours = sh;
   const ta = raw.thumb_max_age;
-  if (Number.isInteger(ta) && ta >= 3600 && ta <= 604800) out.thumb_max_age = ta;
+  // v1.59 (n5): サムネイルのキャッシュ上限 300 秒（キャッシュヘッダーの
+  // ルール max-age=300）に合わせ、下限を 3600 から 300 に下げる。
+  if (Number.isInteger(ta) && ta >= 300 && ta <= 604800) out.thumb_max_age = ta;
   return out;
 }
 
@@ -2380,7 +2382,7 @@ async function handleSiteSettings(env) {
  *                   "emergency": true|false（省略可。緊急帯域保護モード。
  *                     on のとき全員が最低画質・free のダウンロード停止・プリフェッチ停止）,
  *                   "ttl": { "videoinfo_hours": 1〜72, "search_hours": 1〜24,
- *                     "thumb_max_age": 3600〜604800（秒） }（省略可。v1.30 APIごとの
+ *                     "thumb_max_age": 300〜604800（秒） }（省略可。v1.30 APIごとの
  *                     キャッシュ保持時間。入っていない項目は今の値のまま）,
  *                   "bandwidth_guard": { "enabled": true|false,
  *                     "monthly_budget_mb": 256〜5120 }（省略可。v1.46 自動帯域
@@ -2501,7 +2503,8 @@ async function handleOwnerSiteConfig(request, env) {
       next.search_hours = t.search_hours;
     }
     if (t.thumb_max_age !== undefined) {
-      if (!Number.isInteger(t.thumb_max_age) || t.thumb_max_age < 3600 || t.thumb_max_age > 604800) {
+      // v1.59 (n5): 下限を 3600 から 300 に下げる（cleanTtl と同じ）。
+      if (!Number.isInteger(t.thumb_max_age) || t.thumb_max_age < 300 || t.thumb_max_age > 604800) {
         return jsonResponse({ ok: false, error: "invalid_ttl" }, 400);
       }
       next.thumb_max_age = t.thumb_max_age;
@@ -3048,6 +3051,11 @@ async function raceYtHosts(hosts, body, validate, timeoutMs, plan) {
       return { data, retried: i > 0, error: "" };
     } catch (e) {
       lastErrs = e && e.errors ? e.errors : [e];
+      // v1.59 (n2): 存在しない動画は全ホストが同じ fatal_not_found を
+      // 返す。再試行しても結果は変わらないので残りのラウンドを打切る。
+      if (lastErrs.length > 0 && lastErrs.every((x) => x && (x.fatalNotFound || x.message === "fatal_not_found"))) {
+        break;
+      }
     }
   }
   return {
@@ -3083,8 +3091,14 @@ function trimPlayerData(d) {
       expiresInSeconds: sd.expiresInSeconds,
       formats: (sd.formats || []).map(trimFmt),
       adaptiveFormats: (sd.adaptiveFormats || []).map(trimFmt),
+      // v1.59 (N-Major): ライブ動画は formats/adaptiveFormats が空で
+      // マニフェストだけを返すことがある。アプリ側がマニフェストを
+      // 形式1本として合成できるよう残す。
+      hlsManifestUrl: sd.hlsManifestUrl || "",
+      dashManifestUrl: sd.dashManifestUrl || "",
     },
-    videoDetails: { title: ((d.videoDetails || {}).title) || "" },
+    // v1.59 (N-Major): ライブ判定に使う（KV キャッシュの可否）。
+    videoDetails: { title: ((d.videoDetails || {}).title) || "", isLiveContent: !!((d.videoDetails || {}).isLiveContent) },
   };
 }
 
@@ -3141,14 +3155,32 @@ async function handleYtPlayer(request, env, videoId, ctx) {
   // 再試行で成功する実績がある（2026-12-11 実測）。player 専用に
   // 3ラウンド（4秒 → 1.5秒待ち → 3秒 → 3秒待ち → 3秒、最悪約14.5秒）
   // まで直列で粘る。アプリ側のタイムアウトは 16秒に合わせてある。
+  // v1.59 (n2): 存在しない動画は 502 ではなく 404 を返す。YouTube は
+  // 存在しない動画に playabilityStatus=ERROR かつ videoDetails 空
+  // （タイトルなし）を返す。LOGIN_REQUIRED / UNPLAYABLE は実在する
+  // 動画なので 404 にしない（あくまで ERROR＋タイトルなしのときだけ）。
+  let notFoundSeen = false;
   const { data, retried, error: lastError } = await raceYtHosts(YT_PLAYER_HOSTS, body, (d) => {
-    if (!d || !d.streamingData) throw new Error("no_streaming_data");
+    if (!d || !d.streamingData) {
+      const ps = (d && d.playabilityStatus) || {};
+      const title = ((d && d.videoDetails) || {}).title || "";
+      if (ps.status === "ERROR" && !title) {
+        notFoundSeen = true;
+        const e = new Error("fatal_not_found");
+        e.fatalNotFound = true;
+        throw e;
+      }
+      throw new Error("no_streaming_data");
+    }
   }, undefined, [
     { timeout: 4000, wait: 0 },
     { timeout: 3000, wait: 1500 },
     { timeout: 3000, wait: 3000 },
   ]);
   if (!data) {
+    if (notFoundSeen) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404, workerMsHeaders(t0));
+    }
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
   const slim = trimPlayerData(data);
@@ -3160,13 +3192,17 @@ async function handleYtPlayer(request, env, videoId, ctx) {
   // MISS のときだけレートを数える。
   if (ctx) ctx.waitUntil(recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds));
   if (ctx) {
-    ctx.waitUntil(
-      env.ABE_CACHE.put(
-        cacheKey,
-        JSON.stringify({ data: slim, cachedAt: nowSeconds }),
-        { expirationTtl: YT_PLAYER_STORE_SECONDS },
-      ).catch(() => {}),
-    );
+    // v1.59 (N-Major): ライブの応答は KV に保存しない。マニフェストには
+    // 有効期限があり、配信が終わることもあるため。
+    if (!slim.videoDetails.isLiveContent) {
+      ctx.waitUntil(
+        env.ABE_CACHE.put(
+          cacheKey,
+          JSON.stringify({ data: slim, cachedAt: nowSeconds }),
+          { expirationTtl: YT_PLAYER_STORE_SECONDS },
+        ).catch(() => {}),
+      );
+    }
   }
   return jsonResponse(slim, 200, { "X-Cache": "MISS", "Cache-Control": "public, max-age=300, s-maxage=3600", ...(retried ? { "X-Retried": "1" } : {}), ...workerMsHeaders(t0) });
 }
@@ -3323,7 +3359,9 @@ async function handleYtSearch(request, env, ctx) {
     return jsonResponse({ ok: false, error: "parse_failed" }, 502, workerMsHeaders(t0));
   }
   // v1.57：返す続きトークンも正規化する（二重エンコードを1回戻す）。
-  const payload = { results, nextpage: next ? normalizeContinuationToken(next) : null, _source: "self", _cache: "MISS" };
+  // v1.59 (n3): 結果が 0 件のときは続きトークンを返さない（同じトークンで
+  // 延々と 0 件が返る無限ループを防ぐ）。
+  const payload = { results, nextpage: results.length === 0 ? null : (next ? normalizeContinuationToken(next) : null), _source: "self", _cache: "MISS" };
   // v1.28：取得は MISS として数える（続きページも含む）。
   if (ctx && Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "search", "miss"));
   // v1.24：結果を KV に保存する。保存を await せず裏側に回し、

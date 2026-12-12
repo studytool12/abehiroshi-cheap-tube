@@ -44,8 +44,14 @@ function trimPlayerData(d) {
       expiresInSeconds: sd.expiresInSeconds,
       formats: (sd.formats || []).map(trimFmt),
       adaptiveFormats: (sd.adaptiveFormats || []).map(trimFmt),
+      // v1.59 (N-Major): ライブ動画は formats/adaptiveFormats が空で
+      // マニフェストだけを返すことがある。アプリ側がマニフェストを
+      // 形式1本として合成できるよう残す。
+      hlsManifestUrl: sd.hlsManifestUrl || "",
+      dashManifestUrl: sd.dashManifestUrl || "",
     },
-    videoDetails: { title: (d.videoDetails || {}).title || "" },
+    // v1.59 (N-Major): ライブ判定に使う。
+    videoDetails: { title: (d.videoDetails || {}).title || "", isLiveContent: !!((d.videoDetails || {}).isLiveContent) },
   };
 }
 
@@ -54,9 +60,22 @@ function json(data, status, extraHeaders) {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
+      // v1.59 (m2): Vercel は Cache-Control の s-maxage を除去するため、
+      // CDN-Cache-Control でも s-maxage を指定する（Edge キャッシュ用）。
       "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "CDN-Cache-Control": "public, s-maxage=3600",
       ...(extraHeaders || {}),
     },
+  });
+}
+
+// v1.59 (m1/n1): エラー応答はキャッシュさせない。失敗した応答が
+// Edge にキャッシュされて繰り返し返るのを防ぐ。
+function jsonError(data, status, extraHeaders) {
+  return json(data, status, {
+    "Cache-Control": "no-store",
+    "CDN-Cache-Control": "no-store",
+    ...(extraHeaders || {}),
   });
 }
 
@@ -77,6 +96,9 @@ async function fetchPlayer(videoId) {
     contentCheckOk: true,
     racyCheckOk: true,
   };
+  // v1.59 (n2): 存在しない動画は 404 を返す。Worker と同じ判定
+  // （playabilityStatus=ERROR かつ videoDetails にタイトルなし）。
+  let notFoundSeen = false;
   const runRace = (timeoutMs) =>
     Promise.any(
       YT_PLAYER_HOSTS.map((host) =>
@@ -93,7 +115,17 @@ async function fetchPlayer(videoId) {
         }).then(async (resp) => {
           if (!resp.ok) throw new Error(`http_${resp.status}`);
           const d = await resp.json();
-          if (!d || !d.streamingData) throw new Error("no_streaming_data");
+          if (!d || !d.streamingData) {
+            const ps = (d && d.playabilityStatus) || {};
+            const title = ((d && d.videoDetails) || {}).title || "";
+            if (ps.status === "ERROR" && !title) {
+              notFoundSeen = true;
+              const e = new Error("fatal_not_found");
+              e.fatalNotFound = true;
+              throw e;
+            }
+            throw new Error("no_streaming_data");
+          }
           return d;
         }),
       ),
@@ -101,11 +133,18 @@ async function fetchPlayer(videoId) {
   try {
     return { data: await runRace(UPSTREAM_TIMEOUT_MS), retried: false };
   } catch (_e1) {
+    // 存在しない動画は再試行しても変わらないので即 404。
+    if (notFoundSeen) {
+      return { data: null, retried: false, notFound: true };
+    }
     // 短い不調をやり過ごすため 2秒待って 1回だけ再試行する。
     await new Promise((resolve) => setTimeout(resolve, 2000));
     try {
       return { data: await runRace(3000), retried: true };
     } catch (e2) {
+      if (notFoundSeen) {
+        return { data: null, retried: true, notFound: true };
+      }
       const errs = e2 && e2.errors ? e2.errors : [e2];
       return {
         data: null,
@@ -123,12 +162,19 @@ export default async function handler(request) {
   const parts = url.pathname.split("/").filter(Boolean);
   const videoId = parts[parts.length - 1] || "";
   if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
-    return json({ ok: false, error: "invalid_video_id" }, 400);
+    return jsonError({ ok: false, error: "invalid_video_id" }, 400);
   }
 
-  const { data, retried, error } = await fetchPlayer(videoId);
+  const { data, retried, error, notFound } = await fetchPlayer(videoId);
   if (!data) {
-    return json(
+    if (notFound) {
+      return jsonError(
+        { ok: false, error: "not_found" },
+        404,
+        { "X-Response-Time": String(Date.now() - t0) },
+      );
+    }
+    return jsonError(
       { ok: false, error: "upstream_failed", detail: error || "" },
       502,
       { "X-Response-Time": String(Date.now() - t0) },

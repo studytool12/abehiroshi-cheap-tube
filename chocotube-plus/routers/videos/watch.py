@@ -1088,6 +1088,23 @@ def _has_stream_url(out: dict | None) -> bool:
     return any((f or {}).get("url") for f in formats)
 
 
+def _manifest_entry(sd: dict) -> dict | None:
+    """ライブ動画の HLS/DASH マニフェストを形式1本に変換する（v1.59 N-Major）。
+
+    ライブ動画は formats/adaptiveFormats を持たず、streamingData に
+    hlsManifestUrl／dashManifestUrl だけを返すことがある。前端は
+    hls.js で .m3u8 を再生できるので、マニフェスト URL を
+    formatStreams の1本として合成する。マニフェスト URL には
+    有効期限があるため、この経路の結果はキャッシュしない。"""
+    hls = sd.get("hlsManifestUrl") or ""
+    if hls:
+        return {"mimeType": "application/x-mpegURL", "url": hls, "quality": "live", "qualityLabel": "ライブ", "fps": 30}
+    dash = sd.get("dashManifestUrl") or ""
+    if dash:
+        return {"mimeType": "application/dash+xml", "url": dash, "quality": "live", "qualityLabel": "ライブ", "fps": 30}
+    return None
+
+
 async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
     """Cloudflare Worker 経由の自作プレイヤー API で取得する（v1.22）。"""
     global _SELF_LAST_REASON
@@ -1119,6 +1136,19 @@ async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
                         return out
                     # v1.48: 形式はあるが URL が無い（cipher のみ）場合は
                     # 成功扱いにせず、次の経路へ進める。
+                    _SELF_LAST_REASON = "worker_no_stream_url"
+                # v1.59 (N-Major): ライブ動画は formats/adaptiveFormats が
+                # 空でマニフェストだけを返すことがある。その場合は
+                # マニフェストを形式1本として合成する。
+                manifest = _manifest_entry(sd)
+                if manifest:
+                    out = _ny({"formats": [manifest], "adaptiveFormats": []}, source="innertube-self-worker")
+                    if _has_stream_url(out):
+                        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                        out["isLive"] = True
+                        # マニフェストには有効期限があるためキャッシュしない。
+                        _SELF_LAST_REASON = ""
+                        return out
                     _SELF_LAST_REASON = "worker_no_stream_url"
     except Exception:
         pass
@@ -1153,6 +1183,20 @@ async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
                     if _has_stream_url(out):
                         out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
                         _self_cache_put(cache_key, out)
+                        _SELF_LAST_REASON = ""
+                        return out
+                    _SELF_LAST_REASON = "vercel_no_stream_url"
+                    return None
+                # v1.59 (N-Major): ライブ動画は formats/adaptiveFormats が
+                # 空でマニフェストだけを返すことがある。その場合は
+                # マニフェストを形式1本として合成する。
+                manifest = _manifest_entry(sd)
+                if manifest:
+                    out = _ny({"formats": [manifest], "adaptiveFormats": []}, source="innertube-self-vercel")
+                    if _has_stream_url(out):
+                        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                        out["isLive"] = True
+                        # マニフェストには有効期限があるためキャッシュしない。
                         _SELF_LAST_REASON = ""
                         return out
                     _SELF_LAST_REASON = "vercel_no_stream_url"
