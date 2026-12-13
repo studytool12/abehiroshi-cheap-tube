@@ -9,6 +9,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.responses import RedirectResponse
 
 import core
+import gateway
 from routers import browse, chat, chatroom, health, owner, pages, static, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
@@ -19,7 +20,7 @@ AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
-_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/feedback", "/robots.txt", "/favicon.ico"}
+_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy", "/api/feedback", "/robots.txt", "/favicon.ico"}
 # B10修正: /proxy/ を公開リストから外した（未認証で Invidious プロキシを
 # 使えてしまい、無料枠の帯域を消費される恐れがあった）。前端は同一オリジン
 # fetch で Cookie を送るため影響なし。/thumb/ も実在するルートがなく、
@@ -39,7 +40,7 @@ _ACCESS_ALLOW_EXACT = {
     "/login", "/api/login", "/logout", "/settings",
     "/api/vip/upgrade", "/api/vip/status", "/api/owner/status",
     "/api/site-settings", "/version",
-    "/health", "/healthz", "/api/health", "/api/health/deep",
+    "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy",
     "/robots.txt", "/favicon.ico",
 }
 _ACCESS_ALLOW_PREFIX = ("/static/",)
@@ -453,7 +454,7 @@ class BrotliMiddleware:
 
 _NOSTORE_EXACT = {"/api/view/status", "/api/vip/status", "/api/site-settings", "/api/login", "/api/dl/status",
                   # v1.59 (n4): ヘルス・バージョン・ログイン画面もキャッシュさせない。
-                  "/api/health", "/api/health/deep", "/version", "/healthz", "/login", "/health"}
+                  "/api/health", "/api/health/deep", "/api/health/proxy", "/version", "/healthz", "/login", "/health"}
 _NOSTORE_PREFIX = ("/api/owner/",)
 
 
@@ -494,3 +495,7 @@ app.add_middleware(BandwidthMiddleware)
 app.add_middleware(NoStoreMiddleware)
 app.add_middleware(BrotliMiddleware, minimum_size=500)
 app.add_middleware(GZipMiddleware, minimum_size=500)
+# v1.61: 玄関プロキシ（Orange Pi 移行準備）。環境変数が未設定なら
+# 何も組み込まれず従来挙動と同一。設定時は最外側で転送／フォールバック
+# を判定する（圧縮・認証・アクセス制限は転送先／本体側で従来通り働く）。
+gateway.install(app)

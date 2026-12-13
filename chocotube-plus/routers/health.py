@@ -344,3 +344,13 @@ async def health_page(request: Request):
 @router.get("/healthz")
 async def healthz():
     return {"ok": True}
+
+
+# v1.61: 玄関プロキシの現在モード（disabled / proxy / fallback）。
+# プロキシ有効時もこのパスだけは転送せず、このサーバー自身が応答する。
+# 秘密情報（転送先URL・シークレット）は含めない。
+@router.get("/api/health/proxy")
+async def api_health_proxy():
+    import gateway
+
+    return JSONResponse({"ok": True, **gateway.status()})
