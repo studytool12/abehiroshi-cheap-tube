@@ -645,7 +645,9 @@ async def api_owner_feedback_read(request: Request):
 # owner が使う人ごとに個人パスワードを発行し、レベル（0=一般 / 1=VIP /
 # 2=プレミアム）を選べる。実データ（名前・レベル・パスワードのハッシュ・
 # 活動記録）は Worker の KV にだけあり、このサーバーは中継するだけ。
-# パスワードは Worker が生成し、作成・再発行の応答で一度だけ返ってくる。
+# パスワードは owner が任意指定でき（v1.76追記・4〜64文字、空欄なら Worker が
+# 生成）、作成・再発行の応答で一度だけ返ってくる。共有合言葉・ログイン
+# パスワード・他ユーザーのパスワードと衝突する指定は拒否する。
 # ここでは表示のためにそのまま返すだけで、保存もログ出力もしない。
 # Worker が個人ユーザー API に未対応（404・error "not_found"）の間は
 # 503「準備中」を返し、従来機能には一切影響しない。
@@ -675,7 +677,60 @@ def _users_worker_error(status: int, result: dict, fallback: str):
         return JSONResponse({"ok": False, "message": "ユーザーが見つかりません"}, status_code=404)
     if status == 502:
         return JSONResponse({"ok": False, "message": "認証サーバーに接続できませんでした"}, status_code=502)
+    # v1.76追記: 任意指定パスワードの検証エラー（Worker 側が正）。
+    password_messages = {
+        "password_too_short": "パスワードは4文字以上で入力してください（空欄なら自動生成します）",
+        "password_too_long": "パスワードは64文字以内で入力してください",
+        "password_conflict": "そのパスワードは既に使われているため使えません。別のものにしてください",
+        "invalid_password": "パスワードの入力が正しくありません",
+    }
+    message = password_messages.get(result.get("error"))
+    if message:
+        return JSONResponse({"ok": False, "message": message}, status_code=status)
     return JSONResponse({"ok": False, "message": fallback}, status_code=status)
+
+
+def _custom_user_password(data: dict):
+    """任意指定の個人パスワードを取り出す（v1.76追記）。
+
+    戻り値: (password, error_response)。password が None なら未指定・空欄で
+    Worker が自動生成する。指定があれば前後空白を取り除く（ログイン側も
+    前後空白を除去して照合するため扱いを一致させる）。長さは 4〜64 文字。
+    環境変数のログインパスワード・変更直後のログインハッシュとの衝突は
+    ここで弾く（Worker が知らない値のため）。共有合言葉・他ユーザーとの
+    衝突は Worker 側でハッシュ比較して弾く。平文は保存もログ出力もしない。
+    """
+    import hmac
+
+    if "password" not in data or data.get("password") is None:
+        return None, None
+    raw = data.get("password")
+    if not isinstance(raw, str):
+        return None, JSONResponse(
+            {"ok": False, "message": "パスワードの入力が正しくありません"}, status_code=400
+        )
+    password = raw.strip()
+    if not password:
+        return None, None
+    if len(password) < 4:
+        return None, JSONResponse(
+            {"ok": False, "message": "パスワードは4文字以上で入力してください（空欄なら自動生成します）"},
+            status_code=400,
+        )
+    if len(password) > 64:
+        return None, JSONResponse(
+            {"ok": False, "message": "パスワードは64文字以内で入力してください"}, status_code=400
+        )
+    env_password = os.environ.get("LOGIN_PASSWORD")
+    remembered = core.get_login_password_hash()
+    if (env_password and hmac.compare_digest(password, env_password)) or (
+        remembered and hmac.compare_digest(_sha256_hex(password), remembered)
+    ):
+        return None, JSONResponse(
+            {"ok": False, "message": "そのパスワードは既に使われているため使えません。別のものにしてください"},
+            status_code=409,
+        )
+    return password, None
 
 
 @router.get("/api/owner/users")
@@ -694,8 +749,8 @@ async def api_owner_users(request: Request):
 
 @router.post("/api/owner/users")
 async def api_owner_users_create(request: Request):
-    """個人ユーザーを作る。パスワードは Worker が生成し、この応答で
-    一度だけ返す（owner はその場で本人に渡す）。"""
+    """個人ユーザーを作る。パスワードは任意指定でき、空欄なら Worker が
+    生成する。どちらもこの応答で一度だけ返す（owner はその場で本人に渡す）。"""
     if not await is_owner(request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     token = request.cookies.get(OWNER_COOKIE_NAME)
@@ -715,9 +770,13 @@ async def api_owner_users_create(request: Request):
         return JSONResponse({"ok": False, "message": "名前は1〜32文字で入力してください"}, status_code=400)
     if not valid_level(level):
         return JSONResponse({"ok": False, "message": "レベルが正しくありません"}, status_code=400)
-    status, result = await _worker_post(
-        "/api/owner/users", {"token": token, "name": name, "level": level}
-    )
+    password, error = _custom_user_password(data)
+    if error is not None:
+        return error
+    payload: dict = {"token": token, "name": name, "level": level}
+    if password is not None:
+        payload["password"] = password
+    status, result = await _worker_post("/api/owner/users", payload)
     if status != 200 or not result.get("ok"):
         return _users_worker_error(status, result, "ユーザーの作成に失敗しました")
     return {"ok": True, "user": result.get("user"), "password": result.get("password")}
@@ -792,8 +851,43 @@ async def api_owner_users_revoke(request: Request):
 
 @router.post("/api/owner/users/reset-password")
 async def api_owner_users_reset_password(request: Request):
-    """個人パスワードの再発行。新しいパスワードはこの応答で一度だけ返し、
-    その人の既存トークンはすべて無効化される（Worker 側）。"""
+    """個人パスワードの再発行。新しいパスワードは任意指定でき、空欄なら
+    Worker が生成する。どちらもこの応答で一度だけ返し、その人の既存
+    トークンはすべて無効化される（Worker 側）。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    from routers.users import clear_user_verify_cache
+
+    user_id = data.get("id")
+    if not _valid_user_id(user_id):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    password, error = _custom_user_password(data)
+    if error is not None:
+        return error
+    payload = {"token": token, "id": user_id}
+    if password is not None:
+        payload["password"] = password
+    status, result = await _worker_post("/api/owner/users/reset-password", payload)
+    if status != 200 or not result.get("ok"):
+        return _users_worker_error(status, result, "パスワードの再発行に失敗しました")
+    clear_user_verify_cache()
+    return {"ok": True, "password": result.get("password")}
+
+
+@router.post("/api/owner/users/delete")
+async def api_owner_users_delete(request: Request):
+    """個人ユーザーの削除。レコード・その人の全トークン・視聴／DL回数
+    カウンタを Worker 側で消す。削除後はログインできず、既存セッションも
+    無効になる。owner 自身や共有合言葉には影響しない。取り消し不可。"""
     if not await is_owner(request):
         return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
     token = request.cookies.get(OWNER_COOKIE_NAME)
@@ -811,12 +905,14 @@ async def api_owner_users_reset_password(request: Request):
     if not _valid_user_id(user_id):
         return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
     status, result = await _worker_post(
-        "/api/owner/users/reset-password", {"token": token, "id": user_id}
+        "/api/owner/users/delete", {"token": token, "id": user_id}
     )
     if status != 200 or not result.get("ok"):
-        return _users_worker_error(status, result, "パスワードの再発行に失敗しました")
+        return _users_worker_error(status, result, "ユーザーの削除に失敗しました")
+    # 削除をこのプロセスの検証キャッシュへすぐ反映させる（Cookie が
+    # 残っていても次回検証で弾かれるように）。
     clear_user_verify_cache()
-    return {"ok": True, "password": result.get("password")}
+    return {"ok": True, "deleted": True, "revoked": result.get("revoked", 0)}
 
 
 # ---------------------------------------------------------------------------

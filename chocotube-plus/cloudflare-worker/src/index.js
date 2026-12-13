@@ -103,7 +103,9 @@
  *                                     その人のトークンだけを全て削除する。
  *   - POST /api/owner/users/reset-password : パスワード再発行（v1.78・owner 専用）。
  *                                     新パスワードを一度だけ返し、旧トークンは
- *                                     全て無効化する。
+ *                                     全て無効化する。任意指定可（空欄なら自動生成）。
+ *   - POST /api/owner/users/delete    : 個人ユーザーの削除（owner 専用）。
+ *                                     レコード・全トークン・回数カウンタを消す。
  *   - GET  /api/chat                  : 独自チャットのメッセージ取得（ログイン必須）。
  *                                     ブラウザから直接読む。Render は通らない。
  *   - POST /api/chat                  : 独自チャットへの投稿（ログイン必須）。
@@ -325,6 +327,10 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/owner/users/reset-password") {
       return handleOwnerUsersResetPassword(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/users/delete") {
+      return handleOwnerUsersDelete(request, env);
     }
 
     // v1.25 要望送信機能：ブラウザから直接送るため CORS（プリフライト）も受ける。
@@ -779,6 +785,58 @@ const USER_TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 const DL_LIMIT_BY_LEVEL = { 0: 0, 1: 10, 2: 30 };
 const USER_LEVELS = [0, 1, 2];
 
+// owner が任意指定する個人パスワードの長さ（アプリ側 _valid_secret と一致）。
+const USER_PASSWORD_MIN_LENGTH = 4;
+const USER_PASSWORD_MAX_LENGTH = 64;
+
+/**
+ * 個人パスワードを決める（v1.76追記）。
+ * body.password が未指定・空欄（前後空白のみ含む）なら従来通り自動生成。
+ * 指定があれば前後空白を取り除いて使う（ログイン側も前後空白を除去して
+ * 照合するため、扱いを一致させる）。長さは 4〜64 文字。
+ * 共有合言葉（VIP / owner）・ログインパスワード・他の個人ユーザーの
+ * パスワードと衝突する指定は拒否する（ログイン判定が曖昧になるため）。
+ * 衝突チェックはハッシュ比較のみで、平文は保存しない。
+ * 戻り値: { password } または { error, status }。
+ * excludeUserId: 再発行時に自分自身の現在のパスワードを衝突から外す。
+ */
+async function resolveUserPassword(env, body, excludeUserId = null) {
+  const raw = body ? body.password : undefined;
+  if (raw === undefined || raw === null) {
+    return { password: generateUserPassword() };
+  }
+  if (typeof raw !== "string") {
+    return { error: "invalid_password", status: 400 };
+  }
+  const password = raw.trim();
+  if (!password) {
+    return { password: generateUserPassword() };
+  }
+  const length = [...password].length;
+  if (length < USER_PASSWORD_MIN_LENGTH) {
+    return { error: "password_too_short", status: 400 };
+  }
+  if (length > USER_PASSWORD_MAX_LENGTH) {
+    return { error: "password_too_long", status: 400 };
+  }
+  const inputHash = await sha256Hex(password);
+  const sharedKeys = ["vip_passphrase_hash", "owner_passphrase_hash", "login_password_hash"];
+  for (const key of sharedKeys) {
+    const stored = await env.ABE_CONFIG.get(key);
+    if (stored && timingSafeEqual(inputHash, String(stored).trim().toLowerCase())) {
+      return { error: "password_conflict", status: 409 };
+    }
+  }
+  const records = await listUserRecords(env);
+  for (const rec of records) {
+    if (excludeUserId && rec.id === excludeUserId) continue;
+    if (timingSafeEqual(inputHash, String(rec.hash).trim().toLowerCase())) {
+      return { error: "password_conflict", status: 409 };
+    }
+  }
+  return { password };
+}
+
 /** 人が読み間違えにくい文字だけで個人パスワード（12文字）を生成する。 */
 function generateUserPassword() {
   const alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789";
@@ -1162,9 +1220,11 @@ async function handleOwnerUsersList(request, env, url) {
 
 /**
  * POST /api/owner/users（owner 専用）
- * リクエスト JSON: { "token": "...", "name": "表示名", "level": 0|1|2 }
- * パスワードを生成し、ハッシュだけを保存する。平文はこの応答で一度だけ返す。
- * 成功: { ok: true, user: {...}, password: "<生成したパスワード>" }
+ * リクエスト JSON: { "token": "...", "name": "表示名", "level": 0|1|2,
+ *                    "password"?: "任意指定パスワード（空欄なら自動生成）" }
+ * パスワードのハッシュだけを保存する。平文はこの応答で一度だけ返す。
+ * 成功: { ok: true, user: {...}, password: "<パスワード>" }
+ * 指定パスワードが短すぎる・長すぎる: 400 / 既存の合言葉等と衝突: 409。
  */
 async function handleOwnerUsersCreate(request, env) {
   const body = await readJsonBody(request);
@@ -1177,7 +1237,11 @@ async function handleOwnerUsersCreate(request, env) {
   if (!name || name.length > 32 || !USER_LEVELS.includes(level)) {
     return jsonResponse({ ok: false, error: "invalid_user" }, 400);
   }
-  const password = generateUserPassword();
+  const resolved = await resolveUserPassword(env, body);
+  if (resolved.error) {
+    return jsonResponse({ ok: false, error: resolved.error }, resolved.status);
+  }
+  const password = resolved.password;
   const rec = {
     id: "u" + randomToken(8),
     name,
@@ -1262,10 +1326,12 @@ async function handleOwnerUsersRevoke(request, env) {
 
 /**
  * POST /api/owner/users/reset-password（owner 専用）
- * リクエスト JSON: { "token": "...", "id": "..." }
- * 新しいパスワードを生成してハッシュを差し替え、その人のトークンを
+ * リクエスト JSON: { "token": "...", "id": "...",
+ *                    "password"?: "任意指定パスワード（空欄なら自動生成）" }
+ * 新しいパスワードのハッシュを差し替え、その人のトークンを
  * すべて無効化する。平文はこの応答で一度だけ返す。
  * 成功: { ok: true, password: "<新しいパスワード>" }
+ * 指定パスワードが短すぎる・長すぎる: 400 / 既存の合言葉等と衝突: 409。
  */
 async function handleOwnerUsersResetPassword(request, env) {
   const body = await readJsonBody(request);
@@ -1277,11 +1343,56 @@ async function handleOwnerUsersResetPassword(request, env) {
   if (!rec) {
     return jsonResponse({ ok: false, error: "user_not_found" }, 404);
   }
-  const password = generateUserPassword();
+  const resolved = await resolveUserPassword(env, body, rec.id);
+  if (resolved.error) {
+    return jsonResponse({ ok: false, error: resolved.error }, resolved.status);
+  }
+  const password = resolved.password;
   rec.hash = await sha256Hex(password);
   await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
   await revokeUserTokens(env, rec.id);
   return jsonResponse({ ok: true, password });
+}
+
+/** 指定プレフィックスの KV キーを全て削除し、削除数を返す。 */
+async function deleteKvByPrefix(env, prefix) {
+  let deleted = 0;
+  let cursor;
+  for (let page = 0; page < 5; page++) {
+    const listed = await env.ABE_CONFIG.list({ prefix, cursor, limit: 100 });
+    for (const entry of listed.keys || []) {
+      await env.ABE_CONFIG.delete(entry.name);
+      deleted++;
+    }
+    if (listed.list_complete || !listed.cursor) break;
+    cursor = listed.cursor;
+  }
+  return deleted;
+}
+
+/**
+ * POST /api/owner/users/delete（owner 専用）
+ * リクエスト JSON: { "token": "...", "id": "..." }
+ * 個人ユーザーを完全に削除する: レコード・その人の全トークン・
+ * 視聴／DL 回数カウンタを消す。削除後はログインできず、既存セッション
+ * （個人トークン）も無効になる。owner 自身や共有合言葉には影響しない。
+ * 成功: { ok: true, deleted: true, revoked: <無効化したトークン数> }
+ */
+async function handleOwnerUsersDelete(request, env) {
+  const body = await readJsonBody(request);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) {
+    return jsonResponse({ ok: false, error: "not_owner" }, 403);
+  }
+  const rec = await findUserRecord(env, body && body.id);
+  if (!rec) {
+    return jsonResponse({ ok: false, error: "user_not_found" }, 404);
+  }
+  const revoked = await revokeUserTokens(env, rec.id);
+  await deleteKvByPrefix(env, `view:u:${rec.id}:`);
+  await deleteKvByPrefix(env, `dl:u:${rec.id}:`);
+  await env.ABE_CONFIG.delete(`users:${rec.id}`);
+  return jsonResponse({ ok: true, deleted: true, revoked });
 }
 
 // v1.25 要望送信機能の設定：1件1000文字まで・IP ごとに1時間5件まで・90日保存。

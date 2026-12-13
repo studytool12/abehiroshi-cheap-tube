@@ -66,10 +66,20 @@ Worker 未対応の間、アプリ側は 404 を検知して従来動作に倒�
 | POST `/api/users/login` | なし（パスワード照合） | 個人ログイン。トークン発行 |
 | GET `/api/users/verify` | 個人トークン | トークン検証（アプリ側が role 判定に使う） |
 | GET `/api/owner/users` | owner トークン（クエリ） | 一覧（活動記録つき） |
-| POST `/api/owner/users` | owner トークン | 作成。生成パスワードを一度だけ返す |
+| POST `/api/owner/users` | owner トークン | 作成。パスワードを一度だけ返す（任意指定可・空欄なら自動生成） |
 | POST `/api/owner/users/update` | owner トークン | レベル変更・停止／再開 |
 | POST `/api/owner/users/revoke` | owner トークン | 個別ログアウト（その人のトークン全削除） |
-| POST `/api/owner/users/reset-password` | owner トークン | パスワード再発行＋全トークン無効化 |
+| POST `/api/owner/users/reset-password` | owner トークン | パスワード再発行＋全トークン無効化（任意指定可・空欄なら自動生成） |
+| POST `/api/owner/users/delete` | owner トークン | 削除。レコード・全トークン・視聴／DL回数カウンタを消す（取り消し不可） |
+
+任意指定パスワード（v1.76追記）: 作成・再発行のリクエストに `password` を
+付けるとそのパスワードで発行する。未指定・空欄（前後空白のみ含む）なら
+従来通り自動生成。指定時は前後空白を取り除き（ログイン側の照合と一致）、
+4〜64文字でなければ `400`（`password_too_short` / `password_too_long` /
+`invalid_password`）。共有合言葉（VIP / owner）・ログインパスワード・
+他の個人ユーザーのパスワードと衝突する場合は `409 password_conflict`
+（ハッシュ比較のみ、平文は保存しない。再発行時は自分自身の現在の
+パスワードは衝突に数えない）。
 
 ユーザーが存在しない場合は `404 {"ok": false, "error": "user_not_found"}`。
 ルーター自体が無い場合の 404（`error: "not_found"`）と区別できるようにする

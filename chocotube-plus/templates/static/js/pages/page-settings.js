@@ -1674,6 +1674,7 @@ function initOwnerPanel() {
   const userRefreshBtn = document.getElementById('ownerUserRefreshBtn');
   const userCreateBtn = document.getElementById('ownerUserCreateBtn');
   const userNameInput = document.getElementById('ownerUserNameInput');
+  const userPasswordInput = document.getElementById('ownerUserPasswordInput');
   const userLevelSelect = document.getElementById('ownerUserLevelSelect');
   const userCreatedEl = document.getElementById('ownerUserCreated');
   const userMessageEl = document.getElementById('ownerUserMessage');
@@ -1815,15 +1816,31 @@ function initOwnerPanel() {
     });
     row.appendChild(revokeBtn);
 
+    const resetPasswordInput = document.createElement('input');
+    resetPasswordInput.type = 'text';
+    resetPasswordInput.className = 'settings-text-input';
+    resetPasswordInput.placeholder = '新しいパスワード（任意・空欄なら自動生成）';
+    resetPasswordInput.maxLength = 64;
+    resetPasswordInput.autocomplete = 'off';
+    row.appendChild(resetPasswordInput);
+
     const resetBtn = document.createElement('button');
     resetBtn.type = 'button';
     resetBtn.className = 'settings-danger-btn wallpaper-apply-btn';
     resetBtn.textContent = 'パスワード再発行';
     resetBtn.addEventListener('click', async () => {
+      const password = (resetPasswordInput.value || '').trim();
+      if (password && password.length < 4) {
+        showUserMessage('パスワードは4文字以上で入力してください（空欄なら自動生成します）');
+        return;
+      }
       if (!window.confirm(`${user.name} さんのパスワードを再発行します。古いパスワードは使えなくなり、その人はログアウトされます。よろしいですか？`)) return;
       resetBtn.disabled = true;
       try {
-        const data = await postUserApi('/api/owner/users/reset-password', { id: user.id });
+        const payload = { id: user.id };
+        if (password) payload.password = password;
+        const data = await postUserApi('/api/owner/users/reset-password', payload);
+        resetPasswordInput.value = '';
         showCreatedPassword(user.name, data.password);
         showUserMessage('新しいパスワードを表示しました。本人に渡してください');
       } catch (e) { showUserMessage(e.message); } finally { resetBtn.disabled = false; }
@@ -1851,6 +1868,21 @@ function initOwnerPanel() {
       });
       row.appendChild(blockIpBtn);
     }
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'settings-danger-btn wallpaper-apply-btn';
+    deleteBtn.textContent = 'ユーザーを削除';
+    deleteBtn.addEventListener('click', async () => {
+      if (!window.confirm(`${user.name} さんを削除します。削除するとログインできなくなり、ログイン中のセッションも無効になります。視聴・ダウンロード回数などの関連データも消えます。削除は取り消せません。よろしいですか？`)) return;
+      deleteBtn.disabled = true;
+      try {
+        await postUserApi('/api/owner/users/delete', { id: user.id });
+        showUserMessage(`${user.name} さんを削除しました`);
+        await loadUsers();
+      } catch (e) { showUserMessage(e.message); } finally { deleteBtn.disabled = false; }
+    });
+    row.appendChild(deleteBtn);
 
     wrap.appendChild(row);
     return wrap;
@@ -1882,12 +1914,20 @@ function initOwnerPanel() {
     userCreateBtn.addEventListener('click', async () => {
       const name = (userNameInput && userNameInput.value || '').trim();
       if (!name) { showUserMessage('名前を入力してください'); return; }
+      const password = (userPasswordInput && userPasswordInput.value || '').trim();
+      if (password && password.length < 4) {
+        showUserMessage('パスワードは4文字以上で入力してください（空欄なら自動生成します）');
+        return;
+      }
       const level = userLevelSelect ? Number(userLevelSelect.value) : 1;
       userCreateBtn.disabled = true;
       showUserMessage('作成中…');
       try {
-        const data = await postUserApi('/api/owner/users', { name, level });
+        const payload = { name, level };
+        if (password) payload.password = password;
+        const data = await postUserApi('/api/owner/users', payload);
         if (userNameInput) userNameInput.value = '';
+        if (userPasswordInput) userPasswordInput.value = '';
         showCreatedPassword(name, data.password);
         showUserMessage(`${name} さんを作成しました。表示されているパスワードを本人に渡してください`);
         await loadUsers();

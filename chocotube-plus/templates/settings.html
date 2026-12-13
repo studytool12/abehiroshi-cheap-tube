@@ -565,10 +565,11 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">ユーザー管理</div>
-              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（<strong>視聴1日5回・画質144pまで</strong>・最低音質・通信制限あり・<strong>ダウンロード不可</strong>）／ VIP（<strong>視聴1日50回・画質720pまで、ダウンロード1日10回</strong>）／ プレミアム（<strong>視聴・画質は無制限、ダウンロード1日30回</strong>、経路の単一選択などプレミアム限定機能あり）から選べます。パスワードは作成したときに<strong>一度だけ</strong>表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません。「停止する（閲覧不可）」は、その人のアカウントを停止して個人アカウントでは閲覧できなくします。停止した瞬間から効き、ログイン中のセッションもその場で無効になります（IPブロックの個人アカウント例外も、停止中の人には効きません）</div>
+              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（<strong>視聴1日5回・画質144pまで</strong>・最低音質・通信制限あり・<strong>ダウンロード不可</strong>）／ VIP（<strong>視聴1日50回・画質720pまで、ダウンロード1日10回</strong>）／ プレミアム（<strong>視聴・画質は無制限、ダウンロード1日30回</strong>、経路の単一選択などプレミアム限定機能あり）から選べます。パスワードは自分で決めることもできます（4〜64文字。<strong>空欄なら自動生成</strong>します）。作成したときに<strong>一度だけ</strong>表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください。再発行のときもパスワードを指定できます）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません。「停止する（閲覧不可）」は、その人のアカウントを停止して個人アカウントでは閲覧できなくします。停止した瞬間から効き、ログイン中のセッションもその場で無効になります（IPブロックの個人アカウント例外も、停止中の人には効きません）。「ユーザーを削除」はアカウント自体を消します。ログインできなくなり、セッションも無効になり、回数などの関連データも消えます。<strong>削除は取り消せません</strong></div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="text" class="settings-text-input" id="ownerUserNameInput" placeholder="名前（例：たろう）" maxlength="32" autocomplete="off" />
+              <input type="text" class="settings-text-input" id="ownerUserPasswordInput" placeholder="パスワード（任意・空欄なら自動生成）" maxlength="64" autocomplete="off" />
               <label class="settings-row-desc">レベル
                 <select class="settings-text-input" id="ownerUserLevelSelect">
                   <option value="0">一般</option>
