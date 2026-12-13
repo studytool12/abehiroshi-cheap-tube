@@ -58,7 +58,7 @@
   #urlForm { display:flex; flex:1 1 240px; gap:6px; min-width:0; }
   #urlInput { flex:1; min-width:0; padding:9px 14px; border-radius:999px;
     border:1px solid var(--border); background:var(--input-bg); color:var(--text);
-    font-size:15px; }
+    font-size:16px; }
   #goBtn { flex:none; padding:8px 16px; border-radius:999px; border:0;
     background:var(--accent); color:var(--accent-text); font-weight:600; font-size:14px; }
   #starBtn { flex:none; width:36px; height:36px; border-radius:50%;
@@ -68,7 +68,7 @@
   .toolBtn { flex:none; padding:8px 12px; border-radius:999px;
     border:1px solid var(--border); background:var(--panel2); color:var(--text);
     font-size:13px; white-space:nowrap; }
-  #themeSel { flex:none; padding:8px; border-radius:999px; border:1px solid var(--border);
+  #themeSel, #searchSel { flex:none; padding:8px; border-radius:999px; border:1px solid var(--border);
     background:var(--panel2); color:var(--text); font-size:13px; }
   #status { flex:none; font-size:13px; color:var(--muted); white-space:nowrap; }
   #loadBar { height:3px; background:transparent; overflow:hidden; }
@@ -155,6 +155,11 @@
     <button id="starBtn" title="ブックマーク" aria-label="ブックマーク">☆</button>
     <button class="toolBtn" id="historyBtn">履歴</button>
     <button class="toolBtn" id="bookmarkBtn">ブックマーク</button>
+    <select id="searchSel" title="検索エンジン">
+      <option value="ddg">DuckDuckGo</option>
+      <option value="google">Google</option>
+      <option value="bing">Bing</option>
+    </select>
     <select id="themeSel" title="テーマ">
       <option value="pro">Pro</option>
       <option value="midnight">Midnight</option>
@@ -178,6 +183,7 @@
           <h2>最近開いたページ</h2>
           <div id="recentList"></div>
         </div>
+        <p id="usageInfo"></p>
         <p>セッションが切れたら<a href="__MAIN_SITE_URL__/web-proxy">本体サイトから入り直す</a>と再発行されます。</p>
       </div>
     </div>
@@ -262,13 +268,29 @@ let savedTheme = "pro";
 try { savedTheme = localStorage.getItem("sjTheme") || "pro"; } catch (e) {}
 applyTheme(["pro","midnight","graphite","ember"].includes(savedTheme) ? savedTheme : "pro");
 
+/* ── 検索エンジン選択 ───────────────────────────────────────── */
+const SEARCH_ENGINES = {
+  ddg: "https://duckduckgo.com/?q=",
+  google: "https://www.google.com/search?q=",
+  bing: "https://www.bing.com/search?q=",
+};
+let searchEngine = "ddg";
+try { searchEngine = localStorage.getItem("sjSearchEngine") || "ddg"; } catch (e) {}
+if (!SEARCH_ENGINES[searchEngine]) searchEngine = "ddg";
+$("searchSel").value = searchEngine;
+$("searchSel").addEventListener("change", (e) => {
+  searchEngine = e.target.value;
+  try { localStorage.setItem("sjSearchEngine", searchEngine); } catch (err) {}
+});
+
 /* ── URL正規化 ──────────────────────────────────────────────── */
 function normalizeUrl(raw) {
   const text = (raw || "").trim();
   if (!text) return null;
   if (/^https?:\/\//i.test(text)) return text;
+  if (text.startsWith("//")) return "https:" + text;
   if (/^[^\s]+\.[^\s]+$/.test(text)) return "https://" + text;
-  return "https://duckduckgo.com/?q=" + encodeURIComponent(text);
+  return SEARCH_ENGINES[searchEngine] + encodeURIComponent(text);
 }
 function hostOf(url) { try { return new URL(url).host; } catch (e) { return url; } }
 
@@ -306,11 +328,27 @@ function showActive() {
   updateStar();
   renderTabs();
 }
-function switchTab(id) { activeTabId = id; hideError(); showActive(); }
+function saveTabs() {
+  const kept = tabs.filter((t) => t.url && (!t.home || t.pendingRestore));
+  const list = kept.map((t) => ({ url: t.url, title: t.title || t.url }));
+  const active = kept.findIndex((t) => t.id === activeTabId);
+  saveJson("sjTabs", { tabs: list, active: Math.max(0, active) });
+}
+function switchTab(id) {
+  activeTabId = id; hideError(); showActive(); saveTabs();
+  const tab = activeTab();
+  if (tab && tab.pendingRestore && ready) {
+    tab.pendingRestore = false;
+    navigate(tab.url);
+  }
+}
 function newTab(url) {
   const iframe = document.createElement("iframe");
   iframe.className = "frame";
   iframe.title = "ブラウザ表示領域";
+  iframe.setAttribute("allow",
+    "fullscreen; autoplay; encrypted-media; picture-in-picture");
+  iframe.allowFullscreen = true;
   $("frameWrap").insertBefore(iframe, $("errorOverlay"));
   const tab = { id: ++tabSeq, el: iframe, frame: null, url: "", title: "新しいタブ",
                 home: true, loadTimer: null };
@@ -318,7 +356,7 @@ function newTab(url) {
   activeTabId = tab.id;
   if (controller) attachFrame(tab);
   iframe.addEventListener("load", () => onFrameLoad(tab));
-  showActive();
+  showActive(); saveTabs();
   if (url) navigate(url);
   else urlInput.focus();
   return tab;
@@ -331,7 +369,7 @@ function closeTab(id) {
   tab.el.remove();
   if (!tabs.length) { newTab(); return; }
   if (activeTabId === id) activeTabId = tabs[Math.max(0, idx - 1)].id;
-  showActive();
+  showActive(); saveTabs();
 }
 function attachFrame(tab) {
   const plugins = [];
@@ -341,7 +379,7 @@ function attachFrame(tab) {
         if (!url) return;
         tab.url = url; tab.home = false;
         if (tab.id === activeTabId) { urlInput.value = url; updateStar(); }
-        pushHistory(url, tab.title);
+        pushHistory(url, tab.title); saveTabs();
       }));
     }
   } catch (e) { /* URL追跡は任意機能 */ }
@@ -366,7 +404,9 @@ function navigate(raw) {
     return;
   }
   hideError();
+  tab.pendingRestore = false;
   tab.home = false; tab.url = url; tab.title = hostOf(url);
+  saveTabs();
   urlInput.value = url;
   showActive();
   setStatus("読み込み中…"); setLoading(true);
@@ -386,17 +426,20 @@ function navigate(raw) {
 function onFrameLoad(tab) {
   clearTimeout(tab.loadTimer);
   if (tab.home) return;
-  setLoading(false); setStatus("表示中");
+  if (tab.id === activeTabId) { setLoading(false); setStatus("表示中"); }
   // SWが拾えず生エラーが返った場合を検知して、日本語の案内に差し替える。
   try {
     const doc = tab.el.contentDocument;
     const text = doc && doc.body ? (doc.body.innerText || "").trim() : "";
+    if (doc && doc.title === "読み込み中… | Webプロキシ") return;
     if (text.startsWith("{") && /detail|UNAUTHORIZED|NOT_FOUND/.test(text)) {
+      if (tab.id !== activeTabId) return;
       showError("セッションが切れている可能性があります",
         "ページを取得できませんでした。本体サイトから入り直すと再発行されます。");
       return;
     }
     if (/Internal Service Worker Error/.test(text)) {
+      if (tab.id !== activeTabId) return;
       showError("表示できませんでした",
         "ブラウザ内の仕組みでエラーになりました。もう一度試すか、再読み込みしてください。");
       return;
@@ -404,7 +447,7 @@ function onFrameLoad(tab) {
     if (doc && doc.title) {
       tab.title = doc.title;
       pushHistory(tab.url, doc.title);
-      renderTabs();
+      renderTabs(); saveTabs();
     }
   } catch (e) { /* 取得できない場合はそのまま表示 */ }
 }
@@ -434,13 +477,13 @@ $("homeBtn").addEventListener("click", () => {
 });
 function updateStar() {
   const tab = activeTab();
-  const on = !!(tab && tab.url && isBookmarked(tab.url));
+  const on = !!(tab && !tab.home && tab.url && isBookmarked(tab.url));
   $("starBtn").textContent = on ? "★" : "☆";
   $("starBtn").classList.toggle("on", on);
 }
 $("starBtn").addEventListener("click", () => {
   const tab = activeTab();
-  if (tab && tab.url) toggleBookmark(tab.url, tab.title);
+  if (tab && !tab.home && tab.url) toggleBookmark(tab.url, tab.title);
 });
 document.addEventListener("keydown", (e) => {
   const mod = e.ctrlKey || e.metaKey;
@@ -507,7 +550,7 @@ function renderPanel() {
     list.appendChild(p);
     return;
   }
-  for (const item of items) {
+  items.forEach((item, index) => {
     const row = document.createElement("div");
     row.className = "panelItem";
     const open = document.createElement("button");
@@ -529,9 +572,26 @@ function renderPanel() {
       }
       renderPanel();
     });
-    row.append(open, del);
+    row.append(open);
+    if (panelMode === "bookmarks") {
+      for (const [label, delta] of [["↑", -1], ["↓", 1]]) {
+        const move = document.createElement("button");
+        move.className = "del"; move.textContent = label;
+        move.title = delta < 0 ? "上へ" : "下へ";
+        move.disabled = index + delta < 0 || index + delta >= items.length;
+        move.addEventListener("click", () => {
+          const other = index + delta;
+          [bookmarks[index], bookmarks[other]] =
+            [bookmarks[other], bookmarks[index]];
+          saveJson("sjBookmarks", bookmarks);
+          renderBookmarkBar(); renderPanel();
+        });
+        row.appendChild(move);
+      }
+    }
+    row.appendChild(del);
     list.appendChild(row);
-  }
+  });
 }
 function openPanel(mode) { panelMode = mode; renderPanel(); $("panel").classList.add("show"); }
 $("historyBtn").addEventListener("click", () => openPanel("history"));
@@ -542,6 +602,31 @@ $("panelClearBtn").addEventListener("click", () => {
   else { bookmarks = []; saveJson("sjBookmarks", []); renderBookmarkBar(); updateStar(); }
   renderPanel();
 });
+
+/* ── 転送量表示・セッション延命 ─────────────────────────────── */
+function fetchUsage() {
+  fetch("/usage", { credentials: "same-origin" })
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (!d || !d.ok) return;
+      const usedMb = (d.used_bytes / 1048576).toFixed(1);
+      const limitMb = Math.round(d.limit_bytes / 1048576);
+      $("usageInfo").textContent =
+        "今月の転送量: 約" + usedMb + " MB / 上限 " + limitMb +
+        " MB（上限に達すると今月は開けなくなります）";
+    })
+    .catch(() => {});
+}
+function keepalive() {
+  fetch("/session/keepalive", { credentials: "same-origin" })
+    .then((r) => {
+      if (r.status === 401) {
+        showError("セッションが切れました",
+          "本体サイトから入り直すと、新しいセッションが発行されます。");
+      }
+    })
+    .catch(() => {});
+}
 
 /* ── 初期化（Service Worker + Scramjet） ────────────────────── */
 function loadScript(src) {
@@ -582,9 +667,29 @@ function withTimeout(promise, ms, label) {
       setTimeout(() => reject(new Error(label + "がタイムアウトしました")), ms)),
   ]);
 }
+function restoreTabs() {
+  const saved = loadJson("sjTabs", null);
+  if (!saved || !Array.isArray(saved.tabs) || !saved.tabs.length) return false;
+  const list = saved.tabs.filter((t) => t && typeof t.url === "string" && t.url)
+    .slice(0, 10);
+  if (!list.length) return false;
+  for (const item of list) {
+    const tab = newTab();
+    tab.url = item.url;
+    tab.title = item.title || hostOf(item.url);
+    tab.home = false;
+    tab.pendingRestore = true;
+  }
+  const idx = Math.min(Math.max(0, saved.active || 0), tabs.length - 1);
+  activeTabId = tabs[idx].id;
+  showActive();
+  saveTabs(); // 復元途中のnewTabで空保存された分を書き戻す
+  return true;
+}
 async function init() {
   renderShortcuts(); renderRecent(); renderBookmarkBar();
-  newTab();
+  fetchUsage();
+  if (!restoreTabs()) newTab();
   if (!("serviceWorker" in navigator)) {
     setStatus("このブラウザはService Worker非対応です");
     showError("このブラウザでは使えません",
@@ -641,20 +746,25 @@ async function init() {
   ready = true;
   setStatus(routed ? "準備完了" : "準備完了（表示できない場合は再読み込み）");
   const initial = new URLSearchParams(location.search).get("u");
+  if (initial) {
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+  }
   if (pendingNav) { const p = pendingNav; pendingNav = null; navigate(p); }
   else if (initial) navigate(initial);
+  else {
+    const tab = activeTab();
+    if (tab && tab.pendingRestore) {
+      tab.pendingRestore = false;
+      navigate(tab.url);
+    }
+  }
 }
 // 閲覧中にセッションが切れないよう10分ごとに延命する。
-setInterval(() => {
-  fetch("/session/keepalive", { credentials: "same-origin" })
-    .then((r) => {
-      if (r.status === 401) {
-        showError("セッションが切れました",
-          "本体サイトから入り直すと、新しいセッションが発行されます。");
-      }
-    })
-    .catch(() => {});
-}, 10 * 60 * 1000);
+setInterval(keepalive, 10 * 60 * 1000);
+setInterval(fetchUsage, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { keepalive(); fetchUsage(); }
+});
 init().catch((err) => {
   console.error(err);
   setStatus("初期化に失敗しました");

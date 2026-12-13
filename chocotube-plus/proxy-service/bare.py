@@ -21,7 +21,7 @@
 
 環境変数:
 - BARE_BANDWIDTH_KBPS : 全体合算の速度制限 KB/s（既定 1024、0で無制限）
-- BARE_CONCURRENCY    : 同時接続数上限（既定 64）
+- BARE_CONCURRENCY    : 同時接続数上限（既定 128）
 - BARE_MAX_RESPONSE_MB: 1レスポンスの上限 MB（既定 100）
 - BARE_MONTHLY_MAX_MB : 月間転送量上限 MB（既定 4000。プロセス再起動で
                         集計はリセットされる点に注意）
@@ -117,7 +117,10 @@ class _Limiter:
         self._semaphore_limit = 0
 
     def get_semaphore(self) -> asyncio.Semaphore:
-        limit = max(1, _env_int("BARE_CONCURRENCY", 64, 1))
+        # ページ1枚で素材が数十件並ぶため、同時接続の枠が小さいと
+        # 待ち切れず503になって画像等が欠ける。帯域は速度・月間上限で
+        # 守るので、枠自体は広めに取る。
+        limit = max(1, _env_int("BARE_CONCURRENCY", 128, 1))
         if self.semaphore is None or self._semaphore_limit != limit:
             self.semaphore = asyncio.Semaphore(limit)
             self._semaphore_limit = limit
@@ -142,9 +145,23 @@ class _Limiter:
             self._tokens = min(rate, self._tokens + (now - self._updated) * rate)
             self._updated = now
             self._tokens -= nbytes
+            # 負債に下限を設け、1チャンクの待ちが際限なく伸びないように
+            # する（並行ストリームが多いと待ちが数十秒になり、ページが
+            # 止まったように見えるため）。月間上限は別途厳密に守る。
+            self._tokens = max(self._tokens, -3.0 * rate)
             wait = -self._tokens / rate if self._tokens < 0 else 0.0
         if wait > 0:
             await asyncio.sleep(wait)
+
+    def usage(self) -> dict:
+        """今月の転送量（プロセス内集計）と上限。閲覧ページの表示用。"""
+        month = time.strftime("%Y-%m", time.gmtime())
+        used = self._month_bytes if month == self._month else 0
+        return {
+            "month": month,
+            "used_bytes": used,
+            "limit_bytes": _env_int("BARE_MONTHLY_MAX_MB", 4000) * 1024 * 1024,
+        }
 
 
 limiter = _Limiter()
@@ -238,7 +255,11 @@ async def _resolve_and_validate(host: str, port: int) -> list[str]:
         text = str(ip)
         if text not in seen:
             seen.append(text)
-    return seen
+    # IPv6経路が無い環境（Render等）でIPv6候補に先に当たると、
+    # 接続タイムアウトまで待たされて表示が遅れる。IPv4を先に試す。
+    seen.sort(key=lambda text: 1 if ":" in text else 0)
+    # 候補が多すぎると全滅時の待ちが長くなるため上限を設ける。
+    return seen[:6]
 
 
 # ── 上流HTTPクライアント（検証済みIPへ直接接続） ─────────────────────
@@ -329,7 +350,7 @@ class _Upstream:
                 remaining = size
                 while remaining > 0:
                     chunk = await asyncio.wait_for(
-                        self.reader.read(min(65536, remaining)),
+                        self.reader.read(min(16384, remaining)),
                         timeout=_READ_TIMEOUT)
                     if not chunk:
                         raise BareError(502, "UPSTREAM_CLOSED",
@@ -346,7 +367,7 @@ class _Upstream:
                 raise BareError(502, "UPSTREAM_INVALID", "Content-Lengthが不正です。")
             while remaining > 0:
                 chunk = await asyncio.wait_for(
-                    self.reader.read(min(65536, remaining)), timeout=_READ_TIMEOUT)
+                    self.reader.read(min(16384, remaining)), timeout=_READ_TIMEOUT)
                 if not chunk:
                     raise BareError(502, "UPSTREAM_CLOSED", "宛先が途中で切断しました。")
                 remaining -= len(chunk)
@@ -354,7 +375,7 @@ class _Upstream:
         else:
             while True:
                 chunk = await asyncio.wait_for(
-                    self.reader.read(65536), timeout=_READ_TIMEOUT)
+                    self.reader.read(16384), timeout=_READ_TIMEOUT)
                 if not chunk:
                     break
                 yield await emit(chunk)
@@ -488,7 +509,7 @@ async def _handle(request: Request):
 
     semaphore = limiter.get_semaphore()
     try:
-        await asyncio.wait_for(semaphore.acquire(), timeout=10)
+        await asyncio.wait_for(semaphore.acquire(), timeout=20)
     except asyncio.TimeoutError:
         raise BareError(503, "TOO_MANY_CONNECTIONS", "同時接続数が上限に達しています。")
     upstream = None

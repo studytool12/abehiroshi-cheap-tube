@@ -134,14 +134,22 @@ async def _host_is_safe(host: str) -> bool:
 
 
 def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str | None]:
-    """入力URLを正規化する。ダメなら (None, 理由) を返す。"""
+    """入力URLを正規化する。ダメなら (None, 理由) を返す。
+
+    高機能ブラウザと揃え、ドメインらしくない入力（空白を含む・
+    ドットが無い単語）は検索ワードとして DuckDuckGo 検索に寄せる。
+    以前は「天気」のような入力が https://天気 になって開けなかった。"""
     raw = (raw or "").strip()
     if not raw:
         return None, "URLを入力してください"
     if len(raw) > 2048:
         return None, "URLが長すぎます"
     if "://" not in raw:
-        raw = "https://" + raw
+        candidate = raw.lstrip("/")
+        host_part = candidate.split("/", 1)[0].split("?", 1)[0]
+        if any(ch.isspace() for ch in raw) or "." not in host_part:
+            return ("https://duckduckgo.com/?q=" + quote(raw, safe="")), None
+        raw = "https://" + candidate
     try:
         parsed = urlparse(raw)
     except Exception:
@@ -224,6 +232,7 @@ _ASSET_ATTRS = {
     "embed": ("src",),
     "object": ("data",),
     "track": ("src",),
+    "input": ("src",),
 }
 _URL_RE = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.IGNORECASE)
 
@@ -256,15 +265,66 @@ def _rewrite_css_urls(css: str, base: str) -> str:
 
 
 def _rewrite_srcset(srcset: str, base: str) -> str:
+    """srcset を書き換える。URL中のカンマ（CDNの w_100,h_100 等や
+    data: URI）で壊れないよう、HTML仕様の読み方に沿って
+    「空白までがURL、末尾カンマは区切り」として分解する。
+    以前は単純にカンマで割っていたため、そういう画像が表示できなかった。"""
     parts = []
-    for item in srcset.split(","):
-        item = item.strip()
-        if not item:
+    rest = srcset or ""
+    while True:
+        rest = rest.lstrip(" \t\n\f\r,")
+        if not rest:
+            break
+        match = re.match(r"[^\s]+", rest)
+        if not match:
+            break
+        url = match.group(0)
+        rest = rest[match.end():]
+        if url.endswith(","):
+            # 末尾カンマは候補の区切り。記述子（2x等）は無い。
+            url = url.rstrip(",")
+            if url:
+                parts.append(_rewrite_url(url, base, "asset"))
             continue
-        bits = item.split()
-        url = _rewrite_url(bits[0], base, "asset")
-        parts.append(" ".join([url] + bits[1:]))
+        # 記述子は次のカンマまで。
+        desc_match = re.match(r"[^,]*", rest)
+        descriptors = desc_match.group(0).strip() if desc_match else ""
+        rest = rest[desc_match.end():] if desc_match else ""
+        rewritten = _rewrite_url(url, base, "asset")
+        parts.append(rewritten + (f" {descriptors}" if descriptors else ""))
     return ", ".join(parts)
+
+
+_CHARSET_ALIASES = {
+    "shift_jis": "cp932", "shift-jis": "cp932", "sjis": "cp932",
+    "x-sjis": "cp932", "windows-31j": "cp932",
+    "euc-jp": "euc_jp", "iso-2022-jp": "iso2022_jp",
+    "utf8": "utf-8",
+}
+_META_CHARSET_RE = re.compile(
+    rb"<meta[^>]+charset\s*=\s*[\"']?\s*([A-Za-z0-9._-]+)", re.IGNORECASE)
+
+
+def _decode_text(body: bytes, content_type: str) -> str:
+    """HTML/CSSを文字コード判定つきでデコードする。
+
+    以前は常にUTF-8で読んでいたため、Shift_JIS/EUC-JPの日本語サイトが
+    文字化けして読めなかった。Content-Type の charset を優先し、
+    無ければ <meta charset> を先頭から探す。"""
+    charset = ""
+    match = re.search(r"charset\s*=\s*\"?([A-Za-z0-9._-]+)",
+                      content_type or "", re.IGNORECASE)
+    if match:
+        charset = match.group(1).lower()
+    if not charset:
+        meta = _META_CHARSET_RE.search(body[:4096])
+        if meta:
+            charset = meta.group(1).decode("ascii", "ignore").lower()
+    codec = _CHARSET_ALIASES.get(charset, charset or "utf-8")
+    try:
+        return body.decode(codec)
+    except (LookupError, UnicodeDecodeError):
+        return body.decode("utf-8", errors="replace")
 
 
 class _BrowseRewriter(HTMLParser):
@@ -285,6 +345,30 @@ class _BrowseRewriter(HTMLParser):
             self._in_style = True
         if tag == "script":
             self._in_script = True
+        # meta refresh の遷移先もプロキシ内に留める（そのままだと
+        # 元サイトへ直接飛んでフィルタに当たる）。
+        if tag == "meta":
+            attr_map = {n.lower(): (v or "") for n, v in attrs}
+            if attr_map.get("http-equiv", "").lower() == "refresh":
+                content = attr_map.get("content", "")
+                m = re.match(r"\s*([0-9.]*)\s*;\s*url\s*=\s*(.+?)\s*$",
+                             content, re.IGNORECASE)
+                if m:
+                    dest = m.group(2).strip("'\"")
+                    attrs = [
+                        (n, f"{m.group(1)}; url={_rewrite_url(dest, self.base, 'nav')}"
+                         if n.lower() == "content" else v)
+                        for n, v in attrs
+                    ]
+        form_action = None
+        if tag == "form":
+            # GETフォーム送信では action のクエリ（?u=宛先）が入力項目で
+            # 置き換わって消えるため、宛先を hidden 項目でも持たせる。
+            # これが無いと検索フォーム等が全て「URLを入力してください」
+            # になって使えなかった。
+            raw_action = next((v for n, v in attrs
+                               if n.lower() == "action" and v), "")
+            form_action = urljoin(self.base, raw_action) if raw_action else self.base
         new_attrs = []
         for name, value in attrs:
             name = name.lower()
@@ -299,6 +383,11 @@ class _BrowseRewriter(HTMLParser):
                 value = "get"  # POST は未対応のため GET に寄せる（第2段階で検討）
             new_attrs.append((name, value))
         self.out.append(self._render_tag(tag, new_attrs, False))
+        if tag == "form" and form_action:
+            self.out.append(
+                '<input type="hidden" name="u" value="'
+                + html_lib.escape(form_action, quote=True) + '">'
+            )
 
     def handle_startendtag(self, tag: str, attrs: list) -> None:
         tag = tag.lower()
@@ -439,11 +528,14 @@ async def browse_go(request: Request, u: str = ""):
             _error_page(f"取得先が {status} を返しました"), status_code=502
         )
     headers = {"Cache-Control": "no-store"}
-    if "text/html" in content_type.lower():
-        try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:
-            text = body.decode("utf-8", errors="replace")
+    # Content-Type が無い/汎用でも中身がHTMLなら表示する
+    # （ダウンロード扱いになって見れないサイト対策）。
+    looks_html = body[:512].lstrip().lower().startswith(
+        (b"<!doctype html", b"<html"))
+    if "text/html" in content_type.lower() or (
+            looks_html and content_type.split(";")[0].strip().lower()
+            in ("", "text/plain", "application/octet-stream")):
+        text = _decode_text(body, content_type)
         rw = _BrowseRewriter(final_url)
         try:
             rw.feed(text)
@@ -454,10 +546,7 @@ async def browse_go(request: Request, u: str = ""):
             headers={**headers, "Content-Type": "text/html; charset=utf-8"},
         )
     if "text/css" in content_type.lower():
-        try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:
-            text = body.decode("utf-8", errors="replace")
+        text = _decode_text(body, content_type)
         return Response(
             _rewrite_css_urls(text, final_url),
             media_type="text/css",
@@ -491,9 +580,6 @@ async def browse_res(request: Request, u: str = ""):
         return JSONResponse({"ok": False, "error": "upstream_error", "status": status}, status_code=502)
     headers = {"Cache-Control": "no-store"}
     if "text/css" in content_type.lower():
-        try:
-            text = body.decode("utf-8")
-        except UnicodeDecodeError:
-            text = body.decode("utf-8", errors="replace")
+        text = _decode_text(body, content_type)
         return Response(_rewrite_css_urls(text, final_url), media_type="text/css", headers=headers)
     return Response(body, media_type=content_type.split(";")[0] or "application/octet-stream", headers=headers)

@@ -491,7 +491,20 @@ class ClientV3 extends Client {
     }
     async readBareResponse(response) {
         if (!response.ok) {
-            throw new BareError(response.status, await response.json());
+            // abehiroshi-cheap patch: gateway errors (e.g. Render 502
+            // during cold start/deploy) are HTML, not JSON. Parsing
+            // them as JSON threw an opaque SyntaxError and the page
+            // failed with no useful message.
+            let body;
+            try {
+                body = await response.json();
+            } catch (e) {
+                body = {
+                    code: "GATEWAY_ERROR",
+                    message: "サーバーが応答しませんでした（起動中かもしれません）。少し待って再読み込みしてください。",
+                };
+            }
+            throw new BareError(response.status, body);
         }
         const responseHeaders = joinHeaders(response.headers);
         const result = {};

@@ -139,6 +139,17 @@ async def healthz():
     return {"ok": True, "configured": bool(_secret()), "mode": "bare"}
 
 
+@app.get("/usage")
+async def usage(request: Request):
+    """今月の転送量（閲覧ページの表示用）。セッション必須。"""
+    if _session_payload(request.cookies) is None:
+        return JSONResponse({"ok": False, "error": "unauthorized"},
+                            status_code=401,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": True, **bare.limiter.usage()},
+                        headers={"Cache-Control": "no-store"})
+
+
 def _clean_target_url(raw: str) -> str:
     """入口から引き継ぐ閲覧先URLを検証する（長さ・制御文字のみ制限）。
 
@@ -322,6 +333,20 @@ async def scramjet_fallback(request: Request, path: str):
     html = _SW_FALLBACK_HTML.replace("__MAIN_SITE_URL__", _main_site_url())
     return HTMLResponse(html, status_code=200,
                         headers={"Cache-Control": "no-store"})
+
+
+@app.exception_handler(405)
+async def method_not_allowed_handler(request: Request, exc):
+    """生の {"detail":"Method Not Allowed"} をユーザーに見せない。"""
+    if request.url.path.startswith(("/bare/", "/static/")):
+        return JSONResponse(
+            {"code": "METHOD_NOT_ALLOWED",
+             "message": "この方法では開けません。本体サイトから入り直してください。"},
+            status_code=405, headers={"Cache-Control": "no-store"})
+    return _error_page(
+        405, "この方法では開けません",
+        "URLが間違っているか、セッションが切れています。"
+        "本体サイトから入り直してください。")
 
 
 @app.exception_handler(404)
