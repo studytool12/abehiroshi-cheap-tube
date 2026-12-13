@@ -156,6 +156,18 @@ class _Limiter:
         if wait > 0:
             await asyncio.sleep(wait)
 
+    def check_monthly(self) -> None:
+        """月間上限に達していたら接続前に BareError を投げる。
+
+        ストリーミング中の throttle で初めて気付くと、既に200で
+        応答が始まっているためエラー案内を出せず真っ白になる。"""
+        month = time.strftime("%Y-%m", time.gmtime())
+        used = self._month_bytes if month == self._month else 0
+        monthly_max = _env_int("BARE_MONTHLY_MAX_MB", 4000) * 1024 * 1024
+        if monthly_max and used >= monthly_max:
+            raise BareError(503, "BANDWIDTH_LIMIT",
+                            "今月の転送量上限に達しました。")
+
     def usage(self) -> dict:
         """今月の転送量（プロセス内集計）と上限。閲覧ページの表示用。"""
         month = time.strftime("%Y-%m", time.gmtime())
@@ -293,8 +305,8 @@ class _Upstream:
         self.reader = reader
         self.writer = writer
 
-    async def _readline(self) -> bytes:
-        return await asyncio.wait_for(self.reader.readline(), timeout=_READ_TIMEOUT)
+    async def _readline(self, timeout: float = _READ_TIMEOUT) -> bytes:
+        return await asyncio.wait_for(self.reader.readline(), timeout=timeout)
 
     async def read_response_head(self) -> tuple[int, str, list[tuple[str, str]]]:
         interim = 0
@@ -369,7 +381,9 @@ class _Upstream:
         transfer_encoding = ",".join(lower.get("transfer-encoding", [])).lower()
         if "chunked" in transfer_encoding:
             while True:
-                line = await self._readline()
+                # chunkサイズ行もボディの一部。30秒で切るとSSE等の
+                # 間隔の空くストリームが途中で止まってしまう。
+                line = await self._readline(_BODY_READ_TIMEOUT)
                 if not line:
                     break
                 try:
@@ -381,7 +395,7 @@ class _Upstream:
                 if size == 0:
                     # トレーラーを読み飛ばす
                     while True:
-                        tline = await self._readline()
+                        tline = await self._readline(_BODY_READ_TIMEOUT)
                         if tline in (b"\r\n", b"\n", b""):
                             break
                     break
@@ -395,7 +409,7 @@ class _Upstream:
                                         "宛先が途中で切断しました。")
                     remaining -= len(chunk)
                     yield await emit(chunk)
-                await self._readline()  # チャンク末尾のCRLF
+                await self._readline(_BODY_READ_TIMEOUT)  # チャンク末尾のCRLF
         elif "content-length" in lower:
             try:
                 # 重複ヘッダーが "5, 5" と結合されて来る上流がある。
@@ -468,6 +482,7 @@ async def handle_bare_request(request: Request):
 
 
 async def _handle(request: Request):
+    limiter.check_monthly()
     joined = _join_split_headers(request.headers)
     bare_url = request.headers.get("x-bare-url", "")
     if not bare_url:
@@ -617,7 +632,7 @@ async def _handle(request: Request):
     response_headers: dict[str, str] = {
         "x-bare-status": str(status),
         "x-bare-status-text": "".join(
-            c if 0x20 <= ord(c) != 0x7F else " " for c in status_text),
+            c if 0x20 <= ord(c) < 0x7F else " " for c in status_text),
         "x-bare-headers": json.dumps(headers_obj, ensure_ascii=True),
         "cache-control": "no-store",
     }

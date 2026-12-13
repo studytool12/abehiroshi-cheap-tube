@@ -99,20 +99,25 @@ def _rate_limited(key: str, kind: str = "nav") -> bool:
             for stale in sorted(_browse_rate,
                                 key=lambda k: _browse_rate[k][1])[:500]:
                 del _browse_rate[stale]
-    # 全体上限（帯域保護）と利用者上限を分離する。
-    for bucket, limit in (
+    # 全体上限（帯域保護）と利用者上限を分離する。両枠を先に判定して
+    # から両方加算する（個人枠で弾かれた分まで全体枠を消費すると、
+    # 制限中の利用者の連打だけで全員分を焼き切れてしまう）。
+    buckets = (
         ("__global__", _BROWSE_GLOBAL_RATE_MAX.get(kind, _BROWSE_RATE_MAX)),
         (key, _BROWSE_ASSET_RATE_MAX if kind == "asset" else _BROWSE_RATE_MAX),
-    ):
+    )
+    for bucket, limit in buckets:
+        entry = _browse_rate.get((bucket, kind))
+        if entry and now - entry[1] <= _BROWSE_RATE_WINDOW_SECONDS \
+                and entry[0] >= limit:
+            return True
+    for bucket, _limit in buckets:
         entry_key = (bucket, kind)
         entry = _browse_rate.get(entry_key)
         if not entry or now - entry[1] > _BROWSE_RATE_WINDOW_SECONDS:
             _browse_rate[entry_key] = (1, now)
-            continue
-        count, first_at = entry
-        if count >= limit:
-            return True
-        _browse_rate[entry_key] = (count + 1, first_at)
+        else:
+            _browse_rate[entry_key] = (entry[0] + 1, entry[1])
     return False
 
 
@@ -156,7 +161,7 @@ async def _resolve_safe(host: str) -> list[str]:
     v1.71: 検査後にHTTPクライアントが再解決すると、検査時と接続時で
     DNS応答を変えるリバインディングで内部IPへ接続しうる（TOCTOU）。
     取得側はここで検証したIPへ直接接続すること。"""
-    if not host or host.lower() in _BLOCKED_HOSTS:
+    if not host or host.lower().rstrip(".") in _BLOCKED_HOSTS:
         return []
     if _is_private_ip(host):
         return []
@@ -212,7 +217,7 @@ def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str |
         return None, "URLの形式が正しくありません"
     if parsed.scheme not in ("http", "https"):
         return None, "http / https のURLだけ開けます"
-    host = (parsed.hostname or "").lower()
+    host = (parsed.hostname or "").lower().rstrip(".")
     if not host:
         return None, "URLの形式が正しくありません"
     if parsed.username or parsed.password:
@@ -225,7 +230,7 @@ def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str |
     if port is not None and port < 1024 and port not in (80, 443):
         # 高機能ブラウザ（Bare）側と揃え、特権ポートへの接続はしない。
         return None, "そのポートは開けません"
-    if own_host and host == own_host.lower():
+    if own_host and host == own_host.lower().rstrip("."):
         return None, "このサイト自体はプロキシ経由で開けません"
     return raw, None
 
@@ -234,7 +239,7 @@ class _BrowseBlocked(Exception):
     """リダイレクト先が開けないホストだった。"""
 
 
-async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str, bytes, str]:
+async def _fetch_capped_inner(url: str, own_host: str | None = None) -> tuple[int, str, bytes, str]:
     """URLを取得し、サイズ上限つきで読む。
     返すのは (status, content_type, body, 最終URL)。上限超過は 413 を投げる。
     リダイレクトは手動で追い、各段でスキーム・自サイト・ホスト安全性を
@@ -250,7 +255,7 @@ async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str
         ) as client:
             for _hop in range(6):
                 parsed = urlparse(current)
-                host = (parsed.hostname or "").lower()
+                host = (parsed.hostname or "").lower().rstrip(".")
                 if parsed.scheme not in ("http", "https") or not host:
                     raise _BrowseBlocked(current)
                 # リダイレクト先でも入口と同じ制限を掛ける。Location で
@@ -265,7 +270,7 @@ async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str
                 if hop_port is not None and hop_port < 1024 \
                         and hop_port not in (80, 443):
                     raise _BrowseBlocked(current)
-                if own_host and host == own_host.lower():
+                if own_host and host == own_host.lower().rstrip("."):
                     raise _BrowseBlocked(current)
                 addresses = await _resolve_safe(host)
                 if not addresses:
@@ -330,6 +335,21 @@ async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str
     raise _BrowseBlocked(url)
 
 
+# 取得全体の期限。read timeoutは「無通信」判定のため、少しずつ
+# 送り続ける上流は止まらず、同時取得枠（3件）を無期限に占有して
+# 全利用者を待たせてしまう。リダイレクト込みで頭打ちにする。
+_BROWSE_TOTAL_TIMEOUT_SECONDS = 45.0
+
+
+async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str, bytes, str]:
+    try:
+        return await asyncio.wait_for(
+            _fetch_capped_inner(url, own_host),
+            timeout=_BROWSE_TOTAL_TIMEOUT_SECONDS)
+    except (asyncio.TimeoutError, TimeoutError) as exc:
+        raise httpx.ReadTimeout("browse total timeout") from exc
+
+
 class _BrowseTooLarge(Exception):
     def __init__(self, cap: int):
         self.cap = cap
@@ -338,7 +358,8 @@ class _BrowseTooLarge(Exception):
 # ── URL書き換え ──────────────────────────────────────────────────────────────
 
 _NAV_ATTRS = {
-    "a": ("href",),
+    "a": ("href", "xlink:href"),
+    "frame": ("src",),
     "area": ("href",),
     "form": ("action",),
     "iframe": ("src",),
@@ -364,6 +385,11 @@ _ASSET_ATTRS = {
 _URL_RE = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.IGNORECASE)
 # @import "foo.css" 形式（url()でない書き方）もプロキシ内に留める。
 _IMPORT_RE = re.compile(r"(@import\s+)(['\"])([^'\"]+)\2", re.IGNORECASE)
+# image-set("a.png" 1x, ...) の文字列形式。url()形式だけ書き換えると
+# 文字列候補が相対のまま残り、本体オリジン基準で404になる。
+_IMAGE_SET_RE = re.compile(
+    r"(-webkit-image-set\(|image-set\()([^)]*)(\))", re.IGNORECASE)
+_IMAGE_SET_STR_RE = re.compile(r"(['\"])([^'\"]+)\1")
 
 
 def _rewrite_url(ref: str, base: str, kind: str) -> str:
@@ -400,7 +426,22 @@ def _rewrite_css_urls(css: str, base: str) -> str:
             return m.group(0)
         return f"{m.group(1)}{m.group(2)}{_rewrite_url(url, base, 'asset')}{m.group(2)}"
 
-    return _IMPORT_RE.sub(_import_sub, _URL_RE.sub(_sub, css))
+    def _image_set_sub(m: re.Match) -> str:
+        def _str_sub(sm: re.Match) -> str:
+            # type("image/png") の文字列はURLではないので触らない。
+            before = m.group(2)[:sm.start()].rstrip().lower()
+            if before.endswith("type(") or \
+                    sm.group(2).strip().lower().startswith("data:"):
+                return sm.group(0)
+            return (sm.group(1)
+                    + _rewrite_url(sm.group(2).strip(), base, "asset")
+                    + sm.group(1))
+
+        return m.group(1) + _IMAGE_SET_STR_RE.sub(_str_sub, m.group(2)) \
+            + m.group(3)
+
+    css = _IMPORT_RE.sub(_import_sub, _URL_RE.sub(_sub, css))
+    return _IMAGE_SET_RE.sub(_image_set_sub, css)
 
 
 def _rewrite_srcset(srcset: str, base: str) -> str:
@@ -451,7 +492,7 @@ def _decode_text(body: bytes, content_type: str) -> str:
     文字化けして読めなかった。Content-Type の charset を優先し、
     無ければ <meta charset> を先頭から探す。"""
     charset = ""
-    match = re.search(r"charset\s*=\s*\"?([A-Za-z0-9._-]+)",
+    match = re.search(r"charset\s*=\s*[\"']?([A-Za-z0-9._-]+)",
                       content_type or "", re.IGNORECASE)
     if match:
         charset = match.group(1).lower()
@@ -514,6 +555,11 @@ class _BrowseRewriter(HTMLParser):
             value = value if value is not None else ""
             if name == "ping":
                 continue  # クリック追跡の直接送信を止める
+            if name == "integrity":
+                # SRIハッシュは元のURL/中身前提。CSSは書き換え・文字
+                # コード変換で中身が変わるため、残すとハッシュ不一致で
+                # ブラウザが適用を拒否し無地になる（CDN CSSで頻出）。
+                continue
             if name == "srcdoc" and drop_srcdoc:
                 continue
             if tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
@@ -563,8 +609,20 @@ class _BrowseRewriter(HTMLParser):
             if urlparse(resolved).scheme in ("http", "https"):
                 self.base = resolved
 
+    def _is_meta_csp(self, tag: str, attrs: list) -> bool:
+        # 取得先の meta CSP が残ると、プロキシ経由の画像・CSSまで
+        # 取得先のポリシーで遮断されて表示が崩れる。本体側のCSP
+        # ヘッダー（script-src 'none' 等）が安全側を担うため落とす。
+        if tag != "meta":
+            return False
+        attr_map = {n.lower(): (v or "") for n, v in attrs}
+        return attr_map.get("http-equiv", "").strip().lower() == \
+            "content-security-policy"
+
     def handle_starttag(self, tag: str, attrs: list) -> None:
         tag = tag.lower()
+        if self._is_meta_csp(tag, attrs):
+            return
         if tag == "base":
             self._apply_base(attrs)
             return  # base 自体は出さない（書き換え済み絶対URLで動かす）
@@ -590,6 +648,8 @@ class _BrowseRewriter(HTMLParser):
 
     def handle_startendtag(self, tag: str, attrs: list) -> None:
         tag = tag.lower()
+        if self._is_meta_csp(tag, attrs):
+            return
         if tag == "base":
             self._apply_base(attrs)
             return
@@ -646,11 +706,43 @@ def _inject_bar(html_text: str, target_url: str) -> str:
         '<a href="/browse" style="color:#fff;margin-left:auto;white-space:nowrap;">ブラウジングに戻る</a>'
         "</div>"
     )
-    m = re.search(r"<body[^>]*>", html_text, re.IGNORECASE)
-    if m:
-        pos = m.end()
-        return html_text[:pos] + bar + html_text[pos:]
+    # frameset文書にバーを入れるとフレーム表示自体が崩れるため入れない。
+    if re.search(r"<frameset[\s>]", html_text, re.IGNORECASE):
+        return html_text
+    # コメント内の <!-- <body> --> に誤挿入しないよう、コメントを
+    # 飛ばしながら本物の <body> を探す。
+    pos = 0
+    while True:
+        m = re.search(r"<!--|<body[^>]*>", html_text[pos:], re.IGNORECASE)
+        if not m:
+            break
+        if m.group(0).startswith("<!--"):
+            end = html_text.find("-->", pos + m.end())
+            if end == -1:
+                break
+            pos = end + 3
+            continue
+        insert_at = pos + m.end()
+        return html_text[:insert_at] + bar + html_text[insert_at:]
+    # bodyが無い断片でもDOCTYPEより前には入れない（quirks mode化防止）。
+    doctype = re.match(r"\s*<!doctype[^>]*>", html_text, re.IGNORECASE)
+    if doctype:
+        return html_text[:doctype.end()] + bar + html_text[doctype.end():]
     return bar + html_text
+
+
+def _response_media_type(content_type: str) -> str:
+    """応答用Content-Type。text系・SVGではcharsetを落とさない
+    （落とすとShift_JISのテキスト等がブラウザ側で文字化けする）。"""
+    base = (content_type or "").split(";")[0].strip().lower()
+    if not base:
+        return "application/octet-stream"
+    if base.startswith("text/") or base == "image/svg+xml":
+        m = re.search(r"charset\s*=\s*[\"']?([A-Za-z0-9._-]+)",
+                      content_type, re.IGNORECASE)
+        if m:
+            return f"{base}; charset={m.group(1).lower()}"
+    return base
 
 
 def _error_page(message: str) -> str:
@@ -741,6 +833,7 @@ async def browse_go(request: Request, u: str = ""):
         rw = _BrowseRewriter(final_url)
         try:
             rw.feed(text)
+            rw.close()
         except Exception:
             return HTMLResponse(_error_page("ページの書き換えに失敗しました"), status_code=502, headers=_BROWSE_HEADERS)
         return HTMLResponse(
@@ -754,7 +847,7 @@ async def browse_go(request: Request, u: str = ""):
             media_type="text/css; charset=utf-8",
             headers=headers,
         )
-    return Response(body, media_type=content_type.split(";")[0] or "application/octet-stream", headers=headers)
+    return Response(body, media_type=_response_media_type(content_type), headers=headers)
 
 
 @router.get("/browse/res")
@@ -789,4 +882,4 @@ async def browse_res(request: Request, u: str = ""):
     if "text/css" in content_type.lower():
         text = _decode_text(body, content_type)
         return Response(_rewrite_css_urls(text, final_url), media_type="text/css; charset=utf-8", headers=headers)
-    return Response(body, media_type=content_type.split(";")[0] or "application/octet-stream", headers=headers)
+    return Response(body, media_type=_response_media_type(content_type), headers=headers)

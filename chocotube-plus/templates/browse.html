@@ -129,12 +129,35 @@
 
 <script>
 (function(){
+  // 送信中の二重送信防止。取得に時間がかかってもボタン表示が
+  // 変わらないと連打でき、帯域を二重に使ってしまう。
+  [['browseUrlForm', 'browseUrlBtn', '開いています…'],
+   ['webProxyForm', 'webProxyBtn', '開いています…']].forEach(function(cfg){
+    var form = document.getElementById(cfg[0]);
+    var button = document.getElementById(cfg[1]);
+    if (!form || !button) return;
+    var label = button.textContent;
+    form.addEventListener('submit', function(ev){
+      if (button.disabled) { ev.preventDefault(); return; }
+      button.disabled = true;
+      button.textContent = cfg[2];
+    });
+    // 戻る（bfcache）で戻ったときに無効のまま固まらないよう復元する。
+    window.addEventListener('pageshow', function(){
+      if (button.textContent === cfg[2]) {
+        button.disabled = false;
+        button.textContent = label;
+      }
+    });
+  });
+
   // 高機能ブラウザ（Webプロキシ）の利用可否を状態表示に反映する。
   var stateEl = document.getElementById('webProxyState');
   var btn = document.getElementById('webProxyBtn');
   var ctrl = ('AbortController' in window) ? new AbortController() : null;
   var timer = ctrl ? setTimeout(function(){ ctrl.abort(); }, 8000) : null;
   fetch('/api/web-proxy/status', { credentials: 'same-origin',
+                                  cache: 'no-store',
                                   signal: ctrl ? ctrl.signal : undefined })
     .then(function(r){
       if (timer) clearTimeout(timer);

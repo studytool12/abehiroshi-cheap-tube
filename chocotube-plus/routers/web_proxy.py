@@ -32,7 +32,7 @@ import time
 from urllib.parse import quote, urlsplit
 
 from fastapi import APIRouter, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import core
 
@@ -49,7 +49,11 @@ def _service_url() -> str | None:
         parts = urlsplit(raw)
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or not parts.netloc:
+    # ホスト無し・userinfo・クエリ・フラグメント付きは設定ミスとして
+    # 弾く（そのまま使うと壊れたリダイレクト先になる）。
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return None
+    if parts.username or parts.password or parts.query or parts.fragment:
         return None
     return raw
 
@@ -127,12 +131,13 @@ async def web_proxy_state(request: Request) -> dict:
 @router.get("/api/web-proxy/status")
 async def api_web_proxy_status(request: Request):
     state = await web_proxy_state(request)
-    return {
+    # トグル切替直後に古い状態がキャッシュ表示されないよう no-store。
+    return JSONResponse({
         "ok": True,
         "available": state["available"],
         "eligible": state["eligible"],
         "reason": state["reason"],
-    }
+    }, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/owner/web-proxy")

@@ -548,4 +548,3 @@ class ClientV3 extends Client {
 }
 
 export { ClientV3 as BareClient, ClientV3 as default };
-//# sourceMappingURL=index.mjs.map

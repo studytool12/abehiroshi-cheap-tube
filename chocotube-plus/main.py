@@ -20,7 +20,8 @@ AUTH_COOKIE_NAME = "choco_auth"
 AUTH_COOKIE_VALUE = "choco_session_ok"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
-_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy", "/api/feedback", "/robots.txt", "/favicon.ico"}
+_PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy", "/api/feedback", "/robots.txt", "/favicon.ico",
+                 "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}
 # B10修正: /proxy/ を公開リストから外した（未認証で Invidious プロキシを
 # 使えてしまい、無料枠の帯域を消費される恐れがあった）。前端は同一オリジン
 # fetch で Cookie を送るため影響なし。/thumb/ も実在するルートがなく、
@@ -42,6 +43,7 @@ _ACCESS_ALLOW_EXACT = {
     "/api/site-settings", "/version",
     "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy",
     "/robots.txt", "/favicon.ico",
+    "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png",
 }
 _ACCESS_ALLOW_PREFIX = ("/static/",)
 
@@ -432,7 +434,20 @@ async def spa_fallback(request: Request, full_path: str):
     path = "/" + full_path
     if len(path) > 1 and path.endswith("/"):
         stripped = path.rstrip("/")
-        known = {getattr(route, "path", "") for route in app.routes}
+        # app.routes の形はFastAPIの版で変わる（include_router分が
+        # 個別ルートでなく包まれて入る版がある）ため再帰的に集める。
+        known = set()
+        stack = list(app.routes)
+        while stack:
+            route = stack.pop()
+            route_path = getattr(route, "path", "")
+            if route_path:
+                known.add(route_path)
+            for attr in ("routes", "original_router"):
+                sub = getattr(route, attr, None)
+                if sub is None:
+                    continue
+                stack.extend(sub.routes if hasattr(sub, "routes") else sub)
         if stripped in known:
             query = request.url.query
             return RedirectResponse(

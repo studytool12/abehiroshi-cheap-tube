@@ -50,6 +50,23 @@ async def favicon_ico():
     )
 
 
+@router.get("/apple-touch-icon.png")
+@router.get("/apple-touch-icon-precomposed.png")
+async def apple_touch_icon():
+    # iOSがホーム画面追加時に自動で取りに来る。無いと404になる。
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "static", "icon-180.png")
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except Exception:
+        return Response(content=b"", media_type="image/png", status_code=404)
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 # ── QRコード（v1.33）─────────────────────────────────────────────────────────
 # 視聴中の動画の YouTube URL を QRコード（SVG）で返す。スマホで読み取って
 # その場で開くためのもの。videoId（11文字）以外は受け付けないので、任意の

@@ -219,6 +219,18 @@ async def favicon():
                     headers={"Cache-Control": "public, max-age=86400"})
 
 
+@app.get("/apple-touch-icon.png")
+@app.get("/apple-touch-icon-precomposed.png")
+async def apple_touch_icon():
+    # iOSがホーム画面追加時に自動で取りに来る。無いと404になる。
+    icon = BASE_DIR / "static" / "icon-180.png"
+    if icon.is_file():
+        return FileResponse(
+            icon, media_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"})
+    return await favicon()
+
+
 @app.get("/robots.txt")
 async def robots():
     from fastapi.responses import PlainTextResponse
@@ -333,7 +345,9 @@ self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim(
 @app.get("/sw.js")
 async def service_worker(request: Request):
     if _session_payload(request.cookies) is None:
-        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        return JSONResponse({"ok": False, "error": "unauthorized"},
+                            status_code=401,
+                            headers={"Cache-Control": "no-store"})
     return HTMLResponse(_SW_JS, media_type="text/javascript; charset=utf-8",
                         headers={"Cache-Control": "no-store",
                                  "Service-Worker-Allowed": "/"})
@@ -342,10 +356,14 @@ async def service_worker(request: Request):
 @app.get("/static/vendor/{path:path}")
 async def vendor_static(request: Request, path: str):
     if _session_payload(request.cookies) is None:
-        return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
+        return JSONResponse({"ok": False, "error": "unauthorized"},
+                            status_code=401,
+                            headers={"Cache-Control": "no-store"})
     target = (VENDOR_DIR / path).resolve()
     if VENDOR_DIR.resolve() not in target.parents or not target.is_file():
-        return JSONResponse({"ok": False, "error": "not_found"}, status_code=404)
+        return JSONResponse({"ok": False, "error": "not_found"},
+                            status_code=404,
+                            headers={"Cache-Control": "no-store"})
     return FileResponse(
         target,
         media_type=_MEDIA_TYPES.get(target.suffix, "application/octet-stream"),
@@ -435,16 +453,23 @@ async def scramjet_fallback(request: Request, path: str):
 @app.exception_handler(405)
 async def method_not_allowed_handler(request: Request, exc):
     """生の {"detail":"Method Not Allowed"} をユーザーに見せない。"""
+    # HTTP仕様上405にはAllowヘッダーが必須。元の値を引き継ぐ。
+    allow = (getattr(exc, "headers", None) or {}).get("Allow", "")
+    extra = {"Allow": allow} if allow else {}
     if request.url.path.startswith(("/bare/", "/static/", "/session/")) \
             or request.url.path == "/usage":
         return JSONResponse(
             {"code": "METHOD_NOT_ALLOWED",
              "message": "この方法では開けません。本体サイトから入り直してください。"},
-            status_code=405, headers={"Cache-Control": "no-store"})
-    return _error_page(
+            status_code=405,
+            headers={"Cache-Control": "no-store", **extra})
+    response = _error_page(
         405, "この方法では開けません",
         "URLが間違っているか、セッションが切れています。"
         "本体サイトから入り直してください。")
+    for name, value in extra.items():
+        response.headers[name] = value
+    return response
 
 
 @app.exception_handler(404)
