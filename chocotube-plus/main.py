@@ -71,7 +71,7 @@ def _access_restricted_response(request, client_ip=None):
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>このWebサイトへのアクセスが禁止されています。</title>
+<title>ブロックされました</title>
 <style>
   * {{ box-sizing: border-box; }}
   body {{

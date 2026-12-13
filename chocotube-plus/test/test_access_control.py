@@ -186,8 +186,7 @@ async def middleware_cases():
     check("ブロック画面は指定文言と変更後表記を使う",
           resp.status_code == 403
           and "<h1>このWebサイトへのアクセスが禁止されています。</h1>" in body
-          and "<title>このWebサイトへのアクセスが禁止されています。</title>" in body
-          and "ブロックされました" not in body
+          and "<title>ブロックされました</title>" in body
           and "このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。" in body
           and "先生（せんせい）に伝（つた）えましょう。" in body
           and "i-FI1TER / © 1999 Degital Λrts Inc." in body
