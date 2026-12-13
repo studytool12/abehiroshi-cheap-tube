@@ -201,10 +201,12 @@ async def middleware_cases():
     check("ブロック画面はURLと日時をJavaScriptで表示する",
           "window.location.href" in body and "https://example.com/" in body
           and "DateTime:" in body and "getFullYear" in body)
-    check("ブロック画面は外部画像を使わず、埋め込みプリン画像を使う",
+    check("ブロック画面は外部画像を使わず、禁止マークSVGを使う",
           "src=\"http" not in body
-          and 'alt="プリン"' in body
-          and "data:image/webp;base64," in body)
+          and 'aria-label="アクセス禁止"' in body
+          and 'stroke="#d40000"' in body
+          and "data:image" not in body
+          and "プリン" not in body)
     check("ブロック画面は明朝体を使い、表示ボタンは含まない",
           "Hiragino Mincho ProN" in body and "block-icon" in body
           and ">表示</button>" not in body)

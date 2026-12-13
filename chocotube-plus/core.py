@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.73"
+APP_VERSION = "1.74"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1056,7 +1056,11 @@ def _get_static_ver() -> str:
     h = hashlib.md5()
     static_root = pathlib.Path("templates/static")
     try:
-        for f in sorted(static_root.rglob("*.js")) + sorted(static_root.rglob("*.css")):
+        # v1.74: アイコン類も含める（ホーム画面アイコン変更時に古い
+        # アイコンがキャッシュに残らないようにする）
+        for f in (sorted(static_root.rglob("*.js")) + sorted(static_root.rglob("*.css"))
+                  + sorted(static_root.glob("*.png")) + sorted(static_root.glob("*.ico"))
+                  + sorted(static_root.glob("*.json"))):
             h.update(f.read_bytes())
         return h.hexdigest()[:8]
     except Exception:
