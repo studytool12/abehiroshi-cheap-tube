@@ -60,7 +60,7 @@ check("ブロック画面は禁止マークSVGで、プリン画像は残って�
       'aria-label="アクセス禁止"' in main_src
       and "プリン" not in main_src
       and "Degital Λrts" in main_src
-      and "<h1>ブロックされました</h1>" in main_src)
+      and "<h1>このWebサイトへのアクセスが禁止されています。</h1>" in main_src)
 
 print(f"\n{len(PASSED)} passed, {len(FAILED)} failed")
 sys.exit(1 if FAILED else 0)

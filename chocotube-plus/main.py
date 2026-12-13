@@ -71,7 +71,7 @@ def _access_restricted_response(request, client_ip=None):
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>ブロックされました</title>
+<title>このWebサイトへのアクセスが禁止されています。</title>
 <style>
   * {{ box-sizing: border-box; }}
   body {{
@@ -111,8 +111,8 @@ def _access_restricted_response(request, client_ip=None):
   }}
   table {{
     border-collapse: separate;
-    border-spacing: 0 10px;
-    font-size: 15px;
+    border-spacing: 0 4px;
+    font-size: 16px;
     line-height: 1.45;
     margin-top: 40px;
   }}
@@ -161,7 +161,7 @@ def _access_restricted_response(request, client_ip=None):
     h1 {{ margin-left: 47px; font-size: 18px; }}
     .message {{ grid-template-columns: 36px minmax(0, 1fr); column-gap: 11px; }}
     .block-icon {{ width: 36px; height: 24px; }}
-    table {{ margin-top: 30px; font-size: 14px; }}
+    table {{ margin-top: 30px; font-size: 15px; }}
     th {{ width: 112px; padding: 1px 4px; }}
     .value-url {{ min-width: 104px; }}
     .value-user {{ min-width: 120px; }}
@@ -170,7 +170,7 @@ def _access_restricted_response(request, client_ip=None):
 </head>
 <body>
   <main class="page">
-    <h1>ブロックされました</h1>
+    <h1>このWebサイトへのアクセスが禁止されています。</h1>
 
     <div class="message">
       <svg class="block-icon" viewBox="0 0 40 26" role="img" aria-label="アクセス禁止">
