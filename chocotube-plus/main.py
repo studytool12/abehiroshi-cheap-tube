@@ -52,7 +52,8 @@ def _access_restricted_response(request, client_ip=None):
     見た目は学校フィルタのブロック画面らしい古典的な構成（白背景、青い
     明朝体の見出し、小さい禁止アイコン、紺色の罫線、青い枠のラベル箱が
     並ぶ表）に寄せるが、会社名は実在の商標素材を使わず、文字表記も
-    変えた自前のHTML/CSS/SVGだけで描画する。外部画像は使わない。
+    変えた自前のHTML/CSSだけで描画する。アイコンは内容と無関係な
+    プリンの画像をデータURIで埋め込む（外部画像は使わない）。
     """
     from html import escape
 
@@ -71,7 +72,7 @@ def _access_restricted_response(request, client_ip=None):
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>アクセスが禁止されています</title>
+<title>ブロックされました</title>
 <style>
   * {{ box-sizing: border-box; }}
   body {{
@@ -102,6 +103,7 @@ def _access_restricted_response(request, client_ip=None):
     width: 40px;
     height: 26px;
     margin-top: 4px;
+    object-fit: contain;
   }}
   .message p {{ margin: 0; }}
   .rule {{
@@ -129,13 +131,13 @@ def _access_restricted_response(request, client_ip=None):
     white-space: nowrap;
   }}
   td {{
-    padding: 0 0 0 5px;
+    padding: 0;
     vertical-align: bottom;
     overflow-wrap: anywhere;
   }}
   .value-line {{
     display: inline-block;
-    padding: 0 8px 5px 0;
+    padding: 0 8px 5px 5px;
     border-bottom: 1px solid #283464;
   }}
   .value-url {{ min-width: 120px; }}
@@ -170,17 +172,10 @@ def _access_restricted_response(request, client_ip=None):
 </head>
 <body>
   <main class="page">
-    <h1>このWebサイトへのアクセスが禁止されています。</h1>
+    <h1>ブロックされました</h1>
 
     <div class="message">
-      <svg class="block-icon" viewBox="0 0 40 26" role="img" aria-label="アクセス禁止">
-        <rect x="0.75" y="0.75" width="38.5" height="24.5" rx="1.5" fill="#ffffff" stroke="#6f6f6f" stroke-width="1.5" />
-        <path d="M0.75 6.5 H39.25" stroke="#9a9a9a" stroke-width="1" />
-        <circle cx="4.5" cy="3.6" r="1.3" fill="#d94b4b" />
-        <circle cx="9" cy="3.6" r="1.3" fill="#63a35c" />
-        <circle cx="20" cy="16" r="6.2" fill="none" stroke="#d40000" stroke-width="2.2" />
-        <path d="M15.6 11.6 L24.4 20.4" stroke="#d40000" stroke-width="2.2" stroke-linecap="round" />
-      </svg>
+      <img class="block-icon" alt="プリン" src="data:image/webp;base64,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" />
       <p>このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。<br />
       もしどうしても見（み）たい場合（ばあい）は、先生（せんせい）に伝（つた）えましょう。</p>
     </div>
@@ -199,7 +194,7 @@ def _access_restricted_response(request, client_ip=None):
     <hr class="rule rule-thin" />
 
     <footer class="footer">
-      <div class="copyright">i-FI1TER / © 1999 Degital Qrts Inc.</div>
+      <div class="copyright">i-FI1TER / © 1999 Degital Λrts Inc.</div>
       <div>DateTime: <span id="blockedDateTime"></span></div>
     </footer>
   </main>

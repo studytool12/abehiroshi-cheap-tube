@@ -185,10 +185,12 @@ async def middleware_cases():
     body = resp.body.decode("utf-8")
     check("ブロック画面は指定文言と変更後表記を使う",
           resp.status_code == 403
-          and "このWebサイトへのアクセスが禁止されています。" in body
+          and "<h1>ブロックされました</h1>" in body
+          and "アクセスが禁止されています" not in body
           and "このサイト（さいと）は勉強（べんきょう）に使（つか）うものではありません。" in body
           and "先生（せんせい）に伝（つた）えましょう。" in body
-          and "i-FI1TER / © 1999 Degital Qrts Inc." in body
+          and "i-FI1TER / © 1999 Degital Λrts Inc." in body
+          and "Degital Qrts" not in body
           and "i-FILTER" not in body and "Digital Arts" not in body)
     check("ブロック画面の表に理由・接続IP・認証ユーザー名が出る",
           "ブロック理由" in body and "動画配信" in body
@@ -199,11 +201,16 @@ async def middleware_cases():
     check("ブロック画面はURLと日時をJavaScriptで表示する",
           "window.location.href" in body and "https://example.com/" in body
           and "DateTime:" in body and "getFullYear" in body)
-    check("ブロック画面は外部画像を使わない",
-          "<img" not in body and "src=\"http" not in body)
-    check("ブロック画面は明朝体と禁止アイコンを使い、表示ボタンは含まない",
+    check("ブロック画面は外部画像を使わず、埋め込みプリン画像を使う",
+          "src=\"http" not in body
+          and 'alt="プリン"' in body
+          and "data:image/webp;base64," in body)
+    check("ブロック画面は明朝体を使い、表示ボタンは含まない",
           "Hiragino Mincho ProN" in body and "block-icon" in body
           and ">表示</button>" not in body)
+    check("ブロック画面の値の下線はラベル箱に接する",
+          "padding: 0;\n    vertical-align: bottom;" in body
+          and "padding: 0 8px 5px 5px;" in body)
 
 
 def normalize_cases():
