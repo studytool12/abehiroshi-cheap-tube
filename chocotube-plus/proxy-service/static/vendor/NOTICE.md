@@ -17,6 +17,11 @@ Webプロキシ別サービスは、以下の Mercury Workshop 製オープン�
 学校iPad環境ではWebSocketが使えないため、HTTPのみのBare方式を
 採用しています。
 
-上記ファイルは無改変で同梱しています。バージョンを上げるときは
+改変点は1か所だけです: `bare/index.mjs` の Bare リクエストの
+`credentials: "omit"` を `"same-origin"` に変更しています。本サービスの
+Bare エンドポイントはセッションCookie認証のため、Cookieを送らないと
+全リクエストが401になり閲覧できません（v1.65で修正）。
+
+バージョンを上げるときは
 core / controller / transport の世代（2.x系）を揃え、controller が
 要求する core バージョンと一致させてください（混ぜると動きません）。

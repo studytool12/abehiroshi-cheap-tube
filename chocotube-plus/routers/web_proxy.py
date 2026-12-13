@@ -161,7 +161,7 @@ _REASON_MESSAGES = {
 
 
 @router.get("/web-proxy")
-async def web_proxy_entry(request: Request):
+async def web_proxy_entry(request: Request, u: str = ""):
     state = await web_proxy_state(request)
     if not state["available"]:
         message = _REASON_MESSAGES.get(state["reason"], "現在利用できません。")
@@ -182,6 +182,11 @@ text-decoration:none;font-weight:600}}</style></head>
                             headers={"Cache-Control": "no-store"})
     token = issue_entry_token(state["level"])
     target = f"{_service_url()}/auth?token={quote(token, safe='')}"
+    # ブラウジング画面からURLを引き継いで、そのまま開けるようにする。
+    target_url = (u or "").strip()
+    if target_url and len(target_url) <= 2048 and not any(
+            ord(ch) < 0x20 or ord(ch) == 0x7F for ch in target_url):
+        target += f"&u={quote(target_url, safe='')}"
     response = RedirectResponse(url=target, status_code=302)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Referrer-Policy"] = "no-referrer"

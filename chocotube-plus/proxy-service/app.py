@@ -115,8 +115,21 @@ async def healthz():
     return {"ok": True, "configured": bool(_secret()), "mode": "bare"}
 
 
+def _clean_target_url(raw: str) -> str:
+    """入口から引き継ぐ閲覧先URLを検証する（長さ・制御文字のみ制限）。
+
+    実際の正規化（検索ワード判定など）は閲覧ページ側で行う。ここでは
+    リダイレクト先クエリへ安全に載せられる形だけを通す。"""
+    text = (raw or "").strip()
+    if not text or len(text) > 2048:
+        return ""
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text):
+        return ""
+    return text
+
+
 @app.get("/auth")
-async def auth(request: Request, token: str = ""):
+async def auth(request: Request, token: str = "", u: str = ""):
     client_ip = request.client.host if request.client else "unknown"
     if not _auth_rate_ok(client_ip):
         return _error_page(429, "試行回数が多すぎます",
@@ -130,7 +143,12 @@ async def auth(request: Request, token: str = ""):
             "本体サイトから入り直すと、新しいリンクが発行されます。")
     session = token_auth.issue_token(
         _secret(), "session", payload["level"], token_auth.SESSION_TTL_SECONDS)
-    response = RedirectResponse(url="/", status_code=302)
+    target = _clean_target_url(u)
+    dest = "/"
+    if target:
+        from urllib.parse import quote
+        dest = "/?u=" + quote(target, safe="")
+    response = RedirectResponse(url=dest, status_code=302)
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
     response.set_cookie(
         COOKIE_NAME, session,
@@ -158,10 +176,26 @@ async def index(request: Request):
     return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
-_SW_JS = """importScripts("/static/vendor/controller/controller.sw.js");
+# v2: keepalive応答とルーティング自己診断を追加。内容が変わることで
+# 旧方式（Wisp時代）のSWが残っているブラウザでも更新が走る。
+_SW_JS = """// web-proxy service worker v2
+importScripts("/static/vendor/controller/controller.sw.js");
 self.addEventListener("fetch", (event) => {
   if ($scramjetController.shouldRoute(event)) {
     event.respondWith($scramjetController.route(event));
+  }
+});
+self.addEventListener("message", (event) => {
+  const data = event.data;
+  if (data === "keepalive") return; // アイドル終了を防ぐための生存信号
+  if (data && typeof data === "object" && typeof data.sjCheckPrefix === "string") {
+    let ok = false;
+    try {
+      ok = $scramjetController.shouldRoute({
+        request: { url: self.location.origin + data.sjCheckPrefix + "check" },
+      });
+    } catch (e) { ok = false; }
+    if (event.ports && event.ports[0]) event.ports[0].postMessage({ sjRouteOk: ok });
   }
 });
 self.addEventListener("install", () => self.skipWaiting());
@@ -203,3 +237,78 @@ async def bare_endpoint(request: Request):
              "message": "本体サイトから入り直してください。"},
             status_code=401, headers={"Cache-Control": "no-store"})
     return await bare.handle_bare_request(request)
+
+
+# ── Service Worker が拾えなかった場合の受け皿 ────────────────────────
+# 通常、/~/sj/ 配下への遷移はブラウザ内のService Workerが横取りして
+# Scramjetが描画する。SWがアイドル終了から復帰した直後などに横取り
+# できなかった場合、リクエストがここへ届く。生の404 JSON
+# （{"detail":"Not Found"}）を見せず、SWの再初期化を待って自動で
+# 再読み込みする案内ページを返す（回数制限付きで無限ループ防止）。
+
+_SW_FALLBACK_HTML = """<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>読み込み中… | Webプロキシ</title>
+<style>
+body{margin:0;background:#0b1220;color:#e5edf7;font-family:system-ui,sans-serif;
+display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{max-width:480px;padding:32px 28px;background:#111c30;border:1px solid #24365a;
+border-radius:16px;margin:16px;line-height:1.7}
+a.btn{display:inline-block;margin:8px 8px 0 0;padding:10px 18px;border-radius:999px;
+background:#0d9488;color:#fff;text-decoration:none;font-weight:600}
+</style></head><body><div class="card">
+<h1 style="font-size:19px;margin:0 0 10px">ページを準備しています</h1>
+<p id="msg">ブラウザ内の仕組み（Service Worker）を再起動しています。
+数秒で自動的に表示されます。</p>
+<p><a class="btn" href="__MAIN_SITE_URL__/web-proxy">本体サイトから入り直す</a>
+<a class="btn" href="__MAIN_SITE_URL__/">本体サイトへ戻る</a></p>
+</div>
+<script>
+(function () {
+  var KEY = "sjFallbackRetries";
+  var tries = 0;
+  try { tries = parseInt(sessionStorage.getItem(KEY) || "0", 10) || 0; } catch (e) {}
+  if (tries >= 3) {
+    document.getElementById("msg").textContent =
+      "自動表示に失敗しました。上のボタンから本体サイトへ戻り、" +
+      "もう一度Webプロキシを開いてください。ブラウザの再読み込みでも直ることがあります。";
+    try { sessionStorage.removeItem(KEY); } catch (e) {}
+    return;
+  }
+  try { sessionStorage.setItem(KEY, String(tries + 1)); } catch (e) {}
+  var wait = ("serviceWorker" in navigator)
+    ? navigator.serviceWorker.ready.catch(function () {})
+    : Promise.resolve();
+  wait.then(function () {
+    setTimeout(function () { location.reload(); }, 900);
+  });
+})();
+</script>
+</body></html>"""
+
+
+@app.get("/~/sj/{path:path}")
+async def scramjet_fallback(request: Request, path: str):
+    if _session_payload(request.cookies) is None:
+        return _error_page(
+            401, "ログインが必要です",
+            "このページは本体サイトのプレミアム/owner向け機能です。"
+            "本体サイトから入ってください。")
+    html = _SW_FALLBACK_HTML.replace("__MAIN_SITE_URL__", _main_site_url())
+    return HTMLResponse(html, status_code=200,
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.exception_handler(404)
+async def not_found_handler(request: Request, exc):
+    """生の {"detail":"Not Found"} をユーザーに見せない。"""
+    if request.url.path.startswith(("/bare/", "/static/")):
+        return JSONResponse(
+            {"code": "NOT_FOUND",
+             "message": "見つかりませんでした。本体サイトから入り直してください。"},
+            status_code=404, headers={"Cache-Control": "no-store"})
+    return _error_page(
+        404, "ページが見つかりません",
+        "URLが間違っているか、セッションが切れています。"
+        "本体サイトから入り直してください。")

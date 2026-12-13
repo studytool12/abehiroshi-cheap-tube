@@ -82,7 +82,21 @@
 {% block content %}
 <main class="browse-main">
   <h1 class="browse-title">ブラウジング</h1>
-  <p class="browse-desc">サイト内でウェブページを開きます。URLを入力すると、このサイト経由でページを表示します。リンクを踏んでもサイト内のプロキシに留まります。</p>
+  <p class="browse-desc">ウェブページを開くための統合ブラウザです。高機能ブラウザ（タブ・履歴・ブックマーク付き、プレミアム/owner限定）と、軽量な簡易ブラウジング（VIP・owner専用）の2方式をここから使えます。</p>
+
+  <div class="browse-form-wrap" id="webProxyCard">
+    <div style="font-weight:700;color:var(--text-primary,#e2e8f0);margin-bottom:6px;">高機能ブラウザ（Webプロキシ）</div>
+    <p class="browse-desc" style="margin-bottom:14px;">JavaScriptで動くサイトも表示できる本格ブラウザです。タブ、履歴、ブックマーク、よく使うサイトへのショートカット付き。URLか検索ワードを入れると、そのまま開いた状態で起動します。</p>
+    <form class="browse-url-form" id="webProxyForm" method="get" action="/web-proxy">
+      <input type="text" id="webProxyInput" name="u" class="browse-url-input"
+             placeholder="URLまたは検索ワード（空欄でも開けます）" autocomplete="off" spellcheck="false" />
+      <button type="submit" class="browse-url-btn" id="webProxyBtn">ブラウザを開く</button>
+    </form>
+    <div class="browse-note" id="webProxyState">状態を確認しています…</div>
+  </div>
+
+  <h2 class="browse-title" style="font-size:1.05rem;">簡易ブラウジング</h2>
+  <p class="browse-desc">サーバー側でページを取得して表示する軽量方式です。リンクを踏んでもサイト内のプロキシに留まります。</p>
 
   {% if browse_locked %}
   <div class="browse-locked">
@@ -108,6 +122,31 @@
 
 <script>
 (function(){
+  // 高機能ブラウザ（Webプロキシ）の利用可否を状態表示に反映する。
+  var stateEl = document.getElementById('webProxyState');
+  var btn = document.getElementById('webProxyBtn');
+  fetch('/api/web-proxy/status', { credentials: 'same-origin' })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if (!stateEl) return;
+      if (d && d.available) {
+        stateEl.textContent = '利用できます（プレミアム/owner限定）。帯域保護のため速度・転送量に上限があります。';
+      } else if (d && d.reason === 'not_eligible') {
+        stateEl.textContent = '高機能ブラウザはプレミアム/owner限定です。';
+        if (btn) btn.disabled = true;
+      } else if (d && d.reason === 'bandwidth_guard') {
+        stateEl.textContent = '帯域保護のため、高機能ブラウザは一時停止中です。簡易ブラウジングは使えます。';
+        if (btn) btn.disabled = true;
+      } else if (d && d.reason === 'disabled') {
+        stateEl.textContent = '高機能ブラウザは現在オフになっています（管理パネルでオンにできます）。';
+        if (btn) btn.disabled = true;
+      } else {
+        stateEl.textContent = '高機能ブラウザは準備中です。簡易ブラウジングは使えます。';
+        if (btn) btn.disabled = true;
+      }
+    })
+    .catch(function(){ if (stateEl) stateEl.textContent = '状態を確認できませんでした。'; });
+
   var form = document.getElementById('browseUrlForm');
   var input = document.getElementById('browseUrlInput');
   if (!form || !input) return;

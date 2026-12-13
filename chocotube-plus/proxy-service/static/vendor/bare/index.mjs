@@ -462,7 +462,10 @@ class ClientV3 extends Client {
     }
     async request(remote, method, body, headers, signal) {
         const options = {
-            credentials: "omit",
+            // abehiroshi-cheap patch: Bare endpoint requires the session
+            // cookie, so same-origin credentials must be sent (upstream
+            // uses "omit", which made every request fail with 401 here).
+            credentials: "same-origin",
             method: method,
             signal,
             //@ts-expect-error this exists but isnt typed ig
