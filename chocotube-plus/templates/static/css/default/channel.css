@@ -420,7 +420,7 @@ body.page-channel .ch-home-loading {
 body.page-channel .ch-home-shelf-title-sk {
   height: 16px;
   width: 160px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   margin-bottom: 0.85rem;
   background: linear-gradient(90deg, var(--skeleton-base) 25%, var(--skeleton-shine) 50%, var(--skeleton-base) 75%);
   background-size: 1600px 100%;
@@ -604,7 +604,7 @@ body.page-channel .ch-home-shelf-scroll::-webkit-scrollbar { height: 4px; }
 body.page-channel .ch-home-shelf-scroll::-webkit-scrollbar-track { background: transparent; }
 body.page-channel .ch-home-shelf-scroll::-webkit-scrollbar-thumb {
   background: rgba(var(--accent2-rgb), 0.3);
-  border-radius: 2px;
+  border-radius: var(--radius-small);
 }
 
 /* Play all button */
@@ -841,7 +841,7 @@ body.page-playlist .pl-skeleton-meta {
 
 body.page-playlist .skeleton-line {
   height: 14px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: var(--surface2);
   margin-bottom: 0.5rem;
 }
@@ -989,7 +989,7 @@ body.page-playlist .pl-ext-link {
   color: var(--muted);
   text-decoration: none;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 0.3rem 0.75rem;
   margin-top: 0.25rem;
   width: fit-content;
@@ -1023,7 +1023,7 @@ body.page-playlist .pl-pagination {
 body.page-playlist .pl-page-btn {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   color: var(--text);
   padding: 0.5rem 1.2rem;
   font-size: 0.9rem;

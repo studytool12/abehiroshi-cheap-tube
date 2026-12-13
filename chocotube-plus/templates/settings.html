@@ -185,11 +185,12 @@
             <div class="settings-row-desc">ボタンやリンクなどの差し色。テーマの色より優先されます</div>
           </div>
           <select class="settings-select" id="prefAccentSelect">
-            <option value="teal" selected>ティール（標準）</option>
+            <option value="teal" selected>テーマ標準</option>
             <option value="blue">ブルー</option>
             <option value="violet">バイオレット</option>
             <option value="pink">ピンク</option>
             <option value="green">グリーン</option>
+            <option value="orange">オレンジ</option>
           </select>
         </div>
 
@@ -554,7 +555,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">ユーザー管理</div>
-              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（視聴1日5回・画質144pまで・最低音質・通信制限あり・ダウンロード不可）／ VIP（視聴1日50回・画質720pまで、ダウンロード1日10回）／ プレミアム（視聴・画質は無制限、ダウンロード1日30回、経路の単一選択などプレミアム限定機能あり）から選べます。パスワードは作成したときに一度だけ表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません。「停止する（閲覧不可）」は、その人のアカウントを停止して個人アカウントでは閲覧できなくします。停止した瞬間から効き、ログイン中のセッションもその場で無効になります（IPブロックの個人アカウント例外も、停止中の人には効きません）</div>
+              <div class="settings-row-desc">使う人ごとに個人パスワードを発行します。レベルは 一般（<strong>視聴1日5回・画質144pまで</strong>・最低音質・通信制限あり・<strong>ダウンロード不可</strong>）／ VIP（<strong>視聴1日50回・画質720pまで、ダウンロード1日10回</strong>）／ プレミアム（<strong>視聴・画質は無制限、ダウンロード1日30回</strong>、経路の単一選択などプレミアム限定機能あり）から選べます。パスワードは作成したときに<strong>一度だけ</strong>表示されるので、その場で本人に渡してください（あとから確認はできません。忘れたら再発行してください）。「ログアウト」はその人だけをログアウトさせます。他の人には影響しません。「停止する（閲覧不可）」は、その人のアカウントを停止して個人アカウントでは閲覧できなくします。停止した瞬間から効き、ログイン中のセッションもその場で無効になります（IPブロックの個人アカウント例外も、停止中の人には効きません）</div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="text" class="settings-text-input" id="ownerUserNameInput" placeholder="名前（例：たろう）" maxlength="32" autocomplete="off" />
@@ -602,7 +603,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">帯域の使用量</div>
-              <div class="settings-row-desc">このサーバーが起動から送った量です。Render の無料枠は月5GB。動画の本体は供給元へ直接飛ばすため数えていません。サーバーを再起動すると 0 から数え直します（正確な月合計は Render の管理画面で確認してください）</div>
+              <div class="settings-row-desc">このサーバーが起動から送った量です。Render の無料枠は<strong>月5GB</strong>。動画の本体は供給元へ直接飛ばすため数えていません。サーバーを再起動すると 0 から数え直します（正確な月合計は Render の管理画面で確認してください）</div>
             </div>
             <div class="settings-row-desc" id="ownerBandwidthLabel">—</div>
             <div class="wallpaper-custom-row">
@@ -749,7 +750,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">お知らせバナー</div>
-              <div class="settings-row-desc">ホームと検索ページの一番上に表示するお知らせです。文面は200文字まで。表示するにチェックを入れて保存すると、全員に見えるようになります。空のまま保存すると表示されません</div>
+              <div class="settings-row-desc">ホームと検索ページの一番上に表示するお知らせです。文面は<strong>200文字まで</strong>。表示するにチェックを入れて保存すると、全員に見えるようになります。空のまま保存すると表示されません</div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="text" class="settings-text-input" id="ownerAnnouncementInput" placeholder="お知らせの文面（200文字まで）" maxlength="200" autocomplete="off" />
@@ -785,7 +786,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">ログインパスワードを変更</div>
-              <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは4〜64文字</div>
+              <div class="settings-row-desc">変えると古いパスワードは使えなくなり、全員ログアウトされます（自分も）。パスワードは<strong>4〜64文字</strong></div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="password" class="settings-text-input" id="ownerLoginPasswordInput" placeholder="新しいログインパスワード" autocomplete="off" />
@@ -797,7 +798,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">VIP合言葉を変更</div>
-              <div class="settings-row-desc">変えると今 VIP になっているブラウザはすべて VIP ではなくなります。合言葉は4〜64文字</div>
+              <div class="settings-row-desc">変えると今 VIP になっているブラウザはすべて VIP ではなくなります。合言葉は<strong>4〜64文字</strong></div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="password" class="settings-text-input" id="ownerVipPassphraseInput" placeholder="新しいVIP合言葉" autocomplete="off" />
@@ -809,7 +810,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">owner合言葉を変更</div>
-              <div class="settings-row-desc">変えると今 owner になっているブラウザはすべて owner ではなくなります。合言葉は4〜64文字</div>
+              <div class="settings-row-desc">変えると今 owner になっているブラウザはすべて owner ではなくなります。合言葉は<strong>4〜64文字</strong></div>
             </div>
             <div class="wallpaper-custom-row">
               <input type="password" class="settings-text-input" id="ownerOwnerPassphraseInput" placeholder="新しいowner合言葉" autocomplete="off" />

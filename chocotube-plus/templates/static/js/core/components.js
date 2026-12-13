@@ -49,7 +49,7 @@ function createVideoCard(video, { forceShorts = false } = {}) {
         </div>
         <div class="card-stats">
           ${views ? `<span>${views}</span>` : ''}
-          ${video.publishedText ? `<span>${escapeHtml(video.publishedText)}</span>` : ''}
+          ${video.publishedText ? `<span>${escapeHtml(formatPublishedText(video.publishedText))}</span>` : ''}
         </div>
       </div>
     </div>
@@ -490,7 +490,7 @@ function createCommentItem(c) {
           ? `<a class="comment-author${c.authorVerified ? ' verified' : ''}" href="${authorHref}">${escapeHtml(c.author || '')}</a>`
           : `<span class="comment-author${c.authorVerified ? ' verified' : ''}">${escapeHtml(c.author || '')}</span>`
         }
-        ${c.publishedText ? `<span class="comment-date">${escapeHtml(c.publishedText)}</span>` : ''}
+        ${c.publishedText ? `<span class="comment-date">${escapeHtml(formatPublishedText(c.publishedText))}</span>` : ''}
         ${c.isPinned ? `<span class="comment-pinned">📌 固定</span>` : ''}
       </div>
       <div class="comment-text">${escapeHtml(c.content || '')}</div>

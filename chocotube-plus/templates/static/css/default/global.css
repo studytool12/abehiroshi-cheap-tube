@@ -85,7 +85,7 @@
   align-items: center;
   gap: 0.7rem;
   padding: 0.55rem 0.8rem;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   color: var(--text);
   text-decoration: none;
   font-size: 0.92rem;
@@ -99,7 +99,7 @@
 
 .sidebar-nav-link.active {
   color: var(--accent-bright);
-  background: rgba(14, 165, 164, 0.12);
+  background: rgba(var(--accent-rgb), 0.12);
   font-weight: 700;
   text-decoration: none;
 }
@@ -120,7 +120,7 @@
   gap: 0.7rem;
   width: 100%;
   padding: 0.55rem 0.8rem;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -144,7 +144,7 @@
   border: none;
   cursor: pointer;
   padding: 0.45rem 0.5rem;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -160,7 +160,7 @@
   width: 22px;
   height: 2px;
   background: var(--text);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 
 /* ===== HEADER ===== */
@@ -172,14 +172,13 @@ header {
   border-bottom: 1px solid var(--border);
 }
 
-/* v1.4: ヘッダー下のグラデーションライン。
-   v1.79: バイオレット→ピンクの3色から、v1.73 以来の自前デザイン言語
-   であるティール（#0ea5a4→#0d9488）のグラデーションに統一。 */
+/* ヘッダー下のグラデーションライン。テーマのアクセント色に追随する
+   （v1.60: 固定ティールだと Ember/Graphite で色が混ざるため変数化）。 */
 header::after {
   content: '';
   display: block;
   height: 3px;
-  background: linear-gradient(90deg, #0ea5a4 0%, #0d9488 100%);
+  background: linear-gradient(90deg, var(--accent-bright) 0%, var(--accent) 100%);
 }
 
 .header-inner {
@@ -204,20 +203,21 @@ header::after {
   flex-shrink: 0;
 }
 
-/* v1.4: ロゴマーク（グラデーションの角丸タイル＋白い三角）。
+/* ロゴマーク（グラデーションの角丸タイル＋三角）。
    文字だけだったロゴを図形付きにし、本家との見分けをつける。
-   v1.79: グラデーションをティール（#0ea5a4→#0d9488）に統一。 */
+   v1.60: テーマのアクセント色に追随させる（固定ティール廃止）。 */
 .logo-mark {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--radius-control);
   flex-shrink: 0;
-  background: linear-gradient(135deg, #0ea5a4 0%, #0d9488 100%);
-  box-shadow: 0 2px 8px rgba(14, 165, 164, 0.35);
+  background: linear-gradient(135deg, var(--accent-bright) 0%, var(--accent) 100%);
+  box-shadow: 0 2px 8px rgba(var(--accent-rgb), 0.35);
 }
+.logo-mark svg polygon { fill: var(--on-accent); }
 
 .sidebar-logo {
   display: flex;
@@ -229,7 +229,7 @@ header::after {
 .home-hero-logo .logo-mark {
   width: 46px;
   height: 46px;
-  border-radius: 13px;
+  border-radius: var(--radius-card);
 }
 
 .logo-name {
@@ -267,7 +267,7 @@ header::after {
   width: 100%;
   max-width: 620px;
   display: flex;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -277,7 +277,7 @@ header::after {
 
 .search-form:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(14, 165, 164, 0.16);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16);
 }
 
 .search-input {
@@ -297,7 +297,7 @@ header::after {
   padding: 0 1.1rem;
   background: var(--accent);
   border: none;
-  color: #fff;
+  color: var(--on-accent);
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -351,7 +351,7 @@ header::after {
   align-items: center;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   overflow: hidden;
   padding: 0 0.3rem 0 0.8rem;
   gap: 0.5rem;
@@ -361,7 +361,7 @@ header::after {
 
 .home-search-form:focus-within {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(14, 165, 164, 0.16), 0 2px 10px rgba(15, 23, 42, 0.10);
+  box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16), 0 2px 10px rgba(0, 0, 0, 0.25);
 }
 
 .home-search-icon {
@@ -386,8 +386,8 @@ header::after {
   padding: 0.55rem 1.3rem;
   background: var(--accent);
   border: none;
-  border-radius: 999px;
-  color: #fff;
+  border-radius: var(--radius-pill);
+  color: var(--on-accent);
   font-size: 0.9rem;
   cursor: pointer;
   flex-shrink: 0;
@@ -503,7 +503,7 @@ header::after {
   align-items: center;
   gap: 0.4rem;
   padding: 0.55rem 1.4rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background: var(--accent);
   color: #fff;
   font-size: 0.9rem;
@@ -646,7 +646,7 @@ header::after {
   width: 170px;
   min-height: 180px;
   padding: 1.1rem 0.7rem;
-  border-radius: 16px;
+  border-radius: var(--radius-card-lg);
   text-decoration: none;
   position: relative;
   overflow: hidden;
@@ -670,7 +670,7 @@ header::after {
 .shortcut-icon-wrap {
   width: 56px;
   height: 56px;
-  border-radius: 16px;
+  border-radius: var(--radius-card-lg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -782,7 +782,7 @@ main {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.35rem 0.9rem;
   font-size: 0.88rem;
   cursor: pointer;
@@ -833,7 +833,7 @@ main {
   aspect-ratio: 16/9;
   background: var(--surface2);
   overflow: hidden;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
 }
 
 .thumb-img {
@@ -855,7 +855,7 @@ main {
   color: #fff;
   font-size: 0.72rem;
   padding: 1px 5px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
 }
 
 .thumb-badges {
@@ -1070,7 +1070,7 @@ main {
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   color: var(--muted);
   text-decoration: none;
   position: relative;
@@ -1126,7 +1126,7 @@ main {
   align-items: center;
   gap: 0.35rem;
   padding: 0.38rem 0.9rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
@@ -1150,7 +1150,7 @@ main {
   align-items: center;
   gap: 0.4rem;
   padding: 0.45rem 1.1rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
@@ -1280,7 +1280,7 @@ main {
    base.html が html[data-density] を付ける。テーマCSSより詳細度が高いので
    どのテーマでも効く。standard（未指定）は従来どおり。 */
 html[data-density="compact"] .video-card { padding: 0.35rem 0; }
-html[data-density="compact"] .thumb-wrap { flex-basis: 148px; width: 148px; border-radius: 8px; }
+html[data-density="compact"] .thumb-wrap { flex-basis: 148px; width: 148px; border-radius: var(--radius-control); }
 html[data-density="compact"] .card-info { padding-left: 0.65rem; }
 html[data-density="compact"] .card-title { font-size: 0.9rem; line-height: 1.35; }
 html[data-density="compact"] .card-meta { font-size: 0.75rem; gap: 0.12rem; }
@@ -1291,7 +1291,7 @@ html[data-density="compact"] .card-meta { font-size: 0.75rem; gap: 0.12rem; }
 }
 @media (min-width: 640px) {
   html[data-density="large"] .video-card { padding: 0.95rem 0; }
-  html[data-density="large"] .thumb-wrap { flex-basis: 264px; width: 264px; border-radius: 12px; }
+  html[data-density="large"] .thumb-wrap { flex-basis: 264px; width: 264px; border-radius: var(--radius-card); }
   html[data-density="large"] .card-info { padding-left: 1.15rem; }
   html[data-density="large"] .card-title { font-size: 1.06rem; }
   html[data-density="large"] .card-meta { font-size: 0.85rem; }
@@ -1681,3 +1681,12 @@ html body.has-wallpaper .channel-tabs-bar,
 html body.has-wallpaper .filter-bar {
   border-bottom-color: var(--wp-border);
 }
+
+/* v1.60: ホームは中央のヒーロー検索が主役なので、ヘッダーの検索バーを
+   出さない（検索バーの二重配置を解消）。他ページでは従来どおり。 */
+body.page-home .search-wrapper { display: none; }
+body.page-home .header-nav { margin-left: auto; }
+
+/* v1.60: アクセント面ボタンの文字色をテーマに合わせる（index.html 側の
+   .vip-url-btn は白文字固定だったため、詳細度で上書きする）。 */
+body.page-home .vip-url-btn { color: var(--on-accent); }

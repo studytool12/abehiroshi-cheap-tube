@@ -272,6 +272,25 @@ function formatSubs(n) {
   return `${n.toLocaleString()}人`;
 }
 
+/* 投稿日時テキスト（publishedText）の日本語化。
+   上流（Invidious等）は "3 days ago" のような英語で返すことがあり、
+   日本語UIにそのまま混ざると未完成に見えるため表示時に変換する。
+   既に日本語のもの・未知の形式はそのまま返す。 */
+function formatPublishedText(text) {
+  if (!text || typeof text !== 'string') return text || '';
+  const t = text.trim();
+  if (/[ぁ-んァ-ヶ一-龠]/.test(t)) return t;
+  if (/^(streamed\s+)?0 seconds ago$/i.test(t)) return 'ライブ配信中';
+  const m = t.match(/^(streamed|premiered)?\s*(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago$/i);
+  if (!m) return t;
+  const unit = { second: '秒', minute: '分', hour: '時間', day: '日',
+                 week: '週間', month: 'か月', year: '年' }[m[3].toLowerCase()];
+  const base = `${m[2]}${unit}前`;
+  if (m[1] && m[1].toLowerCase() === 'streamed') return `${base}に配信`;
+  if (m[1] && m[1].toLowerCase() === 'premiered') return `${base}にプレミア公開`;
+  return base;
+}
+
 function getThumbnailUrl(videoId) {
   const ytUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   return wsrv(ytUrl, 480);

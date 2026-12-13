@@ -198,7 +198,7 @@ function renderFeedItems(items) {
     if (!card) return;
     const dateEl = document.createElement('div');
     dateEl.className = 'subs-feed-date';
-    dateEl.textContent = v.published ? formatFeedDate(v.published * 1000) : (v.publishedText || '');
+    dateEl.textContent = v.published ? formatFeedDate(v.published * 1000) : formatPublishedText(v.publishedText || '');
     card.appendChild(dateEl);
     grid.appendChild(card);
     if (!v.authorThumbnails && v.authorId) missingIcons.push({ card, authorId: v.authorId });

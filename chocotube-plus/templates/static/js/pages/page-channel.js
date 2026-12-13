@@ -731,7 +731,7 @@ function createCommunityPost(post) {
       }
       <div class="community-author-info">
         <div class="community-author-name">${escapeHtml(post.author || '')}</div>
-        ${post.publishedText ? `<div class="community-post-date">${escapeHtml(post.publishedText)}</div>` : ''}
+        ${post.publishedText ? `<div class="community-post-date">${escapeHtml(formatPublishedText(post.publishedText))}</div>` : ''}
       </div>
     </div>
     <div class="community-post-content" id="postContent_${escapeHtml(post.id || Math.random().toString(36))}">${escapeHtml(content)}</div>

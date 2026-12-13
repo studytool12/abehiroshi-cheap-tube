@@ -22,6 +22,20 @@ body.page-settings .settings-tabs {
   margin-bottom: 1.6rem;
   border-bottom: 1.5px solid var(--border);
   padding-bottom: 0;
+  /* 狭い幅ではタブ名を途中改行させず、横スクロールで逃がす */
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+body.page-settings .settings-tabs::-webkit-scrollbar {
+  height: 4px;
+}
+
+body.page-settings .settings-tabs::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
 }
 
 body.page-settings .settings-tab {
@@ -39,6 +53,9 @@ body.page-settings .settings-tab {
   cursor: pointer;
   border-radius: 6px 6px 0 0;
   transition: color 0.16s, border-color 0.16s, background 0.16s;
+  /* 「動画再/生」のような単語途中の改行を防ぐ（溢れた分はタブ列の横スクロールへ） */
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 body.page-settings .settings-tab:hover {
@@ -145,9 +162,22 @@ body.page-settings .settings-row-label {
 }
 
 body.page-settings .settings-row-desc {
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   color: var(--muted);
-  line-height: 1.4;
+  line-height: 1.6;
+  overflow-wrap: break-word;
+}
+
+/* 説明文中の重要な数値・上限値（<strong>）は本文色で目立たせる */
+body.page-settings .settings-row-desc strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+/* 管理（owner）パネルは長文の説明が多いので、さらに読みやすくする */
+body.page-settings [data-panel="owner"] .settings-row-desc {
+  font-size: 0.86rem;
+  line-height: 1.65;
 }
 
 /* ===== SELECT ===== */

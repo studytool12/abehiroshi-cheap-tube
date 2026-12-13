@@ -5,7 +5,6 @@ document.addEventListener('DOMContentLoaded', () => {
   initLibSearch();
   renderTabs();
   renderSubs();
-  renderSubsFresh();
   renderHistory();
   renderShortsHistory();
   renderPlaylistList();
@@ -19,7 +18,6 @@ let libSearchQuery = '';
 
 const LIB_SEARCH_PANELS = [
   { grid: 'subsGrid', empty: 'subsEmpty' },
-  { grid: 'subsFreshGrid', empty: 'subsFreshEmpty' },
   { grid: 'histGrid', empty: 'histEmpty' },
   { grid: 'shortsHistGrid', empty: 'shortsHistEmpty' },
   { grid: 'plGrid', empty: 'plEmpty' },
@@ -95,107 +93,13 @@ function restoreLibEmptyText(emptyEl) {
   }
 }
 
-/* ===== SUBSCRIPTIONS: NEW VIDEOS (v1.45) ===== */
+/* ===== SUBSCRIPTIONS: NEW VIDEOS =====
+   v1.60: 新着フィードは登録チャンネルページ（/subscriptions）に集約した。
+   ライブラリ側は登録チャンネルの管理（一覧・登録解除）に絞り、
+   同じフィードを2か所で取得・描画する重複をなくした。
+   キャッシュキーは登録解除時の無効化にだけ使う。 */
 const SUBS_FRESH_CACHE_KEY = 'chocotube_subs_fresh';
-const SUBS_FRESH_TTL_MS = 3600 * 1000; // 1時間キャッシュ
-const SUBS_FRESH_MAX_CHANNELS = 15;
-const SUBS_FRESH_PER_CHANNEL = 3;
-const SUBS_FRESH_MAX_ITEMS = 20;
-
-function renderSubsFresh(force) {
-  const grid = document.getElementById('subsFreshGrid');
-  const empty = document.getElementById('subsFreshEmpty');
-  const status = document.getElementById('subsFreshStatus');
-  if (!grid || !empty || !status) return;
-  const subs = getSubscriptions();
-  if (!subs.length) {
-    grid.innerHTML = '';
-    const p = empty.querySelector('p');
-    if (p) p.textContent = '登録しているチャンネルはありません';
-    empty.hidden = false;
-    status.textContent = '';
-    return;
-  }
-  empty.hidden = true;
-  if (!force) {
-    try {
-      const cached = JSON.parse(localStorage.getItem(SUBS_FRESH_CACHE_KEY) || 'null');
-      if (cached && Array.isArray(cached.items) && Date.now() - cached.fetchedAt < SUBS_FRESH_TTL_MS) {
-        renderSubsFreshItems(cached.items);
-        status.textContent = `最終更新 ${formatLibDate(cached.fetchedAt)}（1時間キャッシュ）`;
-        return;
-      }
-    } catch (_e) { /* キャッシュが壊れていれば取り直す */ }
-  }
-  status.textContent = '新着動画を取得中...';
-  grid.innerHTML = '';
-  const targets = subs.slice(0, SUBS_FRESH_MAX_CHANNELS);
-  Promise.allSettled(targets.map(ch =>
-    fetchMain(`/api/channels/${encodeURIComponent(ch.authorId)}/latest`)
-      .then(raw => ({ ch, items: Array.isArray(raw) ? raw : (raw.videos || []) }))
-  )).then(results => {
-    const merged = [];
-    let failed = 0;
-    results.forEach(r => {
-      if (r.status !== 'fulfilled') { failed++; return; }
-      const { ch, items } = r.value;
-      (items || [])
-        .filter(v => v && v.videoId && !v.errorMessage)
-        .slice(0, SUBS_FRESH_PER_CHANNEL)
-        .forEach(v => {
-          merged.push({
-            videoId: v.videoId,
-            title: v.title || '',
-            author: v.author || ch.author || '',
-            authorId: v.authorId || ch.authorId,
-            authorThumbnails: v.authorThumbnails || ch.authorThumbnails || [],
-            lengthSeconds: v.lengthSeconds,
-            viewCount: v.viewCount,
-            published: v.published || 0,
-            publishedText: v.publishedText || '',
-          });
-        });
-    });
-    merged.sort((a, b) => (b.published || 0) - (a.published || 0));
-    const items = merged.slice(0, SUBS_FRESH_MAX_ITEMS);
-    try {
-      localStorage.setItem(SUBS_FRESH_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), items }));
-    } catch (_e) { /* 保存できなくても表示はする */ }
-    renderSubsFreshItems(items);
-    const now = new Date();
-    const timeText = `${now.getHours()}時${String(now.getMinutes()).padStart(2, '0')}分`;
-    status.textContent = failed > 0
-      ? `一部チャンネルの取得に失敗しました（${items.length}件表示・${timeText}更新）`
-      : `最終更新 ${formatLibDate(Date.now())}`;
-  });
-}
-
-function renderSubsFreshItems(items) {
-  const grid = document.getElementById('subsFreshGrid');
-  const empty = document.getElementById('subsFreshEmpty');
-  if (!grid || !empty) return;
-  grid.innerHTML = '';
-  if (!items.length) {
-    const p = empty.querySelector('p');
-    if (p) p.textContent = '新着動画はまだありません';
-    empty.hidden = false;
-    return;
-  }
-  empty.hidden = true;
-  const missingIcons = [];
-  items.forEach(v => {
-    const card = createVideoCard(v);
-    if (!card) return;
-    const dateEl = document.createElement('div');
-    dateEl.className = 'lib-hist-date';
-    dateEl.textContent = v.published ? formatLibDate(v.published * 1000) : (v.publishedText || '');
-    card.appendChild(dateEl);
-    grid.appendChild(card);
-    if (!v.authorThumbnails && v.authorId) missingIcons.push({ card, authorId: v.authorId });
-  });
-  if (missingIcons.length > 0) fillMissingIcons(missingIcons);
-  applyLibSearch();
-}
+const SUBS_FEED_CACHE_KEY = 'chocotube_subs_feed';
 
 /* ===== TABS ===== */
 function renderTabs() {
@@ -213,8 +117,6 @@ function renderTabs() {
       if (kind) kind.value = tab;
     });
   });
-  const refreshBtn = document.getElementById('subsFreshRefreshBtn');
-  if (refreshBtn) refreshBtn.addEventListener('click', () => renderSubsFresh(true));
 }
 
 /* ===== SUBSCRIPTIONS ===== */
@@ -266,9 +168,10 @@ function renderSubs() {
     card.querySelector('.lib-unsub-btn').addEventListener('click', () => {
       toggleSubscription({ authorId: ch.authorId });
       renderSubs();
-      // 登録解除したら新着のキャッシュも捨てて取り直す
+      // 登録解除したら新着フィードのキャッシュも捨てる
+      // （登録チャンネルページ側で古い新着が残らないように）
       try { localStorage.removeItem(SUBS_FRESH_CACHE_KEY); } catch (_e) {}
-      renderSubsFresh();
+      try { localStorage.removeItem(SUBS_FEED_CACHE_KEY); } catch (_e) {}
     });
 
     grid.appendChild(card);

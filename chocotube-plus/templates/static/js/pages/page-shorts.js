@@ -143,7 +143,7 @@
     document.title = (data.title ? data.title + ' - ' : '') + 'abehiroshi-cheap Shorts';
     const parts = [];
     if (data.viewCount) parts.push(formatViews(data.viewCount) + ' 回視聴');
-    if (data.publishedText) parts.push(data.publishedText);
+    if (data.publishedText) parts.push(formatPublishedText(data.publishedText));
     if (metaEl) metaEl.textContent = parts.join(' · ');
     if (chLink && data.authorId) chLink.href = `/channel?id=${encodeURIComponent(data.authorId)}`;
     if (chName) chName.textContent = data.author || '';

@@ -18,7 +18,7 @@
   right: 0;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-card-lg);
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
   list-style: none;
   z-index: 200;
@@ -63,7 +63,7 @@
   font-size: 0.75rem;
   cursor: pointer;
   padding: 0.1rem 0.3rem;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   font-family: inherit;
 }
 
@@ -107,7 +107,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.3rem 0.5rem;
   font-size: 0.82rem;
   cursor: pointer;
@@ -127,7 +127,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.3rem 0.9rem;
   font-size: 0.82rem;
   cursor: pointer;
@@ -147,7 +147,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.3rem 0.5rem;
   font-size: 0.82rem;
   cursor: pointer;
@@ -168,7 +168,7 @@
   left: 0;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-card-lg);
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14);
   padding: 0.6rem 0.85rem;
   z-index: 200;
@@ -215,7 +215,7 @@
 .channel-card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius-card-lg);
   overflow: hidden;
   cursor: pointer;
   text-decoration: none;
@@ -318,7 +318,7 @@
   font-size: 0.75rem;
   font-weight: 600;
   padding: 2px 7px;
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   display: flex;
   align-items: center;
   gap: 0.3rem;
@@ -342,7 +342,7 @@
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 0.5rem 1.1rem;
   font-size: 0.88rem;
   cursor: pointer;
@@ -376,7 +376,7 @@
   font-size: 11px;
   font-weight: 600;
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   margin-left: 8px;
   vertical-align: middle;
 }

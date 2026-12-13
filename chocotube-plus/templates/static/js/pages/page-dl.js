@@ -721,7 +721,7 @@ async function fetchAndRender(videoId) {
     document.getElementById('dlChannel').textContent = meta.author || '';
 
     const views = formatViews(meta.viewCount);
-    const date  = meta.publishedText || '';
+    const date  = formatPublishedText(meta.publishedText || '');
     document.getElementById('dlMeta').innerHTML = [views, date]
       .filter(Boolean)
       .map(p => `<span>${escapeHtml(p)}</span>`)

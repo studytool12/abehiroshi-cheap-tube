@@ -17,7 +17,7 @@ function renderVideoInfo(meta, videoId) {
   }
 
   const views = formatViews(meta.viewCount);
-  const date = meta.publishedText || '';
+  const date = formatPublishedText(meta.publishedText || '');
   const likes = meta.likeCount ? `👍 ${meta.likeCount.toLocaleString()}` : '';
   const metaParts = [views, date, likes].filter(Boolean);
   document.getElementById('watchMeta').innerHTML = metaParts.map((p, i) =>
@@ -204,7 +204,7 @@ function createCommentItem(c) {
           ? `<a class="comment-author${c.authorVerified ? ' verified' : ''}" href="${authorHref}">${escapeHtml(c.author || '')}</a>`
           : `<span class="comment-author${c.authorVerified ? ' verified' : ''}">${escapeHtml(c.author || '')}</span>`
         }
-        ${c.publishedText ? `<span class="comment-date">${escapeHtml(c.publishedText)}</span>` : ''}
+        ${c.publishedText ? `<span class="comment-date">${escapeHtml(formatPublishedText(c.publishedText))}</span>` : ''}
         ${c.isPinned ? `<span class="comment-pinned">📌 固定</span>` : ''}
       </div>
       <div class="comment-text">${formatCommentText(c.content || '')}</div>

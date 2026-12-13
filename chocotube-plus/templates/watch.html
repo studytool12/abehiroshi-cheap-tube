@@ -20,15 +20,16 @@
   body.page-watch .player-wrap:fullscreen { border-radius: 0; box-shadow: none; outline: none; }
   /* タイトル：左にティールのアクセント線（従来は装飾なし） */
   body.page-watch .watch-title {
-    border-left: 4px solid #0ea5a4;
+    border-left: 4px solid var(--accent);
     padding-left: 0.65rem;
     font-size: 1.2rem;
   }
   /* 再生モード切替：ピル型＋ティール表示（従来は角0の青ボタン＋下線バー） */
-  body.page-watch .pc-mode-btn { border-radius: 999px; }
+  body.page-watch .pc-mode-btn { border-radius: var(--radius-pill); }
   body.page-watch .pc-mode-btn.active {
-    background: linear-gradient(135deg, #0ea5a4, #0d9488);
+    background: linear-gradient(135deg, var(--accent-bright), var(--accent));
     border-color: transparent;
+    color: var(--on-accent);
   }
   body.page-watch .pc-mode-btn.active::after { display: none; }
   /* 関連動画見出し：先頭にティールのドット（従来は文字のみ） */
@@ -39,11 +40,11 @@
     height: 8px;
     margin-right: 0.45rem;
     border-radius: 50%;
-    background: #0ea5a4;
+    background: var(--accent);
     vertical-align: 1px;
   }
   /* 操作パネル：角を丸めてプレイヤーとそろえる（従来は角0） */
-  body.page-watch .player-controls { border-radius: 12px; }
+  body.page-watch .player-controls { border-radius: var(--radius-card); }
 </style>
 {% endblock %}
 {% block content %}
