@@ -250,6 +250,16 @@
             <input type="file" id="wallpaperFileInput" accept="image/*" hidden />
             <span class="settings-row-desc" id="wallpaperFileName"></span>
           </div>
+          {% if storage_upload_enabled %}
+          <div class="wallpaper-custom-row">
+            <label class="wallpaper-file-label" for="storageBackgroundFileInput">背景画像をアップロード（NAS保存）</label>
+            <input type="file" id="storageBackgroundFileInput" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
+            <button class="settings-danger-btn wallpaper-apply-btn" id="storageBackgroundUploadBtn" type="button">アップロード</button>
+            <span class="settings-row-desc" id="storageBackgroundFileName"></span>
+          </div>
+          <div class="settings-row-desc">NASに保存され、次回以降も使えます（5MBまで、JPEG / PNG / WebP / GIF）</div>
+          <div class="settings-row-desc" id="storageBackgroundStatus" role="status" aria-live="polite"></div>
+          {% endif %}
         </div>
 
         <div class="settings-row">

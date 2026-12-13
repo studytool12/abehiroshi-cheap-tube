@@ -116,7 +116,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.61"
+CURRENT_VERSION = "1.62"
 
 router = APIRouter()
 
@@ -336,7 +336,15 @@ async def subscriptions_page(request: Request):
 
 @router.get("/settings")
 async def settings_page(request: Request):
-    return templates.TemplateResponse(request, "settings.html", {"active": "settings"})
+    # v1.62 NAS保存（休眠設計）: STORAGE_DIR 設定時のみ背景アップロードUIを
+    # 出す。未設定時は従来と完全に同じ見た目。
+    from nas_storage import get_storage
+
+    return templates.TemplateResponse(
+        request,
+        "settings.html",
+        {"active": "settings", "storage_upload_enabled": get_storage().enabled},
+    )
 
 
 @router.get("/links")

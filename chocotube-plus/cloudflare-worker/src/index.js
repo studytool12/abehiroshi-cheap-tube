@@ -119,6 +119,12 @@
  *                                     （v1.28・owner 専用）。保存中の件数も返す。
  *   - POST /api/owner/cache/clear     : キャッシュを全部削除する（v1.28・owner 専用）。
  *                                     削除するとヒット率の数え直しも最初からになる。
+ *   - POST /api/owner/backup/export   : NASバックアップ用。ABE_CONFIG の重要キー
+ *                                     だけを JSON でエクスポートする。認証は
+ *                                     X-Backup-Secret（env.BACKUP_EXPORT_SECRET
+ *                                     設定時のみ有効）か owner トークン
+ *                                     （Authorization: Bearer）のどちらか。
+ *                                     トークン類・カウンタ類は含めない。
  *   - それ以外                       : 404
  *
  * Step 6 の考え方：
@@ -366,6 +372,12 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/owner/cache/clear") {
       return handleOwnerCacheClear(request, env);
+    }
+
+    // NASバックアップ用エクスポート。POST 以外はハンドラ側で 405 にする
+    // （404 にすると経路の有無が分かりにくく、クライアントの誤りにも気づけない）。
+    if (url.pathname === "/api/owner/backup/export") {
+      return handleBackupExport(request, env);
     }
 
     return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -1969,6 +1981,176 @@ async function handleOwnerCacheClear(request, env) {
   }
   const total = deleted.videoinfo + deleted.player + deleted.search;
   return jsonResponse({ ok: true, deleted, total });
+}
+
+/**
+ * NASバックアップ用エクスポート（POST /api/owner/backup/export）
+ * ABE_CONFIG のうち復旧に必要な重要キーだけを生文字列のまま返す。
+ * トークン類（user_tokens: / vip_tokens:）・回数カウンタ（dl: / view:）・
+ * レート制限系は絶対に含めない（許可リスト方式なので、列挙していない
+ * キーは将来増えても自動では出ない）。
+ *
+ * 認証は次のどちらか必須：
+ *   1. ヘッダー X-Backup-Secret が env.BACKUP_EXPORT_SECRET と一致
+ *      （env 未設定・空ならこの経路は無効＝休眠。NAS の定期取得用）
+ *   2. owner トークン（Authorization: Bearer <owner token>）
+ * どちらも満たさなければ 403。POST 以外は 405。
+ *
+ * 上限：キー 10000 件・値の合計 16MB。超えたら truncated:true で打ち切る
+ * （500 にはしない。途中までの分はそのまま返す）。
+ * 応答に秘密値（ハッシュ含む）が入るため Cache-Control: no-store を付け、
+ * 値やシークレットを console.log しない。
+ */
+const BACKUP_EXPORT_EXACT_KEYS = [
+  "site_config",
+  "session_generation",
+  "total_access",
+  "login_password_hash",
+  "vip_passphrase_hash",
+  "owner_passphrase_hash",
+  "chat:messages",
+];
+const BACKUP_EXPORT_PREFIXES = ["users:", "feedback:", "bandwidth_usage:"];
+const BACKUP_EXPORT_MAX_KEYS = 10000;
+const BACKUP_EXPORT_MAX_VALUE_BYTES = 16 * 1024 * 1024;
+
+/**
+ * シークレット同士の定数時間比較。長さ（バイト数）が違う場合は即 false。
+ * crypto.subtle.timingSafeEqual が使える環境（Cloudflare Workers）では
+ * それを使い、無ければバイト単位の自前比較に落とす。
+ */
+function backupSecretMatches(provided, expected) {
+  if (typeof provided !== "string" || typeof expected !== "string" || !expected) {
+    return false;
+  }
+  const encoder = new TextEncoder();
+  const a = encoder.encode(provided);
+  const b = encoder.encode(expected);
+  if (a.length !== b.length) return false;
+  try {
+    if (crypto && crypto.subtle && typeof crypto.subtle.timingSafeEqual === "function") {
+      return crypto.subtle.timingSafeEqual(a, b);
+    }
+  } catch (_e) {
+    // 使えない環境では下の自前比較に落とす。
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
+async function handleBackupExport(request, env) {
+  if (request.method !== "POST") {
+    return jsonResponse(
+      { ok: false, error: "method_not_allowed" },
+      405,
+      { "Cache-Control": "no-store", Allow: "POST" },
+    );
+  }
+
+  // 認証1：バックアップ用シークレット（env 未設定なら無効）。
+  const secretOk = backupSecretMatches(
+    request.headers.get("X-Backup-Secret") || "",
+    typeof env.BACKUP_EXPORT_SECRET === "string" ? env.BACKUP_EXPORT_SECRET : "",
+  );
+  // 認証2：owner トークン（Authorization: Bearer のみ。ボディの token は
+  // 受け付けないため、空オブジェクトを渡してボディ読みをさせない）。
+  let ownerOk = false;
+  if (!secretOk) {
+    try {
+      ownerOk = !!(await requireOwnerToken(request, env, {}));
+    } catch (_e) {
+      ownerOk = false; // KV 照合に失敗したら通さない（fail closed）。
+    }
+  }
+  if (!secretOk && !ownerOk) {
+    return jsonResponse(
+      { ok: false, error: "forbidden" },
+      403,
+      { "Cache-Control": "no-store" },
+    );
+  }
+
+  const entries = {};
+  let count = 0;
+  let totalValueBytes = 0;
+  let truncated = false;
+  const encoder = new TextEncoder();
+
+  // 1件追加する。上限を超える場合は追加せず truncated を立てて false を返す
+  // （呼び出し側はそこで全体を打ち切る）。
+  const addEntry = (key, value) => {
+    if (value === null || value === undefined) return true;
+    const text = String(value);
+    const size = encoder.encode(text).length;
+    if (count >= BACKUP_EXPORT_MAX_KEYS
+      || totalValueBytes + size > BACKUP_EXPORT_MAX_VALUE_BYTES) {
+      truncated = true;
+      return false;
+    }
+    entries[key] = text;
+    count += 1;
+    totalValueBytes += size;
+    return true;
+  };
+
+  try {
+    // 完全一致キー（存在するものだけ）。
+    for (const key of BACKUP_EXPORT_EXACT_KEYS) {
+      const value = await env.ABE_CONFIG.get(key);
+      if (!addEntry(key, value)) break;
+    }
+
+    // 前方一致キー（cursor でページネーション）。
+    if (!truncated) {
+      for (const prefix of BACKUP_EXPORT_PREFIXES) {
+        let cursor;
+        let done = false;
+        while (!done) {
+          const listed = await env.ABE_CONFIG.list({ prefix, cursor, limit: 1000 });
+          for (const entry of listed.keys || []) {
+            // 許可リストの前方一致で引いたキーだけだが、念のため再確認する。
+            if (!entry || typeof entry.name !== "string"
+              || !entry.name.startsWith(prefix)) {
+              continue;
+            }
+            const value = await env.ABE_CONFIG.get(entry.name);
+            if (!addEntry(entry.name, value)) {
+              done = true;
+              break;
+            }
+          }
+          if (done || listed.list_complete || !listed.cursor
+            || listed.cursor === cursor) {
+            break;
+          }
+          cursor = listed.cursor;
+        }
+        if (truncated) break;
+      }
+    }
+  } catch (_e) {
+    // 値やシークレットはログに出さない。理由不明の汎用エラーだけ返す。
+    return jsonResponse(
+      { ok: false, error: "backup_export_failed" },
+      500,
+      { "Cache-Control": "no-store" },
+    );
+  }
+
+  return jsonResponse(
+    {
+      ok: true,
+      exported_at: new Date().toISOString(),
+      count,
+      truncated,
+      entries,
+    },
+    200,
+    { "Cache-Control": "no-store" },
+  );
 }
 
 /**

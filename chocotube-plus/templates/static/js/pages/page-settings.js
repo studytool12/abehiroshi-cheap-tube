@@ -475,6 +475,70 @@ function initWallpaper() {
     reader.readAsDataURL(file);
   });
 
+  /* 背景画像の NAS 保存アップロード。storage_upload_enabled のときだけ
+     要素が出るので、無い環境（無効時）では何もしない。
+     成功したら返ってきた URL を既存の壁紙保存（choco_wallpaper）に
+     {type:'image', value:url} で入れて即時反映する。 */
+  const storageFileInput = document.getElementById('storageBackgroundFileInput');
+  const storageUploadBtn = document.getElementById('storageBackgroundUploadBtn');
+  const storageFileName = document.getElementById('storageBackgroundFileName');
+  const storageStatus = document.getElementById('storageBackgroundStatus');
+  if (storageFileInput && storageUploadBtn) {
+    const STORAGE_MAX_BYTES = 5 * 1024 * 1024;
+    const STORAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+    const showStorageStatus = (text) => { if (storageStatus) storageStatus.textContent = text; };
+
+    storageFileInput.addEventListener('change', () => {
+      const file = storageFileInput.files && storageFileInput.files[0];
+      if (storageFileName) storageFileName.textContent = file ? file.name : '';
+      showStorageStatus('');
+    });
+
+    storageUploadBtn.addEventListener('click', async () => {
+      const file = storageFileInput.files && storageFileInput.files[0];
+      if (!file) { showStorageStatus('画像ファイルを選んでください'); return; }
+      /* クライアント側の事前チェック（最終判定はサーバー側の検証） */
+      const typeOk = file.type
+        ? STORAGE_TYPES.includes(file.type)
+        : /\.(jpe?g|png|webp|gif)$/i.test(file.name);
+      if (!typeOk) {
+        showStorageStatus('対応していない形式です。JPEG / PNG / WebP / GIF の画像を選んでください');
+        return;
+      }
+      if (file.size > STORAGE_MAX_BYTES) {
+        showStorageStatus('ファイルが大きすぎます（' + (file.size / (1024 * 1024)).toFixed(1) + 'MB）。5MBまでの画像を選んでください');
+        return;
+      }
+      storageUploadBtn.disabled = true;
+      showStorageStatus('アップロード中…');
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+        const res = await fetch('/api/storage/background', {
+          method: 'POST',
+          credentials: 'same-origin',
+          body: formData,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && data.url) {
+          saveWallpaper({ type: 'image', value: data.url });
+          showStorageStatus('NASに保存して壁紙にしました');
+          storageFileInput.value = '';
+          if (storageFileName) storageFileName.textContent = '';
+        } else {
+          const detail = Array.isArray(data.detail)
+            ? data.detail.map((d) => d && d.msg).filter(Boolean).join(' / ')
+            : data.detail;
+          showStorageStatus(detail || data.message || ('アップロードに失敗しました（' + res.status + '）'));
+        }
+      } catch (_e) {
+        showStorageStatus('アップロードできませんでした。接続を確認してください');
+      } finally {
+        storageUploadBtn.disabled = false;
+      }
+    });
+  }
+
   document.getElementById('wallpaperResetBtn')?.addEventListener('click', () => {
     saveWallpaper({ type: 'none', value: '' });
   });

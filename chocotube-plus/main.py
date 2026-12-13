@@ -10,7 +10,7 @@ from starlette.responses import RedirectResponse
 
 import core
 import gateway
-from routers import browse, chat, chatroom, health, owner, pages, static, vip
+from routers import browse, chat, chatroom, health, owner, pages, static, storage_api, vip
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
 from routers.tool import game as tool_game
@@ -303,9 +303,25 @@ async def lifespan(app: FastAPI):
         follow_redirects=True,
     )
     task = asyncio.create_task(core._periodic_keepalive())
+    # v1.62 NAS保存（休眠設計）: STORAGE_DIR と STORAGE_BACKUP_SECRET が
+    # 両方設定された環境でのみ KV バックアップを定期実行する。未設定の
+    # Render ではタスク自体を起動せず、従来挙動と完全に同一。
+    backup_task = None
+    try:
+        import storage_backup
+        from nas_storage import get_storage
+
+        if get_storage().enabled and storage_backup.backup_secret_configured():
+            backup_task = asyncio.create_task(
+                storage_backup.periodic_backup_loop()
+            )
+    except Exception:
+        backup_task = None
     yield
-    task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+    tasks = [task] + ([backup_task] if backup_task is not None else [])
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
     await core.http_client.aclose()
 
 
@@ -325,6 +341,7 @@ app.include_router(chat.router)
 app.include_router(browse.router)
 app.include_router(vip.router)
 app.include_router(owner.router)
+app.include_router(storage_api.router)
 app.include_router(health.router)
 app.include_router(tool_game.router)
 app.include_router(tool_programing.router)

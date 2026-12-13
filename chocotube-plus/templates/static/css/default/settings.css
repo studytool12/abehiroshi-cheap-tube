@@ -944,3 +944,14 @@ body.page-settings .wallpaper-file-label:hover {
   border-color: var(--accent);
   color: var(--accent-bright);
 }
+
+/* アップロード中など、押せない状態の適用ボタン */
+body.page-settings .wallpaper-apply-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+body.page-settings .wallpaper-apply-btn:disabled:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+}
