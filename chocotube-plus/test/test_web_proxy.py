@@ -5,9 +5,9 @@
   レベル不足・改ざんの拒否
 - 本体側の発行可否判定（未設定=デフォルトOFF、トグル、帯域ガード、
   プレミアム/owner限定）
-- 別サービスの認証ゲート（未認証はページ・静的・/wisp/ 全て拒否、
+- 別サービスの認証ゲート（未認証はページ・静的・/bare/v3/ 全て拒否、
   認証後はページに「本体サイトへ戻る」導線がある）
-- /wisp/ WebSocket中継（モックwispへのバイナリ往復）
+- /bare/v3/ の認証ゲート（詳細は test_bare_proxy.py）
 
 実行: python3 test/test_web_proxy.py
 """
@@ -39,7 +39,6 @@ SECRET = "test-secret-for-unit-tests-only"
 os.environ["WEB_PROXY_TOKEN_SECRET"] = SECRET
 os.environ["WEB_PROXY_SERVICE_URL"] = "https://proxy.example.com"
 os.environ["PROXY_TOKEN_SECRET"] = SECRET
-os.environ["WISP_AUTOSTART"] = "0"
 
 from routers import web_proxy  # noqa: E402
 
@@ -166,45 +165,18 @@ check("認証後wasm配信＋MIME",
 resp = client.get("/static/vendor/../app.py")
 check("パストラバーサルは404", resp.status_code == 404)
 
-# ── /wisp/ 中継（モックwisp） ───────────────────────────────────────
-from websockets.asyncio.server import serve as ws_serve  # noqa: E402
-
-MOCK_PORT = 16099
-
-
-async def _echo(websocket):
-    async for message in websocket:
-        await websocket.send(message)
-
-
-def _run_mock():
-    async def main():
-        async with ws_serve(_echo, "127.0.0.1", MOCK_PORT):
-            await asyncio.Future()
-    asyncio.run(main())
-
-
-thread = threading.Thread(target=_run_mock, daemon=True)
-thread.start()
-time.sleep(0.5)
-os.environ["WISP_WS_URL"] = f"ws://127.0.0.1:{MOCK_PORT}/wisp/"
-
-try:
-    with client.websocket_connect("/wisp/") as ws:
-        ws.send_bytes(b"\x01\x02hello-wisp")
-        data = ws.receive_bytes()
-    check("認証済み/wisp/中継でバイナリ往復", data == b"\x01\x02hello-wisp")
-except Exception as exc:
-    check(f"認証済み/wisp/中継でバイナリ往復（例外 {type(exc).__name__}）", False)
+# ── /bare/v3/ 認証ゲート ─────────────────────────────────────────────
+resp = client.get("/bare/v3/", headers={
+    "X-Bare-URL": "http://127.0.0.1:9/", "X-Bare-Headers": "{}"})
+check("認証済みでもプライベート宛先は遮断（SSRF対策）",
+      resp.status_code == 403)
 
 anon = TestClient(proxy_app_module.app, raise_server_exceptions=False)
-try:
-    with anon.websocket_connect("/wisp/") as ws:
-        ws.send_bytes(b"x")
-        ws.receive_bytes()
-    check("未認証/wisp/は拒否", False)
-except Exception:
-    check("未認証/wisp/は拒否", True)
+resp = anon.get("/bare/v3/", headers={
+    "X-Bare-URL": "https://example.com/", "X-Bare-Headers": "{}"})
+check("未認証/bare/v3/は401拒否", resp.status_code == 401)
+resp = anon.get("/healthz")
+check("healthzはbareモード表示", resp.json().get("mode") == "bare")
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

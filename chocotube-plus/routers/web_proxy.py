@@ -1,6 +1,6 @@
 """Webプロキシ別サービスへの入口と認証トークン発行（v1.63）。
 
-Scramjet + wisp-server-python の閲覧機能は、本体とは別のサービス
+Scramjet + Bare v3（HTTPのみ）の閲覧機能は、本体とは別のサービス
 （proxy-service/、別Renderアカウント想定）で動かす。帯域を本体の
 Render無料枠（月5GB）から切り離すため。本体は入口リンクと、
 短寿命の署名付きトークン発行だけを担う。

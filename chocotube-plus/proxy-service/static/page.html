@@ -17,7 +17,7 @@
   #urlForm { display: flex; flex: 1 1 260px; gap: 8px; min-width: 0; }
   #urlInput { flex: 1; min-width: 0; padding: 9px 14px; border-radius: 999px;
     border: 1px solid #35507e; background: #0b1220; color: #e5edf7; font-size: 15px; }
-  #goBtn, #transportSelect { flex: none; padding: 8px 14px; border-radius: 999px;
+  #goBtn { flex: none; padding: 8px 14px; border-radius: 999px;
     border: 1px solid #35507e; background: #16263f; color: #e5edf7; font-size: 14px; }
   #goBtn { background: #0d9488; border-color: #0d9488; color: #fff; font-weight: 600; cursor: pointer; }
   #status { flex: none; font-size: 13px; color: #93a9c7; white-space: nowrap; }
@@ -35,10 +35,6 @@
              autocomplete="off" autocapitalize="off" spellcheck="false">
       <button id="goBtn" type="submit">開く</button>
     </form>
-    <select id="transportSelect" title="接続方式">
-      <option value="libcurl" selected>libcurl</option>
-      <option value="epoxy">epoxy</option>
-    </select>
     <span id="status">準備中…</span>
   </div>
   <div id="frameWrap">
@@ -46,8 +42,7 @@
       <p>ブラウザ内で任意のサイトを閲覧できるWebプロキシです（プレミアム/owner限定）。</p>
       <p>上の欄にURLを入れて「開く」を押してください。帯域保護のため速度・転送量に上限があります。
       動画視聴は本体サイトの再生機能の方が速くて安定しています。</p>
-      <p>表示がおかしいときは接続方式（libcurl/epoxy）を切り替えてみてください。
-      セッションが切れたら<a href="__MAIN_SITE_URL__/web-proxy">本体サイトから入り直す</a>と再発行されます。</p>
+      <p>セッションが切れたら<a href="__MAIN_SITE_URL__/web-proxy">本体サイトから入り直す</a>と再発行されます。</p>
     </div>
     <iframe id="frame" title="Webプロキシ表示領域" hidden></iframe>
   </div>
@@ -58,10 +53,8 @@ const statusEl = document.getElementById("status");
 const frameEl = document.getElementById("frame");
 const noticeEl = document.getElementById("notice");
 const urlInput = document.getElementById("urlInput");
-const transportSelect = document.getElementById("transportSelect");
 let controller = null;
 let frame = null;
-let currentTransport = null;
 
 function setStatus(text) { statusEl.textContent = text; }
 
@@ -75,14 +68,11 @@ function loadScript(src) {
   });
 }
 
-async function makeTransport(name) {
-  const path = name === "epoxy"
-    ? "/static/vendor/epoxy/index.mjs"
-    : "/static/vendor/libcurl/index.mjs";
-  const mod = await import(path);
+async function makeTransport() {
+  // 学校iPad環境ではWebSocketが使えないため、HTTPのみのBare方式を使う。
+  const mod = await import("/static/vendor/bare/index.mjs");
   const Client = mod.default;
-  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
-  return new Client({ wisp: scheme + "//" + location.host + "/wisp/" });
+  return new Client(location.origin + "/bare/");
 }
 
 async function init() {
@@ -111,10 +101,10 @@ async function init() {
   await loadScript("/static/vendor/controller/controller.api.js");
   await loadScript("/static/vendor/utils/scramjet-utils.js");
 
-  currentTransport = await makeTransport(transportSelect.value);
+  const transport = await makeTransport();
   controller = new window.$scramjetController.Controller({
     serviceworker,
-    transport: currentTransport,
+    transport,
     config: {
       prefix: "/~/sj/",
       scramjetPath: "/static/vendor/scramjet/scramjet.js",
@@ -154,18 +144,6 @@ document.getElementById("urlForm").addEventListener("submit", (event) => {
   setStatus("読み込み中…");
   frame.go(url);
   setTimeout(() => setStatus("表示中"), 1200);
-});
-
-transportSelect.addEventListener("change", async () => {
-  if (!controller) return;
-  setStatus("接続方式を切り替え中…");
-  try {
-    currentTransport = await makeTransport(transportSelect.value);
-    await controller.setTransport(currentTransport);
-    setStatus("準備完了");
-  } catch (e) {
-    setStatus("切替に失敗しました");
-  }
 });
 
 init().catch((err) => {

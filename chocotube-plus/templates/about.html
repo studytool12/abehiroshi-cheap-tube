@@ -297,6 +297,12 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      <h3>v1.64 — WebプロキシをHTTPのみのBare方式へ変更（iPad対応）</h3>
+      <ul>
+        <li>Webプロキシ別サービスの通信方式を変更しました。学校のiPad環境ではWebSocketが使えないため、WebSocket必須だった従来方式（Wisp）をやめ、HTTPリクエスト/レスポンスだけで完結する<strong>Bare v3方式</strong>（サーバーは自前実装）に切り替えています。これによりiPadでも閲覧できるようになります</li>
+        <li>代わりに、チャット等のリアルタイム通信（WebSocket）を使うサイト機能はプロキシ経由では動きません。通常のページ閲覧・検索・画像表示などは従来通りです</li>
+        <li>安全性: 宛先はDNS解決後にIPを検証してから接続し、自宅LANやNAS等の内部ネットワークへの到達を遮断します。認証（プレミアム/owner限定）と速度・転送量の上限は従来通りです</li>
+      </ul>
       <h3>v1.63 — Webプロキシ別サービスの準備（プレミアム/owner限定・デフォルトOFF）</h3>
       <ul>
         <li>ブラウザ内で任意のサイトを閲覧できるWebプロキシ機能（Scramjet + wisp-server-python）の準備をしました。閲覧した全ての通信が中継サーバーを通るため、本体の帯域（月5GB）を守る目的で本体とは<strong>別サービス</strong>として分離しています。本体は入口リンクと認証トークンの発行だけを担います</li>
