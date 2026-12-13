@@ -27,6 +27,9 @@ import time
 
 ENTRY_TTL_SECONDS = 300
 SESSION_TTL_SECONDS = 3600
+# keepalive延命を繰り返しても、入り直し無しで使えるのは最大12時間まで。
+# プレミアム剥奪・ownerトグルオフが無期限に効かなくなるのを防ぐ。
+SESSION_MAX_SECONDS = 12 * 3600
 
 
 def _b64encode(raw: bytes) -> str:
@@ -38,7 +41,7 @@ def _b64decode(text: str) -> bytes:
 
 
 def issue_token(secret: str, kind: str, level, ttl_seconds: int,
-                now: float | None = None) -> str:
+                now: float | None = None, orig_iat: int | None = None) -> str:
     if not secret:
         raise ValueError("secret is required")
     issued = int(now if now is not None else time.time())
@@ -49,6 +52,10 @@ def issue_token(secret: str, kind: str, level, ttl_seconds: int,
         "iat": issued,
         "exp": issued + int(ttl_seconds),
     }
+    if orig_iat is not None:
+        # セッションの「最初に入った時刻」。延命しても引き継ぎ、
+        # SESSION_MAX_SECONDS を超えたら入り直しを要求する。
+        payload["orig"] = int(orig_iat)
     body = _b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8"))
     sig = hmac.new(secret.encode("utf-8"), body.encode("ascii"),
                    hashlib.sha256).digest()

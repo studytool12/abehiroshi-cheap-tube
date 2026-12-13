@@ -51,6 +51,16 @@ _browse_rate: dict[tuple[str, str], tuple[int, float]] = {}
 # 自サイトへの取得（ループ防止）と危険なホストを拒否する。
 _BLOCKED_HOSTS = {"localhost", "metadata.google.internal"}
 
+# 取得したページは本体と同一オリジンで表示されるため、そのままでは
+# 取得先サイトのスクリプトが本体オリジンで実行され、ログイン中の
+# 権限で本体APIを呼べてしまう。簡易ブラウジングはJS前提の表示を
+# そもそも保証しない方式なので、スクリプト実行自体を止める
+# （JSが必要なサイトは高機能ブラウザ側で開く）。
+_BROWSE_CSP = ("script-src 'none'; object-src 'none'; "
+               "form-action 'self'; base-uri 'none'")
+_BROWSE_HEADERS = {"Cache-Control": "no-store",
+                   "Content-Security-Policy": _BROWSE_CSP}
+
 
 def _client_ip(request: Request) -> str:
     forwarded = request.headers.get("x-forwarded-for")
@@ -188,7 +198,16 @@ async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str
                 raise _BrowseBlocked(current)
             async with client.stream(
                 "GET", current,
-                headers={"User-Agent": "Mozilla/5.0 (compatible; abehiroshi-cheap browse/1.0)"},
+                headers={
+                    # bot扱いのUAだと403や簡易版ページを返され見れない
+                    # サイトがあるため、通常ブラウザ相当のUAで取得する。
+                    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                                   "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                   "Chrome/126.0.0.0 Safari/537.36"),
+                    "Accept": ("text/html,application/xhtml+xml,application/xml;"
+                               "q=0.9,image/avif,image/webp,*/*;q=0.8"),
+                    "Accept-Language": "ja,en-US;q=0.8,en;q=0.6",
+                },
                 timeout=_BROWSE_TIMEOUT,
                 follow_redirects=False,
             ) as resp:
@@ -219,13 +238,20 @@ class _BrowseTooLarge(Exception):
 
 _NAV_ATTRS = {
     "a": ("href",),
+    "area": ("href",),
     "form": ("action",),
     "iframe": ("src",),
+    # formaction はフォームのactionより優先されるため、書き換えないと
+    # 送信先が元サイトへ直接飛んでしまう。
+    "button": ("formaction",),
+    "input": ("formaction",),
 }
 _ASSET_ATTRS = {
     "img": ("src", "srcset"),
     "script": ("src",),
-    "link": ("href",),
+    "link": ("href", "imagesrcset"),
+    "image": ("href", "xlink:href"),
+    "use": ("href", "xlink:href"),
     "source": ("src", "srcset"),
     "video": ("src", "poster"),
     "audio": ("src",),
@@ -235,6 +261,8 @@ _ASSET_ATTRS = {
     "input": ("src",),
 }
 _URL_RE = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.IGNORECASE)
+# @import "foo.css" 形式（url()でない書き方）もプロキシ内に留める。
+_IMPORT_RE = re.compile(r"(@import\s+)(['\"])([^'\"]+)\2", re.IGNORECASE)
 
 
 def _rewrite_url(ref: str, base: str, kind: str) -> str:
@@ -261,7 +289,14 @@ def _rewrite_css_urls(css: str, base: str) -> str:
         if not url or url.lower().startswith("data:"):
             return m.group(0)
         return f"url({_rewrite_url(url, base, 'asset')})"
-    return _URL_RE.sub(_sub, css)
+
+    def _import_sub(m: re.Match) -> str:
+        url = m.group(3).strip()
+        if not url or url.lower().startswith("data:"):
+            return m.group(0)
+        return f"{m.group(1)}{m.group(2)}{_rewrite_url(url, base, 'asset')}{m.group(2)}"
+
+    return _IMPORT_RE.sub(_import_sub, _URL_RE.sub(_sub, css))
 
 
 def _rewrite_srcset(srcset: str, base: str) -> str:
@@ -320,6 +355,12 @@ def _decode_text(body: bytes, content_type: str) -> str:
         meta = _META_CHARSET_RE.search(body[:4096])
         if meta:
             charset = meta.group(1).decode("ascii", "ignore").lower()
+    if not charset:
+        # CSSの @charset "Shift_JIS"; 形式。
+        css_charset = re.search(rb'@charset\s+"([A-Za-z0-9._-]+)"',
+                                body[:256], re.IGNORECASE)
+        if css_charset:
+            charset = css_charset.group(1).decode("ascii", "ignore").lower()
     codec = _CHARSET_ALIASES.get(charset, charset or "utf-8")
     try:
         return body.decode(codec)
@@ -337,14 +378,11 @@ class _BrowseRewriter(HTMLParser):
         self._in_style = False
         self._in_script = False
 
-    def handle_starttag(self, tag: str, attrs: list) -> None:
-        tag = tag.lower()
-        if tag == "base":
-            return  # base は除去する（書き換え済みの絶対URLで動かすため）
-        if tag == "style":
-            self._in_style = True
-        if tag == "script":
-            self._in_script = True
+    def _rewrite_attrs(self, tag: str, attrs: list) -> list:
+        """属性の参照書き換え（開始タグ／自己終了タグ共通）。
+
+        自己終了形式（<meta ... /> 等）でも meta refresh や参照が
+        書き換え漏れにならないよう、両方からここを通す。"""
         # meta refresh の遷移先もプロキシ内に留める（そのままだと
         # 元サイトへ直接飛んでフィルタに当たる）。
         if tag == "meta":
@@ -360,6 +398,70 @@ class _BrowseRewriter(HTMLParser):
                          if n.lower() == "content" else v)
                         for n, v in attrs
                     ]
+        attr_map = {n.lower(): (v or "") for n, v in attrs}
+        # iframe は src と srcdoc が両方あると srcdoc が優先され、
+        # 中身の参照が書き換えられず直接読みに行ってしまう。
+        drop_srcdoc = tag == "iframe" and bool(attr_map.get("src"))
+        new_attrs = []
+        for name, value in attrs:
+            name = name.lower()
+            value = value if value is not None else ""
+            if name == "ping":
+                continue  # クリック追跡の直接送信を止める
+            if name == "srcdoc" and drop_srcdoc:
+                continue
+            if tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
+                value = _rewrite_url(value, self.base, "nav")
+            elif tag in _ASSET_ATTRS and name in _ASSET_ATTRS[tag]:
+                value = (_rewrite_srcset(value, self.base)
+                         if name in ("srcset", "imagesrcset")
+                         else _rewrite_url(value, self.base, "asset"))
+            elif name == "background":
+                value = _rewrite_url(value, self.base, "asset")
+            elif name == "style":
+                value = _rewrite_css_urls(value, self.base)
+            if tag == "form" and name == "method":
+                value = "get"  # POST は未対応のため GET に寄せる（第2段階で検討）
+            new_attrs.append((name, value))
+        # 遅延読み込み画像（data-src 等）はJSが動かない簡易表示では
+        # プレースホルダのままになるため、本来の画像URLへ差し替える。
+        if tag == "img":
+            lazy = next((attr_map[k] for k in
+                         ("data-src", "data-original", "data-lazy-src")
+                         if attr_map.get(k)), "")
+            src = attr_map.get("src", "")
+            if lazy and (not src or src.lower().startswith("data:")):
+                rewritten = _rewrite_url(lazy, self.base, "asset")
+                if any(n == "src" for n, _ in new_attrs):
+                    new_attrs = [(n, rewritten if n == "src" else v)
+                                 for n, v in new_attrs]
+                else:
+                    new_attrs.append(("src", rewritten))
+            if attr_map.get("data-srcset") and not attr_map.get("srcset"):
+                new_attrs.append(
+                    ("srcset", _rewrite_srcset(attr_map["data-srcset"], self.base)))
+        return new_attrs
+
+    def _apply_base(self, attrs: list) -> None:
+        """<base href> を以降の相対参照の基準として取り込む。
+
+        base を単に除去すると、base 前提のサイトでリンク・画像が
+        全て別URLに解決されて表示できなくなる。"""
+        href = next((v for n, v in attrs if n.lower() == "href" and v), "")
+        if href:
+            resolved = urljoin(self.base, href)
+            if urlparse(resolved).scheme in ("http", "https"):
+                self.base = resolved
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        tag = tag.lower()
+        if tag == "base":
+            self._apply_base(attrs)
+            return  # base 自体は出さない（書き換え済み絶対URLで動かす）
+        if tag == "style":
+            self._in_style = True
+        if tag == "script":
+            self._in_script = True
         form_action = None
         if tag == "form":
             # GETフォーム送信では action のクエリ（?u=宛先）が入力項目で
@@ -369,20 +471,7 @@ class _BrowseRewriter(HTMLParser):
             raw_action = next((v for n, v in attrs
                                if n.lower() == "action" and v), "")
             form_action = urljoin(self.base, raw_action) if raw_action else self.base
-        new_attrs = []
-        for name, value in attrs:
-            name = name.lower()
-            value = value if value is not None else ""
-            if tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
-                value = _rewrite_url(value, self.base, "nav")
-            elif tag in _ASSET_ATTRS and name in _ASSET_ATTRS[tag]:
-                value = _rewrite_srcset(value, self.base) if name == "srcset" else _rewrite_url(value, self.base, "asset")
-            elif name == "style":
-                value = _rewrite_css_urls(value, self.base)
-            if tag == "form" and name == "method":
-                value = "get"  # POST は未対応のため GET に寄せる（第2段階で検討）
-            new_attrs.append((name, value))
-        self.out.append(self._render_tag(tag, new_attrs, False))
+        self.out.append(self._render_tag(tag, self._rewrite_attrs(tag, attrs), False))
         if tag == "form" and form_action:
             self.out.append(
                 '<input type="hidden" name="u" value="'
@@ -392,19 +481,9 @@ class _BrowseRewriter(HTMLParser):
     def handle_startendtag(self, tag: str, attrs: list) -> None:
         tag = tag.lower()
         if tag == "base":
+            self._apply_base(attrs)
             return
-        new_attrs = []
-        for name, value in attrs:
-            name = name.lower()
-            value = value if value is not None else ""
-            if tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
-                value = _rewrite_url(value, self.base, "nav")
-            elif tag in _ASSET_ATTRS and name in _ASSET_ATTRS[tag]:
-                value = _rewrite_srcset(value, self.base) if name == "srcset" else _rewrite_url(value, self.base, "asset")
-            elif name == "style":
-                value = _rewrite_css_urls(value, self.base)
-            new_attrs.append((name, value))
-        self.out.append(self._render_tag(tag, new_attrs, True))
+        self.out.append(self._render_tag(tag, self._rewrite_attrs(tag, attrs), True))
 
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
@@ -525,14 +604,23 @@ async def browse_go(request: Request, u: str = ""):
         return HTMLResponse(_error_page("取得できませんでした"), status_code=502)
     if status >= 400:
         return HTMLResponse(
-            _error_page(f"取得先が {status} を返しました"), status_code=502
+            _error_page(f"取得先が {status} を返しました"), status_code=502,
+            headers=_BROWSE_HEADERS,
         )
-    headers = {"Cache-Control": "no-store"}
+    if status in (204, 304) or 300 <= status < 400:
+        # Location無しリダイレクトや中身無し応答をそのまま返すと
+        # 真っ白なページになるため、案内ページにする。
+        return HTMLResponse(
+            _error_page("取得先が中身のない応答を返しました"), status_code=502,
+            headers=_BROWSE_HEADERS,
+        )
+    headers = dict(_BROWSE_HEADERS)
     # Content-Type が無い/汎用でも中身がHTMLなら表示する
     # （ダウンロード扱いになって見れないサイト対策）。
     looks_html = body[:512].lstrip().lower().startswith(
         (b"<!doctype html", b"<html"))
-    if "text/html" in content_type.lower() or (
+    if "text/html" in content_type.lower() or \
+            "application/xhtml+xml" in content_type.lower() or (
             looks_html and content_type.split(";")[0].strip().lower()
             in ("", "text/plain", "application/octet-stream")):
         text = _decode_text(body, content_type)
@@ -578,7 +666,9 @@ async def browse_res(request: Request, u: str = ""):
         return JSONResponse({"ok": False, "error": "fetch_failed"}, status_code=502)
     if status >= 400:
         return JSONResponse({"ok": False, "error": "upstream_error", "status": status}, status_code=502)
-    headers = {"Cache-Control": "no-store"}
+    # 素材URLを直接開かれた場合もスクリプトが本体オリジンで
+    # 実行されないようCSPを付ける（素材としての読み込みには影響なし）。
+    headers = dict(_BROWSE_HEADERS)
     if "text/css" in content_type.lower():
         text = _decode_text(body, content_type)
         return Response(_rewrite_css_urls(text, final_url), media_type="text/css", headers=headers)

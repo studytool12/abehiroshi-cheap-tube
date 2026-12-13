@@ -374,7 +374,12 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         response = await call_next(request)
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
-        response.headers["Content-Security-Policy"] = "frame-ancestors 'self'"
+        # ルート側が付けたCSP（簡易ブラウジングの script-src 'none' 等）を
+        # 上書きで消さない。frame-ancestors だけ不足分を補う。
+        csp = response.headers.get("Content-Security-Policy", "")
+        if "frame-ancestors" not in csp:
+            response.headers["Content-Security-Policy"] = (
+                (csp + "; " if csp else "") + "frame-ancestors 'self'")
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 

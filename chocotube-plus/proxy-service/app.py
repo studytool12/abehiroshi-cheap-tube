@@ -90,7 +90,8 @@ a.sub{{background:transparent;border:1px solid #35507e;color:#cfe0f5}}
 <a class="btn sub" href="{main_url}/">本体サイトへ戻る</a>
 </div></body></html>"""
     return HTMLResponse(html, status_code=status,
-                        headers={"Cache-Control": "no-store"})
+                        headers={"Cache-Control": "no-store",
+                                 "Referrer-Policy": "no-referrer"})
 
 
 # /auth の試行レート制限（IPごと・10分で30回まで）。
@@ -121,8 +122,15 @@ async def session_keepalive(request: Request):
         return JSONResponse({"ok": False, "error": "unauthorized"},
                             status_code=401,
                             headers={"Cache-Control": "no-store"})
+    orig = payload.get("orig") or payload.get("iat") or int(time.time())
+    if time.time() - orig > token_auth.SESSION_MAX_SECONDS:
+        # 入り直しで本体側の資格（プレミアム/owner・トグル）を再確認する。
+        return JSONResponse({"ok": False, "error": "session_too_old"},
+                            status_code=401,
+                            headers={"Cache-Control": "no-store"})
     session = token_auth.issue_token(
-        _secret(), "session", payload["level"], token_auth.SESSION_TTL_SECONDS)
+        _secret(), "session", payload["level"], token_auth.SESSION_TTL_SECONDS,
+        orig_iat=orig)
     response = JSONResponse({"ok": True},
                             headers={"Cache-Control": "no-store"})
     secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
@@ -177,7 +185,8 @@ async def auth(request: Request, token: str = "", u: str = ""):
             "リンクの有効期限が切れているか、権限がありません。"
             "本体サイトから入り直すと、新しいリンクが発行されます。")
     session = token_auth.issue_token(
-        _secret(), "session", payload["level"], token_auth.SESSION_TTL_SECONDS)
+        _secret(), "session", payload["level"], token_auth.SESSION_TTL_SECONDS,
+        orig_iat=int(time.time()))
     target = _clean_target_url(u)
     dest = "/"
     if target:
@@ -191,6 +200,8 @@ async def auth(request: Request, token: str = "", u: str = ""):
         httponly=True, secure=secure, samesite="lax", path="/",
     )
     response.headers["Cache-Control"] = "no-store"
+    # トークン付きURLがRefererで漏れないようにする。
+    response.headers["Referrer-Policy"] = "no-referrer"
     return response
 
 
@@ -208,7 +219,8 @@ async def index(request: Request):
         return _error_page(500, "ページを読み込めませんでした",
                            "サーバー側の問題です。本体サイトへ戻ってください。")
     html = html.replace("__MAIN_SITE_URL__", _main_site_url())
-    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+    return HTMLResponse(html, headers={"Cache-Control": "no-store",
+                                       "Referrer-Policy": "no-referrer"})
 
 
 # v2: keepalive応答とルーティング自己診断を追加。内容が変わることで
@@ -332,7 +344,8 @@ async def scramjet_fallback(request: Request, path: str):
             "本体サイトから入ってください。")
     html = _SW_FALLBACK_HTML.replace("__MAIN_SITE_URL__", _main_site_url())
     return HTMLResponse(html, status_code=200,
-                        headers={"Cache-Control": "no-store"})
+                        headers={"Cache-Control": "no-store",
+                                 "Referrer-Policy": "no-referrer"})
 
 
 @app.exception_handler(405)

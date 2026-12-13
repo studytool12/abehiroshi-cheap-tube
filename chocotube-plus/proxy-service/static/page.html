@@ -192,6 +192,7 @@
         <h2 id="errTitle">表示できませんでした</h2>
         <p id="errMsg">ページの取得に失敗しました。</p>
         <button class="btn" id="errRetryBtn">もう一度試す</button>
+        <button class="btn sub" id="errCloseBtn">閉じる</button>
         <a class="btn sub" href="__MAIN_SITE_URL__/web-proxy">本体サイトから入り直す</a>
         <a class="btn sub" href="__MAIN_SITE_URL__/">本体サイトへ戻る</a>
       </div>
@@ -238,8 +239,16 @@ function loadJson(key, fallback) {
 function saveJson(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) {}
 }
-let historyList = loadJson("sjHistory", []);
-let bookmarks = loadJson("sjBookmarks", []);
+function sanitizeList(value) {
+  // 旧形式・破損した保存データで初期化ごと落ちないようにする。
+  if (!Array.isArray(value)) return [];
+  return value.filter((x) => x && typeof x.url === "string" && x.url)
+    .map((x) => ({ url: x.url,
+                   title: typeof x.title === "string" && x.title ? x.title : x.url,
+                   ts: typeof x.ts === "number" ? x.ts : 0 }));
+}
+let historyList = sanitizeList(loadJson("sjHistory", []));
+let bookmarks = sanitizeList(loadJson("sjBookmarks", []));
 function pushHistory(url, title) {
   if (!url) return;
   historyList = historyList.filter((h) => h.url !== url);
@@ -287,7 +296,7 @@ $("searchSel").addEventListener("change", (e) => {
 function normalizeUrl(raw) {
   const text = (raw || "").trim();
   if (!text) return null;
-  if (/^https?:\/\//i.test(text)) return text;
+  if (/^https?:\/\//i.test(text)) return text.replace(/ /g, "%20");
   if (text.startsWith("//")) return "https:" + text;
   if (/^[^\s]+\.[^\s]+$/.test(text)) return "https://" + text;
   return SEARCH_ENGINES[searchEngine] + encodeURIComponent(text);
@@ -370,6 +379,11 @@ function closeTab(id) {
   if (!tabs.length) { newTab(); return; }
   if (activeTabId === id) activeTabId = tabs[Math.max(0, idx - 1)].id;
   showActive(); saveTabs();
+  const now = activeTab();
+  if (now && now.pendingRestore && ready) {
+    now.pendingRestore = false;
+    navigate(now.url);
+  }
 }
 function attachFrame(tab) {
   const plugins = [];
@@ -452,10 +466,12 @@ function onFrameLoad(tab) {
   } catch (e) { /* 取得できない場合はそのまま表示 */ }
 }
 $("errRetryBtn").addEventListener("click", () => {
+  if (!ready) { location.reload(); return; }
   const tab = activeTab();
   hideError();
   if (tab && tab.url) navigate(tab.url);
 });
+$("errCloseBtn").addEventListener("click", hideError);
 
 /* ── ツールバー ─────────────────────────────────────────────── */
 $("urlForm").addEventListener("submit", (e) => {
@@ -610,10 +626,14 @@ function fetchUsage() {
     .then((d) => {
       if (!d || !d.ok) return;
       const usedMb = (d.used_bytes / 1048576).toFixed(1);
-      const limitMb = Math.round(d.limit_bytes / 1048576);
-      $("usageInfo").textContent =
-        "今月の転送量: 約" + usedMb + " MB / 上限 " + limitMb +
-        " MB（上限に達すると今月は開けなくなります）";
+      if (d.limit_bytes > 0) {
+        const limitMb = Math.round(d.limit_bytes / 1048576);
+        $("usageInfo").textContent =
+          "今月の転送量: 約" + usedMb + " MB / 上限 " + limitMb +
+          " MB（上限に達すると今月は開けなくなります）";
+      } else {
+        $("usageInfo").textContent = "今月の転送量: 約" + usedMb + " MB";
+      }
     })
     .catch(() => {});
 }
@@ -680,7 +700,8 @@ function restoreTabs() {
     tab.home = false;
     tab.pendingRestore = true;
   }
-  const idx = Math.min(Math.max(0, saved.active || 0), tabs.length - 1);
+  const savedActive = Number.isInteger(saved.active) ? saved.active : 0;
+  const idx = Math.min(Math.max(0, savedActive), tabs.length - 1);
   activeTabId = tabs[idx].id;
   showActive();
   saveTabs(); // 復元途中のnewTabで空保存された分を書き戻す
@@ -723,12 +744,16 @@ async function init() {
     }
   });
 
-  await loadScript("/static/vendor/scramjet/scramjet.js");
-  await loadScript("/static/vendor/controller/controller.api.js");
-  await loadScript("/static/vendor/utils/scramjet-utils.js");
+  await withTimeout(loadScript("/static/vendor/scramjet/scramjet.js"),
+                    20000, "Scramjet読み込み");
+  await withTimeout(loadScript("/static/vendor/controller/controller.api.js"),
+                    20000, "コントローラー読み込み");
+  await withTimeout(loadScript("/static/vendor/utils/scramjet-utils.js"),
+                    20000, "ユーティリティ読み込み");
 
   // 学校iPad環境ではWebSocketが使えないため、HTTPのみのBare方式を使う。
-  const mod = await import("/static/vendor/bare/index.mjs");
+  const mod = await withTimeout(import("/static/vendor/bare/index.mjs"),
+                                20000, "Bare読み込み");
   const transport = new mod.default(location.origin + "/bare/");
   controller = new window.$scramjetController.Controller({
     serviceworker,

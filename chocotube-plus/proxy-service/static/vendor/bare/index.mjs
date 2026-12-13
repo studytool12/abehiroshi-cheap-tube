@@ -356,11 +356,19 @@ function splitHeaders(headers) {
         const value = headers.get("x-bare-headers");
         if (value.length > MAX_HEADER_VALUE) {
             output.delete("x-bare-headers");
+            // abehiroshi-cheap patch: a chunk ending in space/tab loses
+            // that trailing whitespace in HTTP header handling and
+            // corrupts the JSON, so move the boundary back a little.
             let split = 0;
-            for (let i = 0; i < value.length; i += MAX_HEADER_VALUE) {
-                const part = value.slice(i, i + MAX_HEADER_VALUE);
-                const id = split++;
-                output.set(`x-bare-headers-${id}`, `;${part}`);
+            let pos = 0;
+            while (pos < value.length) {
+                let end = Math.min(pos + MAX_HEADER_VALUE, value.length);
+                while (end > pos + 1 && end < value.length &&
+                       (value[end - 1] === " " || value[end - 1] === "\t")) {
+                    end--;
+                }
+                output.set(`x-bare-headers-${split++}`, `;${value.slice(pos, end)}`);
+                pos = end;
             }
         }
     }

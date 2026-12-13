@@ -20,7 +20,7 @@ services:
       - key: BARE_BANDWIDTH_KBPS
         value: "1024"
       - key: BARE_CONCURRENCY
-        value: "32"
+        value: "128"
       - key: BARE_MAX_RESPONSE_MB
         value: "100"
       - key: BARE_MONTHLY_MAX_MB

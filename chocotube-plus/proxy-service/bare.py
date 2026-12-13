@@ -200,13 +200,23 @@ def _join_split_headers(headers) -> dict[str, str]:
 
 
 def _split_response_headers(headers: dict[str, str]) -> dict[str, str]:
-    """X-Bare-Headers が長すぎる場合は仕様通り分割する。"""
+    """X-Bare-Headers が長すぎる場合は仕様通り分割する。
+
+    分割境界が空白・タブの直後だと、ヘッダー値末尾の空白が
+    HTTP層で削られてJSONが壊れるため、境界を少し手前にずらす。"""
     value = headers.get("x-bare-headers", "")
     if len(value) <= MAX_HEADER_VALUE:
         return headers
     out = {k: v for k, v in headers.items() if k != "x-bare-headers"}
-    for i in range(0, len(value), MAX_HEADER_VALUE):
-        out[f"x-bare-headers-{i // MAX_HEADER_VALUE}"] = ";" + value[i:i + MAX_HEADER_VALUE]
+    pos = 0
+    index = 0
+    while pos < len(value):
+        end = min(pos + MAX_HEADER_VALUE, len(value))
+        while end > pos + 1 and end < len(value) and value[end - 1] in " \t":
+            end -= 1
+        out[f"x-bare-headers-{index}"] = ";" + value[pos:end]
+        pos = end
+        index += 1
     return out
 
 
@@ -308,6 +318,11 @@ class _Upstream:
             if status == 101:
                 raise BareError(502, "UPSTREAM_INVALID",
                                 "WebSocketアップグレードは対応していません。")
+            if not 200 <= status <= 599:
+                # ブラウザのResponseが受け付けないステータスをそのまま
+                # 渡すと、クライアント側で例外になって全体が落ちる。
+                raise BareError(502, "UPSTREAM_INVALID",
+                                "宛先の応答ステータスが不正です。")
             return status, status_text, headers
 
     async def body_chunks(self, method: str, status: int,
@@ -546,6 +561,13 @@ async def _handle(request: Request):
     for name, value in resp_headers:
         if name.lower() in _HOP_BY_HOP and name.lower() != "content-length":
             continue
+        if not _valid_header(name, value):
+            # 不正な名前・値のヘッダーを渡すと、クライアント側の
+            # Headers生成で例外になり応答全体が表示できなくなる。
+            continue
+        if name.lower() in ("content-length", "content-type") \
+                and canonical.get(name.lower()) in headers_obj:
+            continue  # 重複すると値が結合されて不正になるため先頭だけ残す
         key = canonical.setdefault(name.lower(), name)
         if key in headers_obj:
             existing = headers_obj[key]
