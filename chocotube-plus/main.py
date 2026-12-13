@@ -450,9 +450,15 @@ class StaticCacheMiddleware(BaseHTTPMiddleware):
                 response.headers["Cache-Control"] = "no-store"
             return response
         if path.startswith("/static/"):
-            # URLにコンテンツハッシュ（?v=）が付くため長期キャッシュ可。
-            # 再取得を減らして Render の外向き帯域を節約する。
-            response.headers["Cache-Control"] = "public, max-age=2592000, immutable"
+            if "v=" in request.url.query:
+                # URLにバージョン（?v=）が付くものだけ長期キャッシュ可。
+                # 再取得を減らして Render の外向き帯域を節約する。
+                response.headers["Cache-Control"] = "public, max-age=2592000, immutable"
+            else:
+                # ?v= 無し（manifest.json・icon等）まで immutable にすると
+                # 更新しても30日間古いままになるため、再検証させる
+                # （ETag一致時は304で本文なし＝帯域はほぼ使わない）。
+                response.headers["Cache-Control"] = "public, no-cache"
         elif path.startswith("/photo/"):
             response.headers["Cache-Control"] = "public, max-age=86400"
         return response

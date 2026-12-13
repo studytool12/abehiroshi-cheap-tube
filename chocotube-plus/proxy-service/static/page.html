@@ -88,7 +88,7 @@
     background:var(--panel); border-bottom:1px solid var(--border); scrollbar-width:none; }
   #bookmarkBar::-webkit-scrollbar { display:none; }
   #bookmarkBar:empty { display:none; }
-  .bmChip { flex:none; min-height:36px; padding:5px 12px; border-radius:999px; font-size:14px;
+  .bmChip { flex:none; min-height:44px; padding:5px 12px; border-radius:999px; font-size:14px;
     border:1px solid var(--border); background:var(--panel2); color:var(--text);
     max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #frameWrap { flex:1; min-height:0; position:relative; }
@@ -114,9 +114,9 @@
   .histItem .host { display:block; font-size:12px; color:var(--muted);
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #errorOverlay { position:absolute; inset:0; display:none; align-items:center;
-    justify-content:center; background:var(--bg); padding:16px; }
+    justify-content:center; background:var(--bg); padding:16px; overflow-y:auto; }
   #errorOverlay.show { display:flex; }
-  .errCard { max-width:480px; padding:28px; background:var(--panel);
+  .errCard { margin:auto; max-width:480px; padding:28px; background:var(--panel);
     border:1px solid var(--border); border-radius:16px; line-height:1.8; }
   .errCard h2 { font-size:18px; margin:0 0 10px; }
   .errCard p { color:var(--muted); margin:0 0 14px; }
@@ -141,7 +141,7 @@
   .panelItem .host { display:block; font-size:12px; color:var(--muted);
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .panelItem .del { flex:none; border:0; background:transparent; color:var(--muted);
-    font-size:15px; padding:6px; }
+    font-size:15px; padding:6px; min-width:44px; min-height:44px; }
   @media (pointer:coarse) {
     /* 16px未満のselectはiPad Safariでフォーカス時に自動ズームする */
     #themeSel, #searchSel { font-size:16px; }
@@ -168,18 +168,20 @@
     <button class="navBtn" id="homeBtn" title="ホーム" aria-label="ホーム">⌂</button>
     <form id="urlForm">
       <input id="urlInput" type="text" placeholder="URLまたは検索ワードを入力"
-             autocomplete="off" autocapitalize="off" spellcheck="false">
+             autocomplete="off" autocapitalize="off" autocorrect="off"
+             spellcheck="false" maxlength="2048" enterkeyhint="go"
+             aria-label="URLまたは検索ワード">
       <button id="goBtn" type="submit">開く</button>
     </form>
     <button id="starBtn" title="ブックマーク" aria-label="ブックマーク">☆</button>
     <button class="toolBtn" id="historyBtn">履歴</button>
     <button class="toolBtn" id="bookmarkBtn">ブックマーク</button>
-    <select id="searchSel" title="検索エンジン">
+    <select id="searchSel" title="検索エンジン" aria-label="検索エンジン">
       <option value="ddg">DuckDuckGo</option>
       <option value="google">Google</option>
       <option value="bing">Bing</option>
     </select>
-    <select id="themeSel" title="テーマ">
+    <select id="themeSel" title="テーマ" aria-label="テーマ">
       <option value="pro">Pro</option>
       <option value="midnight">Midnight</option>
       <option value="graphite">Graphite</option>
@@ -261,7 +263,9 @@ function saveJson(key, value) {
 function sanitizeList(value) {
   // 旧形式・破損した保存データで初期化ごと落ちないようにする。
   if (!Array.isArray(value)) return [];
-  return value.filter((x) => x && typeof x.url === "string" && x.url)
+  const seen = new Set();
+  return value.filter((x) => x && typeof x.url === "string" && x.url &&
+                             !seen.has(x.url) && seen.add(x.url))
     .map((x) => ({ url: x.url,
                    title: typeof x.title === "string" && x.title ? x.title : x.url,
                    ts: typeof x.ts === "number" ? x.ts : 0 }));
@@ -316,7 +320,15 @@ function normalizeUrl(raw) {
   const text = (raw || "").trim();
   if (!text) return null;
   let candidate = null;
+  const hostPart = text.split(/[/?#]/)[0];
   if (/^https?:\/\//i.test(text)) candidate = text;
+  else if (/^localhost(:\d+)?([/?#]|$)/i.test(text)) candidate = "http://" + text;
+  else if (hostPart.includes("@")) candidate = null; // メールアドレス等は検索へ
+  else if (/^[\d.]+$/.test(hostPart) &&
+           !(/^\d{1,3}(\.\d{1,3}){3}$/.test(hostPart) &&
+             hostPart.split(".").every((o) => Number(o) <= 255))) {
+    candidate = null; // 「3.14」のような数値はIP化せず検索へ
+  }
   else if (text.startsWith("//")) candidate = "https:" + text;
   else if (/^[^\s]+\.[^\s]*$/.test(text.split(/[/?#]/)[0]) &&
            !/\s/.test(text.split(/[/?#]/)[0])) {
@@ -337,6 +349,7 @@ function hostOf(url) { try { return new URL(url).host; } catch (e) { return url;
 function activeTab() { return tabs.find((t) => t.id === activeTabId) || null; }
 function renderTabs() {
   const bar = $("tabBar");
+  const scrollLeft = bar.scrollLeft;
   bar.innerHTML = "";
   for (const tab of tabs) {
     const el = document.createElement("div");
@@ -350,20 +363,31 @@ function renderTabs() {
     close.setAttribute("aria-label", "タブを閉じる");
     close.addEventListener("click", (e) => { e.stopPropagation(); closeTab(tab.id); });
     el.append(title, close);
+    el.tabIndex = 0;
+    el.setAttribute("role", "tab");
     el.addEventListener("click", () => switchTab(tab.id));
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); switchTab(tab.id); }
+    });
     bar.appendChild(el);
   }
   const add = document.createElement("button");
-  add.id = "newTabBtn"; add.textContent = "+"; add.title = "新しいタブ (Ctrl+T)";
+  add.id = "newTabBtn"; add.textContent = "+"; add.title = "新しいタブ";
   add.addEventListener("click", () => newTab());
   bar.appendChild(add);
+  bar.scrollLeft = scrollLeft;
+  const activeEl = bar.querySelector(".tab.active");
+  if (activeEl) activeEl.scrollIntoView({ inline: "nearest", block: "nearest" });
 }
 function showActive() {
   const tab = activeTab();
   for (const t of tabs) t.el.classList.toggle("active", t.id === activeTabId);
   $("home").style.display = (!tab || tab.home) ? "" : "none";
-  if (tab && !tab.home) urlInput.value = tab.url || "";
-  if (tab && tab.home) urlInput.value = "";
+  if (document.activeElement !== urlInput) {
+    if (tab && !tab.home) urlInput.value = tab.url || "";
+    if (tab && tab.home) urlInput.value = "";
+  }
+  setLoading(!!(tab && tab.loading && !tab.home));
   updateStar();
   renderTabs();
 }
@@ -423,7 +447,10 @@ function attachFrame(tab) {
       plugins.push(new window.$scramjetUtils.UrlWatcherPlugin((url) => {
         if (!url) return;
         tab.url = url; tab.home = false;
-        if (tab.id === activeTabId) { urlInput.value = url; updateStar(); }
+        if (tab.id === activeTabId) {
+          if (document.activeElement !== urlInput) urlInput.value = url;
+          updateStar(); showActive();
+        }
         pushHistory(url, tab.title); saveTabs();
       }));
     }
@@ -444,12 +471,14 @@ function navigate(raw) {
   const tab = activeTab();
   if (!url || !tab) return;
   if (!ready || !tab.frame) {
-    pendingNav = raw;
+    pendingNav = { tabId: tab.id, raw };
     setStatus("準備中です。完了したら自動で開きます");
     return;
   }
   hideError();
+  $("panel").classList.remove("show");
   tab.pendingRestore = false;
+  tab.loading = true;
   tab.home = false; tab.url = url; tab.title = hostOf(url);
   saveTabs();
   urlInput.value = url;
@@ -457,6 +486,7 @@ function navigate(raw) {
   setStatus("読み込み中…"); setLoading(true);
   clearTimeout(tab.loadTimer);
   tab.loadTimer = setTimeout(() => {
+    tab.loading = false;
     if (tab.id === activeTabId) {
       setLoading(false);
       setStatus("時間がかかっています");
@@ -465,19 +495,37 @@ function navigate(raw) {
   try { tab.frame.go(url); }
   catch (e) {
     clearTimeout(tab.loadTimer);
+    tab.loading = false;
     showError("表示できませんでした",
       "ページを開く処理でエラーになりました。再読み込みするか、本体サイトから入り直してください。");
   }
 }
 function onFrameLoad(tab) {
+  // 中間「読み込み中…」ページでは完了扱いにしない（タイマーも張り直す）。
+  try {
+    const d0 = tab.el.contentDocument;
+    if (d0 && d0.title === "読み込み中… | Webプロキシ") {
+      tab.loading = true;
+      clearTimeout(tab.loadTimer);
+      tab.loadTimer = setTimeout(() => {
+        tab.loading = false;
+        if (tab.id === activeTabId) { setLoading(false); setStatus("時間がかかっています"); }
+      }, 30000);
+      if (tab.id === activeTabId) setLoading(true);
+      return;
+    }
+  } catch (e) { /* 判定できない場合は通常処理へ */ }
   clearTimeout(tab.loadTimer);
-  if (tab.home) return;
+  tab.loading = false;
+  if (tab.home) {
+    if (tab.id === activeTabId) setLoading(false);
+    return;
+  }
   if (tab.id === activeTabId) { setLoading(false); setStatus("表示中"); }
   // SWが拾えず生エラーが返った場合を検知して、日本語の案内に差し替える。
   try {
     const doc = tab.el.contentDocument;
     const text = doc && doc.body ? (doc.body.innerText || "").trim() : "";
-    if (doc && doc.title === "読み込み中… | Webプロキシ") return;
     if (doc && doc.contentType === "application/json" &&
         text.startsWith("{") && /detail|UNAUTHORIZED|NOT_FOUND/.test(text)) {
       if (tab.id !== activeTabId) return;
@@ -510,20 +558,31 @@ $("errCloseBtn").addEventListener("click", hideError);
 $("urlForm").addEventListener("submit", (e) => {
   e.preventDefault(); navigate(urlInput.value);
 });
-$("backNavBtn").addEventListener("click", () => {
-  const tab = activeTab(); if (tab && tab.frame) tab.frame.back();
-});
-$("fwdNavBtn").addEventListener("click", () => {
-  const tab = activeTab(); if (tab && tab.frame) tab.frame.forward();
-});
+function navHistory(dir) {
+  const tab = activeTab();
+  if (!tab || !tab.frame) return;
+  try { if (dir < 0) tab.frame.back(); else tab.frame.forward(); }
+  catch (e) { setStatus("移動できませんでした"); }
+}
+$("backNavBtn").addEventListener("click", () => navHistory(-1));
+$("fwdNavBtn").addEventListener("click", () => navHistory(1));
 $("reloadBtn").addEventListener("click", () => {
   const tab = activeTab();
   if (tab && tab.home && tab.url) { navigate(tab.url); return; }
-  if (tab && tab.frame && !tab.home) { setLoading(true); tab.frame.reload(); }
+  if (tab && tab.frame && !tab.home) {
+    tab.loading = true; setLoading(true); setStatus("読み込み中…");
+    try { tab.frame.reload(); }
+    catch (e) { tab.loading = false; setLoading(false); setStatus("再読み込みできませんでした"); }
+  }
 });
 $("homeBtn").addEventListener("click", () => {
   const tab = activeTab();
-  if (tab) { tab.home = true; tab.title = "新しいタブ"; showActive(); }
+  if (tab) {
+    tab.home = true; tab.title = "新しいタブ";
+    tab.loading = false; clearTimeout(tab.loadTimer);
+    setLoading(false); setStatus("ホーム");
+    showActive(); saveTabs();
+  }
 });
 function updateStar() {
   const tab = activeTab();
@@ -652,6 +711,8 @@ $("historyBtn").addEventListener("click", () => openPanel("history"));
 $("bookmarkBtn").addEventListener("click", () => openPanel("bookmarks"));
 $("panelCloseBtn").addEventListener("click", () => $("panel").classList.remove("show"));
 $("panelClearBtn").addEventListener("click", () => {
+  if (!confirm(panelMode === "history" ? "履歴をすべて消しますか？"
+                                        : "ブックマークをすべて消しますか？")) return;
   if (panelMode === "history") { historyList = []; saveJson("sjHistory", []); renderRecent(); }
   else { bookmarks = []; saveJson("sjBookmarks", []); renderBookmarkBar(); updateStar(); }
   renderPanel();
@@ -739,7 +800,8 @@ function restoreTabs() {
   for (const item of list) {
     const tab = newTab();
     tab.url = item.url;
-    tab.title = item.title || hostOf(item.url);
+    tab.title = (typeof item.title === "string" && item.title)
+      ? item.title : hostOf(item.url);
     tab.home = false;
     tab.pendingRestore = true;
   }
@@ -817,8 +879,15 @@ async function init() {
   if (initial) {
     try { history.replaceState(null, "", location.pathname); } catch (e) {}
   }
-  if (pendingNav) { const p = pendingNav; pendingNav = null; navigate(p); }
-  else if (initial) navigate(initial);
+  if (pendingNav) {
+    const p = pendingNav; pendingNav = null;
+    if (tabs.some((t) => t.id === p.tabId)) activeTabId = p.tabId;
+    navigate(p.raw);
+  } else if (initial) {
+    // 復元したタブを上書き消去しないよう、新規タブで開く。
+    if (tabs.some((t) => t.url)) newTab();
+    navigate(initial);
+  }
   else {
     const tab = activeTab();
     if (tab && tab.pendingRestore) {

@@ -21,6 +21,7 @@ WEB_PROXY_SERVICE_URL を差し替えるだけでよい。
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import os
 import time
@@ -108,7 +109,57 @@ def _auth_rate_ok(ip: str) -> bool:
 def _record_auth_failure(ip: str) -> None:
     _auth_failures.setdefault(ip, []).append(time.time())
     if len(_auth_failures) > 1000:
-        _auth_failures.clear()
+        # 全消しすると制限が一斉リセットされるため、期限切れだけ間引く。
+        now = time.time()
+        for key in [k for k, v in _auth_failures.items()
+                    if not v or now - v[-1] >= 600]:
+            del _auth_failures[key]
+
+
+_TRUSTED_PROXY_NETWORKS = [
+    ipaddress.ip_network(cidr) for cidr in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
+        "169.254.0.0/16", "100.64.0.0/10", "fc00::/7", "fe80::/10", "::1/128",
+    )
+]
+
+
+def _normalize_ip(raw: str) -> str:
+    try:
+        return str(ipaddress.ip_address((raw or "").strip()))
+    except ValueError:
+        return ""
+
+
+def _client_ip(request: Request) -> str:
+    """接続元IP。本体 v1.71 と同じ信頼境界で判定する。
+
+    Render 前段経由だと request.client は前段プロキシのIPになり、
+    全利用者で共有される。そのまま /auth の失敗制限キーにすると、
+    誰かの期限切れリンク連打で全員が429になって入場できなくなる。
+    前段経由のときだけ、偽装できない位置の転送ヘッダーを使う。"""
+    peer = _normalize_ip(request.client.host if request.client else "")
+    peer_is_proxy = bool(peer) and any(
+        ipaddress.ip_address(peer) in net for net in _TRUSTED_PROXY_NETWORKS)
+    if peer_is_proxy:
+        cf_ip = _normalize_ip(request.headers.get("cf-connecting-ip") or "")
+        if cf_ip:
+            return cf_ip
+        entries = [_normalize_ip(e) for e in
+                   (request.headers.get("x-forwarded-for") or "").split(",")]
+        entries = [e for e in entries if e]
+        if len(entries) >= 2:
+            return entries[-2]
+        if entries:
+            return entries[0]
+    return peer or "unknown"
+
+
+def _is_https(request: Request) -> bool:
+    # x-forwarded-proto は "https, http" のように複数値になることがある。
+    forwarded = (request.headers.get("x-forwarded-proto") or "")
+    proto = forwarded.split(",")[0].strip() or request.url.scheme
+    return proto == "https"
 
 
 @app.get("/session/keepalive")
@@ -133,7 +184,7 @@ async def session_keepalive(request: Request):
         orig_iat=orig)
     response = JSONResponse({"ok": True},
                             headers={"Cache-Control": "no-store"})
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    secure = _is_https(request)
     response.set_cookie(
         COOKIE_NAME, session,
         max_age=token_auth.SESSION_TTL_SECONDS,
@@ -202,7 +253,7 @@ def _clean_target_url(raw: str) -> str:
 
 @app.get("/auth")
 async def auth(request: Request, token: str = "", u: str = ""):
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = _client_ip(request)
     if not _auth_rate_ok(client_ip):
         return _error_page(429, "試行回数が多すぎます",
                            "しばらく待ってから、本体サイトから入り直してください。")
@@ -222,7 +273,7 @@ async def auth(request: Request, token: str = "", u: str = ""):
         from urllib.parse import quote
         dest = "/?u=" + quote(target, safe="")
     response = RedirectResponse(url=dest, status_code=302)
-    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    secure = _is_https(request)
     response.set_cookie(
         COOKIE_NAME, session,
         max_age=token_auth.SESSION_TTL_SECONDS,
@@ -368,7 +419,7 @@ background:#0d9488;color:#fff;text-decoration:none;font-weight:600}
 # 同じ案内ページを返す。再読み込みはGETになるため送信内容は戻らないが、
 # 真っ白・エラーJSONよりは入り直し導線がある分だけましになる。
 @app.api_route("/~/sj/{path:path}",
-               methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
+               methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
 async def scramjet_fallback(request: Request, path: str):
     if _session_payload(request.cookies) is None:
         return _error_page(

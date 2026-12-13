@@ -94,7 +94,11 @@ def _rate_limited(key: str, kind: str = "nav") -> bool:
                       if now - v[1] > _BROWSE_RATE_WINDOW_SECONDS]:
             del _browse_rate[stale]
         if len(_browse_rate) > 1000:
-            _browse_rate.clear()
+            # 全消しすると回数制限が一斉にリセットされてしまうため、
+            # 古いものから間引く。
+            for stale in sorted(_browse_rate,
+                                key=lambda k: _browse_rate[k][1])[:500]:
+                del _browse_rate[stale]
     # 全体上限（帯域保護）と利用者上限を分離する。
     for bucket, limit in (
         ("__global__", _BROWSE_GLOBAL_RATE_MAX.get(kind, _BROWSE_RATE_MAX)),
@@ -249,6 +253,18 @@ async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str
                 host = (parsed.hostname or "").lower()
                 if parsed.scheme not in ("http", "https") or not host:
                     raise _BrowseBlocked(current)
+                # リダイレクト先でも入口と同じ制限を掛ける。Location で
+                # 特権ポート（:22等）や認証情報付きURLへ飛ばされると、
+                # 入口チェックをすり抜けてしまう。
+                if parsed.username or parsed.password:
+                    raise _BrowseBlocked(current)
+                try:
+                    hop_port = parsed.port
+                except ValueError:
+                    raise _BrowseBlocked(current)
+                if hop_port is not None and hop_port < 1024 \
+                        and hop_port not in (80, 443):
+                    raise _BrowseBlocked(current)
                 if own_host and host == own_host.lower():
                     raise _BrowseBlocked(current)
                 addresses = await _resolve_safe(host)
@@ -358,7 +374,10 @@ def _rewrite_url(ref: str, base: str, kind: str) -> str:
     low = ref.lower()
     if low.startswith(("javascript:", "data:", "mailto:", "tel:", "blob:")):
         return ref
-    if ref.startswith("/browse/"):
+    if ref.startswith(("/browse/go?", "/browse/res?")):
+        # 既にプロキシ経由のURLだけ素通しする。取得先サイト自身の
+        # /browse/... パス（archive.org等）まで素通しすると、
+        # 本体側の別ページへ飛んで開けなくなる。
         return ref
     abs_url = urljoin(base, ref)
     parsed = urlparse(abs_url)
@@ -448,9 +467,11 @@ def _decode_text(body: bytes, content_type: str) -> str:
             charset = css_charset.group(1).decode("ascii", "ignore").lower()
     codec = _CHARSET_ALIASES.get(charset, charset or "utf-8")
     try:
-        return body.decode(codec)
+        text = body.decode(codec)
     except (LookupError, UnicodeDecodeError):
-        return body.decode("utf-8", errors="replace")
+        text = body.decode("utf-8", errors="replace")
+    # UTF-8 BOM が残ると先頭に文字化け（\ufeff）が出るため落とす。
+    return text.lstrip("\ufeff")
 
 
 class _BrowseRewriter(HTMLParser):
@@ -707,7 +728,7 @@ async def browse_go(request: Request, u: str = ""):
     headers = dict(_BROWSE_HEADERS)
     # Content-Type が無い/汎用でも中身がHTMLなら表示する
     # （ダウンロード扱いになって見れないサイト対策）。
-    head = body[:512].lstrip().lower()
+    head = body[:512].lstrip().lstrip(b"\xef\xbb\xbf").lstrip().lower()
     looks_html = head.startswith(
         (b"<!doctype html", b"<html", b"<head", b"<body", b"<title",
          b"<meta", b"<link", b"<style", b"<div", b"<table", b"<form",
@@ -759,6 +780,9 @@ async def browse_res(request: Request, u: str = ""):
         return JSONResponse({"ok": False, "error": "fetch_failed"}, status_code=502)
     if status >= 400:
         return JSONResponse({"ok": False, "error": "upstream_error", "status": status}, status_code=502)
+    if status < 200 or status in (204, 304) or 300 <= status < 400 or not body:
+        # 中身のない素材を200で返すと、壊れた画像等が無言で欠ける。
+        return JSONResponse({"ok": False, "error": "upstream_empty"}, status_code=502)
     # 素材URLを直接開かれた場合もスクリプトが本体オリジンで
     # 実行されないようCSPを付ける（素材としての読み込みには影響なし）。
     headers = dict(_BROWSE_HEADERS)
