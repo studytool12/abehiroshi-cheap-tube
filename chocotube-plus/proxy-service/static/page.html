@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ブラウザ | abehiroshi-cheap</title>
 <link rel="icon" href="/favicon.ico">
 <style>
@@ -30,64 +30,72 @@
   * { box-sizing: border-box; }
   html, body { margin:0; height:100%; background:var(--bg); color:var(--text);
     font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif; }
-  body { display:flex; flex-direction:column; }
+  body { display:flex; flex-direction:column;
+    padding-bottom:env(safe-area-inset-bottom); }
   button { font-family:inherit; cursor:pointer; }
-  #tabBar { display:flex; align-items:stretch; gap:4px; padding:6px 8px 0;
+  #tabBar { display:flex; align-items:stretch; gap:4px; min-height:48px;
+    padding:calc(6px + env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) 0 max(8px, env(safe-area-inset-left));
     background:var(--panel); overflow-x:auto; scrollbar-width:none; }
   #tabBar::-webkit-scrollbar { display:none; }
-  .tab { display:flex; align-items:center; gap:6px; max-width:200px; min-width:110px;
-    padding:7px 10px; border:1px solid var(--border); border-bottom:0;
+  .tab { display:flex; align-items:center; gap:6px; max-width:220px; min-width:120px;
+    flex:1 1 160px; padding:7px 10px; border:1px solid var(--border); border-bottom:0;
     border-radius:10px 10px 0 0; background:var(--panel2); color:var(--muted);
-    font-size:13px; white-space:nowrap; }
-  .tab.active { background:var(--bg); color:var(--text); }
+    font-size:14px; white-space:nowrap; cursor:pointer; }
+  .tab.active { background:var(--bg); color:var(--text);
+    box-shadow:inset 0 -3px 0 var(--accent); }
   .tab .tabTitle { flex:1; overflow:hidden; text-overflow:ellipsis; }
   .tab .tabClose { flex:none; border:0; background:transparent; color:inherit;
-    font-size:14px; line-height:1; padding:2px 4px; border-radius:6px; }
+    width:36px; height:36px; font-size:16px; line-height:1; padding:0; border-radius:8px; }
   .tab .tabClose:hover { background:rgba(255,255,255,.12); }
-  #newTabBtn { flex:none; align-self:center; width:30px; height:30px; border-radius:50%;
+  #newTabBtn { flex:none; align-self:center; width:44px; height:44px; border-radius:50%;
     border:1px solid var(--border); background:var(--panel2); color:var(--text);
     font-size:17px; line-height:1; }
-  #bar { display:flex; align-items:center; gap:6px; padding:8px 10px;
+  #bar { display:flex; align-items:center; gap:6px; min-height:56px;
+    padding:6px max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
     background:var(--panel); border-bottom:1px solid var(--border); flex-wrap:wrap; }
-  .navBtn { flex:none; width:36px; height:36px; border-radius:50%;
+  .navBtn { flex:none; width:44px; height:44px; border-radius:50%;
     border:1px solid var(--border); background:var(--panel2); color:var(--text);
     font-size:16px; line-height:1; }
   .navBtn:disabled { opacity:.35; cursor:default; }
-  #backBtn { flex:none; padding:8px 14px; border-radius:999px; background:var(--accent);
+  #backBtn { flex:none; display:inline-flex; align-items:center; min-height:44px;
+    padding:8px 14px; border-radius:999px; background:var(--accent);
     color:var(--accent-text); text-decoration:none; font-weight:600; font-size:14px;
     white-space:nowrap; }
   #urlForm { display:flex; flex:1 1 240px; gap:6px; min-width:0; }
-  #urlInput { flex:1; min-width:0; padding:9px 14px; border-radius:999px;
+  #urlInput { flex:1; min-width:0; min-height:44px; padding:9px 14px; border-radius:999px;
     border:1px solid var(--border); background:var(--input-bg); color:var(--text);
     font-size:16px; }
-  #goBtn { flex:none; padding:8px 16px; border-radius:999px; border:0;
+  #goBtn { flex:none; min-width:72px; min-height:44px; padding:8px 16px; border-radius:999px; border:0;
     background:var(--accent); color:var(--accent-text); font-weight:600; font-size:14px; }
-  #starBtn { flex:none; width:36px; height:36px; border-radius:50%;
+  #starBtn { flex:none; width:44px; height:44px; border-radius:50%;
     border:1px solid var(--border); background:var(--panel2); color:var(--muted);
     font-size:17px; line-height:1; }
   #starBtn.on { color:#f5c542; }
-  .toolBtn { flex:none; padding:8px 12px; border-radius:999px;
+  .toolBtn { flex:none; min-height:44px; padding:8px 12px; border-radius:999px;
     border:1px solid var(--border); background:var(--panel2); color:var(--text);
     font-size:13px; white-space:nowrap; }
-  #themeSel, #searchSel { flex:none; padding:8px; border-radius:999px; border:1px solid var(--border);
+  #themeSel, #searchSel { flex:none; min-height:44px; padding:8px; border-radius:999px; border:1px solid var(--border);
     background:var(--panel2); color:var(--text); font-size:13px; }
   #status { flex:none; font-size:13px; color:var(--muted); white-space:nowrap; }
-  #loadBar { height:3px; background:transparent; overflow:hidden; }
+  #loadBar { height:2px; flex:none; background:transparent; overflow:hidden; }
   #loadBar.active { background:var(--panel2); }
   #loadBar.active::after { content:""; display:block; height:100%; width:40%;
     background:var(--accent); animation:slide 1.1s ease-in-out infinite; }
   @keyframes slide { 0%{transform:translateX(-100%)} 100%{transform:translateX(350%)} }
-  #bookmarkBar { display:flex; gap:6px; padding:6px 10px; overflow-x:auto;
+  #bookmarkBar { display:flex; align-items:center; gap:6px; min-height:44px;
+    padding:4px max(10px, env(safe-area-inset-right)) 4px max(10px, env(safe-area-inset-left));
+    overflow-x:auto;
     background:var(--panel); border-bottom:1px solid var(--border); scrollbar-width:none; }
   #bookmarkBar::-webkit-scrollbar { display:none; }
   #bookmarkBar:empty { display:none; }
-  .bmChip { flex:none; padding:5px 12px; border-radius:999px; font-size:13px;
+  .bmChip { flex:none; min-height:36px; padding:5px 12px; border-radius:999px; font-size:14px;
     border:1px solid var(--border); background:var(--panel2); color:var(--text);
     max-width:220px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   #frameWrap { flex:1; min-height:0; position:relative; }
   .frame { width:100%; height:100%; border:0; background:#fff; display:none; }
   .frame.active { display:block; }
-  #home { position:absolute; inset:0; overflow-y:auto; padding:28px 20px 60px; }
+  #home { position:absolute; inset:0; overflow-y:auto;
+    padding:28px 20px calc(60px + env(safe-area-inset-bottom)); }
   #homeInner { max-width:720px; margin:0 auto; }
   #home h1 { font-size:22px; margin:0 0 6px; }
   #home p { color:var(--muted); line-height:1.8; }
@@ -112,7 +120,8 @@
     border:1px solid var(--border); border-radius:16px; line-height:1.8; }
   .errCard h2 { font-size:18px; margin:0 0 10px; }
   .errCard p { color:var(--muted); margin:0 0 14px; }
-  .errCard .btn { display:inline-block; margin:0 8px 8px 0; padding:10px 18px;
+  .errCard .btn { display:inline-flex; align-items:center; min-height:48px;
+    margin:0 8px 8px 0; padding:10px 18px;
     border-radius:999px; border:0; background:var(--accent); color:var(--accent-text);
     font-weight:600; font-size:14px; text-decoration:none; }
   .errCard .btn.sub { background:transparent; border:1px solid var(--border);
@@ -141,6 +150,11 @@
     #status { display:none; }
     #backBtn { padding:8px 10px; font-size:13px; }
     .toolBtn { padding:8px 9px; }
+  }
+  @media (orientation:portrait) and (max-width:900px) {
+    /* iPad縦向き: ブックマークは1段の横スクロールに畳み、画面を圧迫しない */
+    #bookmarkBar { flex-wrap:nowrap; }
+    .tab { min-width:120px; }
   }
 </style>
 </head>

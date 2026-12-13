@@ -5,8 +5,7 @@
 <style>
   /* ホームは「ロゴ＋検索」を中心にした開始ページ。
      動画グリッドとトレンドは置かず、検索とショートカットに絞る。 */
-  .home-main { padding-top: 6vh; }
-  .home-hero { padding-bottom: 2.2rem; }
+  .home-main { padding-top: 0; }
   .home-features {
     display: flex;
     flex-wrap: wrap;
@@ -20,34 +19,76 @@
     display: flex;
     align-items: center;
     gap: 0.55rem;
+    min-height: 44px;
     padding: 0.55rem 0.95rem;
-    border-radius: 0;
+    border-radius: var(--radius-card);
     background: var(--card-bg);
     border: 1px solid var(--border);
     color: var(--muted);
-    font-size: 0.8rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
     font-weight: 600;
   }
   .home-feature svg { color: var(--accent-bright); flex-shrink: 0; }
   .home-feature strong { color: var(--text); font-weight: 700; }
   /* お知らせバナー（v1.26・owner が設定） */
   .announcement-banner {
-    max-width: 900px;
-    margin: 0.9rem auto 0;
-    padding: 0.6rem 1rem;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    max-width: 960px;
+    margin: 16px auto 0;
+    padding: 8px 8px 8px 16px;
     background: var(--card-bg);
     border: 1px solid var(--border);
-    border-left: 4px solid #0e7490;
+    border-left: 4px solid var(--accent);
+    border-radius: var(--radius-card);
     color: var(--text);
-    font-size: 0.85rem;
+    font-size: 0.875rem;
     line-height: 1.5;
-    text-align: center;
   }
+  .announcement-text { flex: 1; min-width: 0; text-align: center; overflow-wrap: break-word; }
+  .announcement-close {
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    border-radius: var(--radius-pill);
+    color: var(--muted);
+    font-size: 1.1rem;
+    font-family: inherit;
+    cursor: pointer;
+  }
+  .announcement-close:hover { color: var(--text); background: var(--surface2); }
   /* URLから開く（v1.39・VIP専用）。VIP/owner のときだけ JS で表示する */
-  .vip-url-box { max-width: 640px; margin: 0.7rem auto 0; }
+  .vip-url-box { width: 100%; max-width: 680px; margin: 16px auto 0; text-align: left; }
+  .vip-url-label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 8px 16px;
+    color: var(--muted);
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+  .vip-url-label svg { color: var(--accent-bright); flex-shrink: 0; }
+  .vip-badge {
+    padding: 2px 10px;
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-pill);
+    color: var(--accent-bright);
+    font-size: 0.75rem;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+  }
   .vip-url-form {
     display: flex;
     align-items: center;
+    min-height: 56px;
     gap: 0.5rem;
     background: var(--surface);
     border: 1px dashed var(--accent);
@@ -61,16 +102,20 @@
     outline: none;
     background: transparent;
     color: var(--text);
-    font-size: 0.9rem;
+    font-size: 1rem;
     font-family: inherit;
+    min-height: 48px;
     padding: 0.5rem 0.2rem;
   }
   .vip-url-input::placeholder { color: var(--muted); }
   .vip-url-btn {
     flex-shrink: 0;
+    min-width: 88px;
+    min-height: 48px;
     padding: 0.45rem 1.1rem;
     background: var(--accent);
-    color: #fff;
+    color: var(--on-accent);
+    font-weight: 700;
     border: none;
     border-radius: 999px;
     font-size: 0.85rem;
@@ -78,22 +123,46 @@
     cursor: pointer;
   }
   .vip-url-btn:hover { background: var(--accent-bright); }
-  .vip-url-error { margin-top: 0.4rem; font-size: 0.82rem; color: #b00020; text-align: center; }
-  /* ショートカットカードの文字が単語途中で折り返さないようにする
-     （global.css 側の定義への上書き。溢れる場合は省略記号で切る） */
+  .vip-url-error { margin-top: 8px; font-size: 0.875rem; line-height: 1.5; color: #f87171; text-align: center; }
+  /* カード説明は省略記号で切らず、最大2行まで折り返す（v1.70） */
   .shortcut-label, .shortcut-sub {
     box-sizing: border-box;
     max-width: 100%;
-    white-space: nowrap;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
+  .all-features-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 200px;
+    min-height: 48px;
+    margin: 16px auto 0;
+    padding: 12px 24px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    color: var(--text);
+    font-size: 0.95rem;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    transition: border-color .15s ease, background .15s ease, transform .15s ease;
+  }
+  .all-features-btn:hover { border-color: var(--accent); background: var(--surface2); }
+  .all-features-btn:active { transform: scale(0.98); }
 </style>
 {% endblock %}
 {% block content %}
 <main class="home-main">
   {% if announcement and announcement.enabled and announcement.text %}
-  <div class="announcement-banner" role="status">{{ announcement.text }}</div>
+  <div class="announcement-banner" role="status" id="announcementBanner">
+    <span class="announcement-text">{{ announcement.text }}</span>
+    <button type="button" class="announcement-close" id="announcementClose" aria-label="お知らせを閉じる">×</button>
+  </div>
   {% endif %}
   <section class="home-hero">
     <div class="home-hero-logo">
@@ -111,8 +180,13 @@
     </div>
     <!-- v1.39 VIP特典：YouTube の URL を貼ってそのまま開く（VIP/owner だけ表示） -->
     <div class="vip-url-box" id="vipUrlBox" hidden>
+      <div class="vip-url-label">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+        <span class="vip-badge">VIP</span>
+        <span>YouTubeのURLを貼って開く</span>
+      </div>
       <form class="vip-url-form" id="vipUrlForm">
-        <input type="text" id="vipUrlInput" class="vip-url-input" placeholder="YouTube の URL を貼って開く（VIP専用）" autocomplete="off" />
+        <input type="text" id="vipUrlInput" class="vip-url-input" placeholder="YouTubeのURLを貼る" aria-label="VIP専用：YouTubeのURL" autocomplete="off" />
         <button type="submit" class="vip-url-btn">開く</button>
       </form>
       <div class="vip-url-error" id="vipUrlError" hidden></div>
@@ -143,7 +217,7 @@
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg>
         </div>
         <span class="shortcut-label">ツール</span>
-        <span class="shortcut-sub" title="各種YouTube&Gameツール">各種YouTube&Gameツール</span>
+        <span class="shortcut-sub">YouTube・ゲームの道具</span>
       </a>
       <a href="/chat" class="shortcut-card sc-chat">
         <div class="sc-deco"></div>
@@ -151,8 +225,16 @@
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
         </div>
         <span class="shortcut-label">チャット</span>
-        <span class="shortcut-sub">チャット</span>
+        <span class="shortcut-sub">みんなと話す</span>
       </a>
+      <button type="button" class="shortcut-card sc-blank" id="blankOpenBtn" style="font-family:inherit;cursor:pointer;">
+        <div class="sc-deco"></div>
+        <div class="shortcut-icon-wrap">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7c2 0 3.6.6 5 1.5M22 12s-3.5 7-10 7c-2 0-3.6-.6-5-1.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>
+        </div>
+        <span class="shortcut-label">about:blankで開く</span>
+        <span class="shortcut-sub">履歴に残さない</span>
+      </button>
       <a href="/settings" class="shortcut-card sc-settings">
         <div class="sc-deco"></div>
         <div class="shortcut-icon-wrap">
@@ -161,7 +243,7 @@
         <span class="shortcut-label">設定</span>
         <span class="shortcut-sub">アプリの設定</span>
       </a>
-      <a href="/about" class="shortcut-card sc-about">
+      <a href="/about" class="shortcut-card sc-about shortcut-secondary" hidden>
         <div class="sc-deco"></div>
         <div class="shortcut-icon-wrap">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
@@ -169,7 +251,7 @@
         <span class="shortcut-label">概要</span>
         <span class="shortcut-sub">このサイトについて</span>
       </a>
-      <a href="/links" class="shortcut-card sc-links">
+      <a href="/links" class="shortcut-card sc-links shortcut-secondary" hidden>
         <div class="sc-deco"></div>
         <div class="shortcut-icon-wrap">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
@@ -177,17 +259,25 @@
         <span class="shortcut-label">配布リンク</span>
         <span class="shortcut-sub">リンク集</span>
       </a>
-      <button type="button" class="shortcut-card sc-blank" id="blankOpenBtn" style="text-align:left;font-family:inherit;cursor:pointer;background:none;">
-        <div class="sc-deco"></div>
-        <div class="shortcut-icon-wrap">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7c2 0 3.6.6 5 1.5M22 12s-3.5 7-10 7c-2 0-3.6-.6-5-1.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>
-        </div>
-        <span class="shortcut-label">about:blankで開く</span>
-        <span class="shortcut-sub">履歴に残さない</span>
-      </button>
     </div>
+    <button type="button" class="all-features-btn" id="allFeaturesBtn" aria-expanded="false">すべての機能を表示</button>
+    <noscript><style>.shortcut-secondary[hidden]{display:flex!important}#allFeaturesBtn{display:none}</style></noscript>
   </section>
   <script>
+  (function() {
+    var btn = document.getElementById('allFeaturesBtn');
+    if (btn) btn.addEventListener('click', function() {
+      var open = btn.getAttribute('aria-expanded') !== 'true';
+      document.querySelectorAll('.shortcut-secondary').forEach(function(el) { el.hidden = !open; });
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      btn.textContent = open ? 'すべての機能を閉じる' : 'すべての機能を表示';
+    });
+    var close = document.getElementById('announcementClose');
+    if (close) close.addEventListener('click', function() {
+      var banner = document.getElementById('announcementBanner');
+      if (banner) banner.hidden = true;
+    });
+  })();
   document.getElementById('blankOpenBtn').addEventListener('click', function() {
     var w = window.open('about:blank', '_blank');
     if (!w) { alert('ポップアップがブロックされました。ブラウザの設定で許可してください'); return; }

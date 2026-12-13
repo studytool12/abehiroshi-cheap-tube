@@ -60,8 +60,11 @@
   border: none;
   color: var(--muted);
   cursor: pointer;
-  padding: 0.3rem;
-  border-radius: 0;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  border-radius: var(--radius-control);
   display: flex;
   align-items: center;
 }
@@ -143,7 +146,11 @@
   background: none;
   border: none;
   cursor: pointer;
-  padding: 0.45rem 0.5rem;
+  width: 44px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border-radius: var(--radius-control);
   display: flex;
   flex-direction: column;
@@ -184,10 +191,10 @@ header::after {
 .header-inner {
   max-width: 1400px;
   margin: 0 auto;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem max(1rem, env(safe-area-inset-right)) 0.5rem max(1rem, env(safe-area-inset-left));
   display: flex;
   align-items: center;
-  gap: 1rem;
+  gap: 0.5rem;
 }
 
 /* ===== LOGO ===== */
@@ -282,18 +289,22 @@ header::after {
 
 .search-input {
   flex: 1;
+  min-width: 0;
+  min-height: 44px;
   padding: 0.55rem 0.8rem;
   background: transparent;
   color: var(--text);
   border: none;
   outline: none;
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-family: inherit;
 }
 
 .search-input::placeholder { color: var(--muted); }
 
 .search-btn {
+  min-width: 44px;
+  min-height: 44px;
   padding: 0 1.1rem;
   background: var(--accent);
   border: none;
@@ -308,9 +319,9 @@ header::after {
 
 /* ===== HOME HERO ===== */
 .home-main {
-  max-width: 1400px;
+  max-width: 1120px;
   margin: 0 auto;
-  padding: 0 1rem 3rem;
+  padding: 0 1rem calc(3rem + env(safe-area-inset-bottom));
 }
 
 .home-hero {
@@ -318,7 +329,7 @@ header::after {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 2.5rem 1rem 1.5rem;
+  padding: 24px 1rem 32px;
   text-align: center;
 }
 
@@ -337,18 +348,20 @@ header::after {
 .home-hero-sub {
   color: var(--muted);
   font-size: 0.95rem;
-  margin-bottom: 1.5rem;
+  line-height: 1.5;
+  margin-bottom: 24px;
 }
 
 .home-hero-search-wrap {
   width: 100%;
-  max-width: 640px;
+  max-width: 680px;
   position: relative;
 }
 
 .home-search-form {
   display: flex;
   align-items: center;
+  min-height: 56px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
@@ -371,6 +384,8 @@ header::after {
 
 .home-search-input {
   flex: 1;
+  min-width: 0;
+  min-height: 54px;
   padding: 0.7rem 0.4rem;
   background: transparent;
   color: var(--text);
@@ -383,12 +398,15 @@ header::after {
 .home-search-input::placeholder { color: var(--muted); }
 
 .home-search-btn {
+  min-width: 96px;
+  min-height: 48px;
   padding: 0.55rem 1.3rem;
   background: var(--accent);
   border: none;
   border-radius: var(--radius-pill);
   color: var(--on-accent);
-  font-size: 0.9rem;
+  font-size: 0.95rem;
+  font-weight: 700;
   cursor: pointer;
   flex-shrink: 0;
   margin: 3px 0;
@@ -513,24 +531,26 @@ header::after {
 .recommend-empty-btn:hover { background: var(--accent-bright); }
 
 @media (max-width: 600px) {
-  .home-hero { padding: 1.8rem 0.5rem 1.2rem; }
+  .home-hero { padding: 24px 0.5rem 32px; }
   .home-hero-logo { font-size: 1.6rem; }
 }
 
 /* ===== FLOATING ACCESS COUNTER PANEL ===== */
+/* v1.70: アクセス数は控えめな横長チップにする（高さ52px目安） */
 .access-panel {
   position: fixed;
   top: 64px;
   right: 12px;
   z-index: 90;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
-  padding: 12px 14px;
+  min-height: 52px;
+  padding: 4px 10px 4px 4px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--radius-card-lg);
   opacity: 0;
   transform: translateY(-6px);
   pointer-events: none;
@@ -550,11 +570,9 @@ header::after {
 }
 
 .access-panel-close {
-  position: absolute;
-  top: 4px;
-  right: 5px;
-  width: 22px;
-  height: 22px;
+  flex: none;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -562,7 +580,7 @@ header::after {
   border: none;
   color: var(--muted);
   cursor: pointer;
-  border-radius: 0;
+  border-radius: var(--radius-pill);
   padding: 0;
 }
 
@@ -573,11 +591,12 @@ header::after {
 
 .access-panel-label {
   font-size: 0.62rem;
-  letter-spacing: 0.18em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
-  line-height: 1;
-  padding-top: 2px;
+  line-height: 1.35;
+  max-width: 48px;
+  text-align: center;
 }
 
 .access-panel-digits {
@@ -585,15 +604,15 @@ header::after {
   flex-direction: row;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
 }
 
 .apd-box {
-  width: 58px;
-  height: 80px;
+  width: 28px;
+  height: 36px;
   background: var(--surface2);
   border: 1px solid var(--border);
-  border-radius: 0;
+  border-radius: var(--radius-control);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -612,15 +631,16 @@ header::after {
 
 .apd-char {
   font-family: monospace;
-  font-size: 2.7rem;
+  font-size: 1.25rem;
   color: var(--text);
   line-height: 1;
 }
 
 @media (max-width: 480px) {
   .access-panel { right: 8px; top: 58px; }
-  .apd-box { width: 46px; height: 64px; }
-  .apd-char { font-size: 2.1rem; }
+  .access-panel-label { display: none; }
+  .apd-box { width: 24px; height: 34px; }
+  .apd-char { font-size: 1.1rem; }
 }
 
 /* ===== HOME SHORTCUTS ===== */
@@ -634,8 +654,9 @@ header::after {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 0.75rem;
-  max-width: 1200px;
+  gap: 16px;
+  width: 100%;
+  max-width: 760px;
 }
 
 .shortcut-card {
@@ -645,7 +666,7 @@ header::after {
   justify-content: center;
   width: 170px;
   min-height: 180px;
-  padding: 1.1rem 0.7rem;
+  padding: 20px 16px;
   border-radius: var(--radius-card-lg);
   text-decoration: none;
   position: relative;
@@ -659,8 +680,14 @@ header::after {
 
 .shortcut-card:hover {
   border-color: var(--accent);
+  background: var(--surface2);
   box-shadow: 0 6px 18px rgba(15, 23, 42, 0.10);
   transform: translateY(-2px);
+}
+.shortcut-card:active { transform: scale(0.98); }
+.shortcut-card:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .sc-deco {
@@ -686,30 +713,35 @@ header::after {
 }
 
 .shortcut-label {
-  font-size: 0.95rem;
+  font-size: 1rem;
+  line-height: 1.4;
+  text-align: center;
   font-weight: 700;
   color: var(--text);
 }
 
 .shortcut-sub {
-  font-size: 0.76rem;
+  font-size: 0.875rem;
   color: var(--muted);
   text-align: center;
-  padding: 0 0.6rem;
-  line-height: 1.4;
+  line-height: 1.5;
+  overflow-wrap: break-word;
 }
 
 @media (max-width: 768px) {
   .shortcut-card { width: 150px; min-height: 160px; }
   .shortcut-icon-wrap { width: 48px; height: 48px; }
   .shortcut-icon-wrap svg { width: 24px; height: 24px; }
-  .shortcut-label { font-size: 0.88rem; }
-  .shortcut-sub { font-size: 0.72rem; }
+  .shortcut-label { font-size: 0.95rem; }
+  .shortcut-sub { font-size: 0.875rem; }
 }
 
+@media (max-width: 600px) {
+  /* 狭い画面では2列にして、押せる面積を保つ */
+  .shortcut-card { width: calc(50% - 8px); }
+}
 @media (max-width: 480px) {
-  .shortcut-grid { gap: 0.5rem; }
-  .shortcut-card { width: 128px; min-height: 148px; }
+  .shortcut-card { min-height: 148px; }
   .shortcut-icon-wrap { width: 42px; height: 42px; }
   .shortcut-icon-wrap svg { width: 22px; height: 22px; }
 }
@@ -1051,7 +1083,9 @@ main {
   gap: 1rem;
   padding: 3rem 2rem;
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 1rem;
+  line-height: 1.6;
+  text-align: center;
 }
 
 .error-icon { font-size: 2.5rem; }
@@ -1068,8 +1102,8 @@ main {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--radius-control);
   color: var(--muted);
   text-decoration: none;

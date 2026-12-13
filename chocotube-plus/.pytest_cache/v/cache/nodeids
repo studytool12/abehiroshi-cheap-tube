@@ -1,0 +1,10 @@
+[
+  "test/test_design_v170.py::test_access_counter_is_chip",
+  "test/test_design_v170.py::test_home_primary_cards_and_all_features",
+  "test/test_design_v170.py::test_links_data_186",
+  "test/test_design_v170.py::test_proxy_browser_chrome",
+  "test/test_design_v170.py::test_theme_contrast_aa",
+  "test/test_design_v170.py::test_touch_targets_and_hero",
+  "test/test_design_v170.py::test_version_three_places_agree",
+  "test/test_design_v170.py::test_vip_and_announcement"
+]

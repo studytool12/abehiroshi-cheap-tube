@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>{% block title %}abehiroshi-cheap{% endblock %}</title>
   <!-- v1.67: ホーム画面アイコンの偽装を強化。iOS のホーム画面ラベルは
        ページタイトルではなくこの名前（クラスルーム）になる。 -->
@@ -254,13 +254,13 @@
         var n = boxes.length;
         var boxW, boxH, fontSize;
         if (n <= 4) {
-          boxW = 58; boxH = 80; fontSize = '2.7rem';
+          boxW = 28; boxH = 36; fontSize = '1.25rem';
         } else if (n <= 6) {
-          boxW = 48; boxH = 66; fontSize = '2.2rem';
+          boxW = 26; boxH = 36; fontSize = '1.15rem';
         } else if (n <= 8) {
-          boxW = 38; boxH = 54; fontSize = '1.75rem';
+          boxW = 23; boxH = 34; fontSize = '1.05rem';
         } else {
-          boxW = 30; boxH = 44; fontSize = '1.4rem';
+          boxW = 20; boxH = 32; fontSize = '0.95rem';
         }
         boxes.forEach(function(b) {
           b.style.width = boxW + 'px';

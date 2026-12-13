@@ -15,7 +15,7 @@
   margin: 0 0 6px;
 }
 .browse-desc {
-  font-size: .82rem;
+  font-size: .875rem;
   color: var(--text-secondary, #8a9bb0);
   margin-bottom: 20px;
   line-height: 1.6;
@@ -38,7 +38,8 @@
   background: rgba(10,14,24,0.6);
   border: 1px solid var(--card-border, rgba(99,115,150,0.25));
   color: var(--text-primary, #e2e8f0);
-  border-radius: 0;
+  border-radius: var(--radius-card);
+  min-height: 52px;
   padding: 10px 12px;
   /* 16px未満だとiPad Safariがフォーカス時に自動ズームして崩れる */
   font-size: 16px;
@@ -47,14 +48,16 @@
 .browse-url-btn {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  min-height: 48px;
   gap: 5px;
-  font-size: .8rem;
+  font-size: .875rem;
   font-weight: 600;
   color: var(--accent-secondary, #f4a460);
   background: rgba(210,105,30,0.08);
   border: 1px solid rgba(210,105,30,0.35);
-  border-radius: 0;
-  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  padding: 8px 20px;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -62,7 +65,7 @@
 .browse-url-btn:disabled { opacity: .45; cursor: default; }
 .browse-url-btn:disabled:hover { background: rgba(210,105,30,0.08); }
 .browse-note {
-  font-size: .78rem;
+  font-size: .875rem;
   color: var(--text-secondary, #8a9bb0);
   line-height: 1.7;
   margin-top: 14px;

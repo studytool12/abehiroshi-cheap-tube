@@ -66,11 +66,13 @@ a { color: var(--accent); }
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 44px;
+  height: 44px;
   background: none;
   border: none;
   color: var(--muted);
   cursor: pointer;
-  padding: 6px;
+  padding: 0;
   border-radius: var(--radius-pill);
   transition: color 0.2s, background 0.2s, transform 0.4s;
   flex-shrink: 0;
