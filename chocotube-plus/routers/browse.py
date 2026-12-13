@@ -15,6 +15,7 @@ CroxyProxy はクローズドソースのため移植ではなく自作（FastAP
   自サイトへの取得は拒否する。
 """
 import asyncio
+import hashlib
 import html as html_lib
 import ipaddress
 import re
@@ -47,6 +48,9 @@ _BROWSE_RATE_MAX = 40
 # 同じ枠で数えると表示が途中で壊れる。枠を分けて素材側は大きく取る
 # （帯域はサイズ上限と同時取得数で守る）。
 _BROWSE_ASSET_RATE_MAX = 600
+# v1.71: 学校NAT対策。制限はIP単位ではなく利用者（トークン＋端末）単位にし、
+# 全体上限は別に大きく取る（クラス全体で使っても個人枠は枯渇しない）。
+_BROWSE_GLOBAL_RATE_MAX = {"nav": 400, "asset": 6000}
 _browse_rate: dict[tuple[str, str], tuple[int, float]] = {}
 
 # 自サイトへの取得（ループ防止）と危険なホストを拒否する。
@@ -64,13 +68,26 @@ _BROWSE_HEADERS = {"Cache-Control": "no-store",
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return (request.client.host if request.client else None) or "unknown"
+    return core.client_ip_from(request)
 
 
-def _rate_limited(ip: str, kind: str = "nav") -> bool:
+def _rate_key(request: Request) -> str:
+    """利用者単位の制限キー。学校NATでIPが同じでも、個人トークン／
+    共有トークン＋端末（UA）で分ける。トークン自体は保存しない。"""
+    token = ""
+    for name in ("choco_user", "choco_owner", "choco_vip"):
+        token = request.cookies.get(name) or ""
+        if token:
+            break
+    material = "|".join([
+        _client_ip(request),
+        token,
+        request.headers.get("user-agent", "")[:200],
+    ])
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+def _rate_limited(key: str, kind: str = "nav") -> bool:
     now = time.time()
     if len(_browse_rate) > 1000:
         for stale in [k for k, v in _browse_rate.items()
@@ -78,16 +95,20 @@ def _rate_limited(ip: str, kind: str = "nav") -> bool:
             del _browse_rate[stale]
         if len(_browse_rate) > 1000:
             _browse_rate.clear()
-    limit = _BROWSE_ASSET_RATE_MAX if kind == "asset" else _BROWSE_RATE_MAX
-    key = (ip, kind)
-    entry = _browse_rate.get(key)
-    if not entry or now - entry[1] > _BROWSE_RATE_WINDOW_SECONDS:
-        _browse_rate[key] = (1, now)
-        return False
-    count, first_at = entry
-    if count >= limit:
-        return True
-    _browse_rate[key] = (count + 1, first_at)
+    # 全体上限（帯域保護）と利用者上限を分離する。
+    for bucket, limit in (
+        ("__global__", _BROWSE_GLOBAL_RATE_MAX.get(kind, _BROWSE_RATE_MAX)),
+        (key, _BROWSE_ASSET_RATE_MAX if kind == "asset" else _BROWSE_RATE_MAX),
+    ):
+        entry_key = (bucket, kind)
+        entry = _browse_rate.get(entry_key)
+        if not entry or now - entry[1] > _BROWSE_RATE_WINDOW_SECONDS:
+            _browse_rate[entry_key] = (1, now)
+            continue
+        count, first_at = entry
+        if count >= limit:
+            return True
+        _browse_rate[entry_key] = (count + 1, first_at)
     return False
 
 
@@ -125,23 +146,43 @@ def _is_private_ip(host: str) -> bool:
     return any(ip in net for net in _BLOCKED_NETWORKS)
 
 
-async def _host_is_safe(host: str) -> bool:
-    """ホスト名が安全（公開IPだけを指す）か。DNS解決結果も確認する。"""
+async def _resolve_safe(host: str) -> list[str]:
+    """ホスト名を1回だけ解決し、全IPが公開IPならその一覧を返す。
+
+    v1.71: 検査後にHTTPクライアントが再解決すると、検査時と接続時で
+    DNS応答を変えるリバインディングで内部IPへ接続しうる（TOCTOU）。
+    取得側はここで検証したIPへ直接接続すること。"""
     if not host or host.lower() in _BLOCKED_HOSTS:
-        return False
+        return []
     if _is_private_ip(host):
-        return False
+        return []
     try:
-        infos = await asyncio.to_thread(socket.getaddrinfo, host, None)
+        ipaddress.ip_address(host)
+        return [host]
+    except ValueError:
+        pass
+    try:
+        ascii_host = host.encode("idna").decode("ascii")
     except Exception:
-        return False
-    if not infos:
-        return False
+        return []
+    try:
+        infos = await asyncio.to_thread(
+            socket.getaddrinfo, ascii_host, None, 0, socket.SOCK_STREAM)
+    except Exception:
+        return []
+    addresses: list[str] = []
     for info in infos:
         addr = info[4][0]
         if _is_private_ip(addr):
-            return False
-    return True
+            return []
+        if addr not in addresses:
+            addresses.append(addr)
+    return addresses
+
+
+async def _host_is_safe(host: str) -> bool:
+    """ホスト名が安全（公開IPだけを指す）か。"""
+    return bool(await _resolve_safe(host))
 
 
 def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str | None]:
@@ -194,22 +235,36 @@ async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str
     返すのは (status, content_type, body, 最終URL)。上限超過は 413 を投げる。
     リダイレクトは手動で追い、各段でスキーム・自サイト・ホスト安全性を
     再検査する（follow_redirects=True だと公開URLからプライベートIPへ
-    飛ばされて SSRF になるため）。"""
-    client = await core.get_client()
+    飛ばされて SSRF になるため）。
+    v1.71: DNSは1回だけ解決し、検証済みIPへ直接接続する（再解決による
+    TOCTOU/リバインディング防止）。TLSのSNI・証明書検証とHostヘッダーは
+    本来のホスト名で行う。環境変数のプロキシは使わない（trust_env=False）。"""
     current = url
     async with _BROWSE_SEMAPHORE:
-        for _hop in range(6):
-            parsed = urlparse(current)
-            host = (parsed.hostname or "").lower()
-            if parsed.scheme not in ("http", "https") or not host:
-                raise _BrowseBlocked(current)
-            if own_host and host == own_host.lower():
-                raise _BrowseBlocked(current)
-            if not await _host_is_safe(host):
-                raise _BrowseBlocked(current)
-            async with client.stream(
-                "GET", current,
-                headers={
+        async with httpx.AsyncClient(
+            timeout=_BROWSE_TIMEOUT, follow_redirects=False, trust_env=False,
+        ) as client:
+            for _hop in range(6):
+                parsed = urlparse(current)
+                host = (parsed.hostname or "").lower()
+                if parsed.scheme not in ("http", "https") or not host:
+                    raise _BrowseBlocked(current)
+                if own_host and host == own_host.lower():
+                    raise _BrowseBlocked(current)
+                addresses = await _resolve_safe(host)
+                if not addresses:
+                    raise _BrowseBlocked(current)
+                try:
+                    ascii_host = host.encode("idna").decode("ascii")
+                except Exception:
+                    raise _BrowseBlocked(current)
+                authority = ascii_host
+                if ":" in ascii_host and not ascii_host.startswith("["):
+                    authority = f"[{ascii_host}]"
+                if parsed.port:
+                    authority = f"{authority}:{parsed.port}"
+                headers = {
+                    "Host": authority,
                     # bot扱いのUAだと403や簡易版ページを返され見れない
                     # サイトがあるため、通常ブラウザ相当のUAで取得する。
                     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -218,25 +273,44 @@ async def _fetch_capped(url: str, own_host: str | None = None) -> tuple[int, str
                     "Accept": ("text/html,application/xhtml+xml,application/xml;"
                                "q=0.9,image/avif,image/webp,*/*;q=0.8"),
                     "Accept-Language": "ja,en-US;q=0.8,en;q=0.6",
-                },
-                timeout=_BROWSE_TIMEOUT,
-                follow_redirects=False,
-            ) as resp:
-                if resp.status_code in (301, 302, 303, 307, 308):
-                    location = resp.headers.get("location") or ""
-                    if not location:
-                        return resp.status_code, resp.headers.get("content-type", ""), b"", current
-                    current = urljoin(current, location)
-                    continue
-                content_type = resp.headers.get("content-type", "")
-                is_html = "text/html" in content_type.lower()
-                cap = _BROWSE_HTML_MAX_BYTES if is_html else _BROWSE_ASSET_MAX_BYTES
-                body = bytearray()
-                async for chunk in resp.aiter_bytes(chunk_size=65536):
-                    body += chunk
-                    if len(body) > cap:
-                        raise _BrowseTooLarge(cap)
-                return resp.status_code, content_type, bytes(body), current
+                }
+                last_connect_error: Exception | None = None
+                for address in addresses[:4]:
+                    pinned_host = f"[{address}]" if ":" in address else address
+                    pinned_url = str(httpx.URL(current).copy_with(host=pinned_host))
+                    request = client.build_request(
+                        "GET", pinned_url, headers=headers,
+                        timeout=_BROWSE_TIMEOUT,
+                        extensions={"sni_hostname": ascii_host},
+                    )
+                    try:
+                        resp = await client.send(request, stream=True)
+                    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                        last_connect_error = exc
+                        continue
+                    try:
+                        if resp.status_code in (301, 302, 303, 307, 308):
+                            location = resp.headers.get("location") or ""
+                            if not location:
+                                return resp.status_code, resp.headers.get("content-type", ""), b"", current
+                            current = urljoin(current, location)
+                            break
+                        content_type = resp.headers.get("content-type", "")
+                        is_html = "text/html" in content_type.lower()
+                        cap = _BROWSE_HTML_MAX_BYTES if is_html else _BROWSE_ASSET_MAX_BYTES
+                        body = bytearray()
+                        async for chunk in resp.aiter_bytes(chunk_size=65536):
+                            body += chunk
+                            if len(body) > cap:
+                                raise _BrowseTooLarge(cap)
+                        return resp.status_code, content_type, bytes(body), current
+                    finally:
+                        await resp.aclose()
+                else:
+                    if last_connect_error is not None:
+                        raise last_connect_error
+                    raise _BrowseBlocked(current)
+                continue
     raise _BrowseBlocked(url)
 
 
@@ -573,7 +647,7 @@ async def _require_browse(request: Request, kind: str = "nav") -> str | None:
     """owner／VIP だけが使える。free なら理由を返す（None なら利用可）。"""
     if not await is_vip(request):
         return "ブラウジングはVIP・owner専用です。設定のVIPタブから合言葉でアップグレードしてください。"
-    if _rate_limited(_client_ip(request), kind):
+    if _rate_limited(_rate_key(request), kind):
         return "しばらく時間をおいてからもう一度お試しください"
     return None
 

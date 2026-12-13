@@ -75,9 +75,16 @@ async def _chat_creds(request: Request) -> tuple[str, str, str]:
         if not token:
             token = request.cookies.get(VIP_COOKIE_NAME, "")
     proof = ""
-    session = request.cookies.get(AUTH_COOKIE_NAME, "")
-    if session:
-        proof = hashlib.sha256(f"chatproof:{session}".encode("utf-8")).hexdigest()
+    # v1.71: Cookie は署名付きになったが、Worker 側の照合式は従来の
+    # "choco_session_ok:<世代>" 前提のため、世代だけ取り出して同じ
+    # proof を作る（チャットを壊さないための互換維持）。
+    import core
+
+    parsed = core.parse_session_cookie(request.cookies.get(AUTH_COOKIE_NAME, ""))
+    if parsed is not None:
+        proof = hashlib.sha256(
+            f"chatproof:choco_session_ok:{parsed[0]}".encode("utf-8")
+        ).hexdigest()
     return role, token, proof
 
 

@@ -28,10 +28,9 @@ _NO_STORE = {"Cache-Control": "no-store"}
 
 def _client_key(request: Request) -> str:
     """連投制限のためだけに使う。メッセージには保存しない。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded and forwarded.split(",")[0].strip():
-        return forwarded.split(",")[0].strip()
-    return (request.client.host if request.client else None) or "unknown"
+    import core
+
+    return core.client_ip_from(request)
 
 
 def _int_param(request: Request, name: str, default: int = 0) -> int:

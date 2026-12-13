@@ -834,10 +834,7 @@ _FEEDBACK_RELAY_WINDOW = 3600.0
 
 
 def _client_ip(request: Request) -> str:
-    """X-Forwarded-For の先頭（Render 経由の実クライアント IP）を返す。"""
-    xff = request.headers.get("x-forwarded-for") or ""
-    first = xff.split(",")[0].strip()
-    return first or (request.client.host if request.client else "unknown")
+    return core.client_ip_from(request)
 
 
 def _relay_rate_ok(ip: str) -> bool:

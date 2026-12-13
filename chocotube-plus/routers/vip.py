@@ -100,11 +100,9 @@ _rate_failures: dict[str, tuple[int, float]] = {}
 
 
 def _client_ip(request: Request) -> str:
-    """--proxy-headers 前提で X-Forwarded-For の先頭を使う。なければ接続元。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return (request.client.host if request.client else None) or "unknown"
+    import core
+
+    return core.client_ip_from(request)
 
 
 def _rate_limited(ip: str) -> bool:

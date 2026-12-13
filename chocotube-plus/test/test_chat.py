@@ -122,7 +122,8 @@ async def bootstrap(role, user, cookies):
 
 
 async def main():
-    session = {"choco_auth": "marker:0"}
+    import core as _core
+    session = {"choco_auth": _core.make_session_cookie(0)}
 
     # 個人VIP：個人トークンが渡り、proof も併記される
     data = await bootstrap(

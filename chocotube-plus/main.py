@@ -291,26 +291,29 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if path in _PUBLIC_EXACT or path.startswith(_PUBLIC_PREFIX):
             return await call_next(request)
         token = request.cookies.get(AUTH_COOKIE_NAME)
-        if not token or not token.startswith(AUTH_COOKIE_VALUE):
+        # v1.71: 署名付き Cookie だけを正とする。旧・無署名形式は移行期限内
+        # だけ受け付け、応答で署名付きへ再発行する（期限後は偽装を拒否）。
+        parsed = core.parse_session_cookie(token)
+        if parsed is None:
             return _unauthenticated_response(request)
-        # ログイン Cookie にはセッション世代番号が埋め込まれている
-        #（"choco_session_ok" だけ＝世代 0、"choco_session_ok:3"＝世代 3）。
-        # owner の一括強制ログアウトで世代が上がると、古い Cookie は無効になる。
-        generation = 0
-        rest = token[len(AUTH_COOKIE_VALUE):]
-        if rest:
-            if not rest.startswith(":"):
-                return _unauthenticated_response(request)
-            try:
-                generation = int(rest[1:])
-            except ValueError:
-                return _unauthenticated_response(request)
+        generation, is_legacy = parsed
         current = await core.get_session_generation()
         if current is not None and generation != current:
             response = _unauthenticated_response(request)
             response.delete_cookie(AUTH_COOKIE_NAME, secure=request.url.scheme == "https")
             return response
-        return await call_next(request)
+        response = await call_next(request)
+        if is_legacy:
+            response.set_cookie(
+                AUTH_COOKIE_NAME,
+                core.make_session_cookie(
+                    current if current is not None else generation),
+                httponly=True,
+                samesite="lax",
+                max_age=core.SESSION_COOKIE_MAX_AGE,
+                secure=request.url.scheme == "https",
+            )
+        return response
 
 
 @asynccontextmanager
@@ -441,6 +444,11 @@ class StaticCacheMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         response = await call_next(request)
         path = request.url.path
+        # v1.71: 404等のエラー応答まで長期キャッシュさせない。
+        if response.status_code not in (200, 304):
+            if path.startswith(("/static/", "/photo/")):
+                response.headers["Cache-Control"] = "no-store"
+            return response
         if path.startswith("/static/"):
             # URLにコンテンツハッシュ（?v=）が付くため長期キャッシュ可。
             # 再取得を減らして Render の外向き帯域を節約する。
@@ -577,14 +585,20 @@ class NoStoreMiddleware:
             await self.app(scope, receive, send)
             return
         path = scope.get("path", "")
-        if path not in _NOSTORE_EXACT and not path.startswith(_NOSTORE_PREFIX):
-            await self.app(scope, receive, send)
-            return
 
         async def send_with_nostore(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(raw=message.get("headers", []))
-                headers["Cache-Control"] = "no-store"
+                # v1.71 キャッシュ境界: 対象APIに加え、Cookieを発行する
+                # 応答とAPIのエラー応答は共有キャッシュに残さない。
+                # （検索・動画メタデータ等の公開200応答は従来通り）
+                if (
+                    path in _NOSTORE_EXACT
+                    or path.startswith(_NOSTORE_PREFIX)
+                    or "set-cookie" in headers
+                    or (path.startswith("/api/") and message.get("status", 200) >= 400)
+                ):
+                    headers["Cache-Control"] = "no-store"
                 message["headers"] = headers.raw
             await send(message)
 

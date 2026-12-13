@@ -20,11 +20,8 @@ AUTH_COOKIE_VALUE = "choco_session_ok"
 
 
 def _login_client_ip(request: Request) -> str:
-    """--proxy-headers 前提で X-Forwarded-For の先頭を使う。なければ接続元。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    return (request.client.host if request.client else None) or "unknown"
+    """偽装できない位置の値だけを使う（core.client_ip_from に一本化）。"""
+    return core.client_ip_from(request)
 
 
 # ログイン失敗カウンタ：client_ip -> (count, first_at)。
@@ -116,7 +113,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.70"
+CURRENT_VERSION = "1.71"
 
 router = APIRouter()
 
@@ -463,13 +460,15 @@ async def api_login(request: Request):
     # owner の一括強制ログアウトで世代が上がると、この Cookie は無効になる。
     # Worker に届かなければ世代 0 として発行する（世代検査は素通り扱い）。
     generation = await core.get_session_generation()
-    cookie_value = f"{AUTH_COOKIE_VALUE}:{generation if generation is not None else 0}"
+    # v1.71: 署名付き Cookie を発行する（無署名の固定文字列は廃止）。
+    cookie_value = core.make_session_cookie(
+        generation if generation is not None else 0)
     response.set_cookie(
         AUTH_COOKIE_NAME,
         cookie_value,
         httponly=True,
         samesite="lax",
-        max_age=86400 * 30,
+        max_age=core.SESSION_COOKIE_MAX_AGE,
         # Render では --proxy-headers により https と判定される。
         # ローカル http では False になり従来通り動作する。
         secure=request.url.scheme == "https",

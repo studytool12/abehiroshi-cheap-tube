@@ -12,7 +12,7 @@ def read(rel):
 
 def test_version_three_places_agree():
     ver = json.loads(read("version.json"))["ver"]
-    assert ver == "1.70"
+    assert tuple(int(x) for x in ver.split(".")) >= (1, 70)
     assert f'APP_VERSION = "{ver}"' in read("core.py")
     assert f'CURRENT_VERSION = "{ver}"' in read("routers/pages.py")
     assert f"v{ver}" in read("templates/about.html")

@@ -630,7 +630,11 @@ async def api_yj_search(
             last_err = str(e)
             continue
     if last_empty_data is not None:
-        return JSONResponse(last_empty_data, headers=_SEARCH_CACHE_HEADERS)
+        # 0件は一時的な取得失敗の可能性もあるため、共有キャッシュに
+        # 10分残さない（ブラウザだけ30秒）。
+        return JSONResponse(
+            last_empty_data,
+            headers={"Cache-Control": "private, max-age=30"})
     return JSONResponse({"error": last_err or "all instances failed"}, status_code=502)
 
 

@@ -64,7 +64,7 @@ main.core.get_site_settings = _fake_settings
 from fastapi.testclient import TestClient  # noqa: E402
 
 client = TestClient(main.app, raise_server_exceptions=False)
-client.cookies.set("choco_auth", "choco_session_ok")
+client.cookies.set("choco_auth", core.make_session_cookie(0))
 
 resp = client.get("/nonexistent-page", follow_redirects=False)
 check("不明パスは日本語案内404（真っ白でない）",

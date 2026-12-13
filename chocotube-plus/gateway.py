@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import ipaddress
 import json
 import logging
 import os
@@ -317,7 +318,25 @@ class GatewayProxyMiddleware:
         client = scope.get("client")
         if client and client[0]:
             # 実クライアントIP 1件だけを渡す（受信した XFF は信用しない）。
-            headers["x-forwarded-for"] = str(client[0])
+            # Render 前段経由（接続元がプライベート）では Cloudflare が
+            # 上書きする CF-Connecting-IP が実クライアント（v1.71）。
+            real_ip = str(client[0])
+            try:
+                peer = ipaddress.ip_address(real_ip)
+            except ValueError:
+                peer = None
+            if peer is not None and any(
+                peer in ipaddress.ip_network(cidr)
+                for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+                             "100.64.0.0/10", "127.0.0.0/8", "::1/128",
+                             "fc00::/7", "fe80::/10")
+            ):
+                cf_ip = headers.get("cf-connecting-ip", "").strip()
+                try:
+                    real_ip = ipaddress.ip_address(cf_ip).compressed
+                except ValueError:
+                    pass
+            headers["x-forwarded-for"] = real_ip
         headers["x-forwarded-proto"] = scope.get("scheme", "http")
         if host:
             headers["x-forwarded-host"] = host

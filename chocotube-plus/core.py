@@ -1,6 +1,8 @@
 import asyncio
 import hashlib
+import hmac
 import ipaddress
+import secrets
 import os
 import pathlib
 import re
@@ -37,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.70"
+APP_VERSION = "1.71"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -157,6 +159,93 @@ async def get_session_generation() -> int | None:
     except Exception:
         pass
     return _generation_cache["value"]
+
+
+# ── ログイン Cookie の署名（v1.71）──────────────────────────────────────
+# 従来は "choco_session_ok:<世代>" という固定文字列だけで、形式を知れば
+# 誰でもログインを偽装できた。新形式は
+# "choco_session_ok:<世代>:<有効期限epoch>:<HMAC-SHA256 hex>" とし、
+# 署名が合わないものは受け付けない。世代検査（一括強制ログアウト）は従来通り。
+# 署名鍵は既存の秘密情報からドメイン分離して導出する（新しい秘密を
+# 配布しなくても本番で有効になる）。専用の SESSION_COOKIE_SECRET を
+# 設定すればそれが最優先。どれも無い環境（ローカル等）はプロセス内だけの
+# ランダム鍵にし、再起動で全員ログアウトになる代わりに偽装は防ぐ。
+SESSION_COOKIE_MAX_AGE = 86400 * 30
+# 旧・無署名 Cookie の移行猶予。期限内は受け付けて署名付きへ再発行し、
+# 期限を過ぎたら無署名は拒否する（環境変数で epoch を上書き可、0で即無効）。
+_LEGACY_COOKIE_UNTIL_DEFAULT = 1797433200  # 2026-12-17 00:00 JST
+_ephemeral_signing_key: bytes | None = None
+
+
+def _session_signing_key() -> bytes:
+    global _ephemeral_signing_key
+    for name in ("SESSION_COOKIE_SECRET", "WEB_PROXY_TOKEN_SECRET",
+                 "TURNSTILE_SECRET", "LOGIN_PASSWORD"):
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return hashlib.sha256(
+                b"abehiroshi-session-cookie-v1\0" + value.encode("utf-8")
+            ).digest()
+    if _ephemeral_signing_key is None:
+        _ephemeral_signing_key = secrets.token_bytes(32)
+    return _ephemeral_signing_key
+
+
+def _legacy_cookie_until() -> int:
+    raw = (os.environ.get("SESSION_LEGACY_COOKIE_UNTIL") or "").strip()
+    if raw:
+        try:
+            return int(raw)
+        except ValueError:
+            pass
+    return _LEGACY_COOKIE_UNTIL_DEFAULT
+
+
+def make_session_cookie(generation: int, now: float | None = None) -> str:
+    issued = int(time.time() if now is None else now)
+    expires = issued + SESSION_COOKIE_MAX_AGE
+    payload = f"choco_session_ok:{int(generation)}:{expires}"
+    sig = hmac.new(_session_signing_key(), payload.encode("utf-8"),
+                   hashlib.sha256).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def parse_session_cookie(value, now: float | None = None):
+    """(世代, 旧形式かどうか) を返す。不正・期限切れ・署名不一致は None。"""
+    if not isinstance(value, str) or not value:
+        return None
+    current = time.time() if now is None else now
+    parts = value.split(":")
+    if parts[0] != "choco_session_ok":
+        return None
+    if len(parts) == 4:
+        try:
+            generation = int(parts[1])
+            expires = int(parts[2])
+        except ValueError:
+            return None
+        if generation < 0 or expires <= current:
+            return None
+        payload = ":".join(parts[:3])
+        expected = hmac.new(_session_signing_key(), payload.encode("utf-8"),
+                            hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(parts[3], expected):
+            return None
+        return generation, False
+    if len(parts) in (1, 2):
+        # 旧・無署名形式は移行期限内だけ受け付ける。
+        if current >= _legacy_cookie_until():
+            return None
+        if len(parts) == 1:
+            return 0, True
+        try:
+            generation = int(parts[1])
+        except ValueError:
+            return None
+        if generation < 0:
+            return None
+        return generation, True
+    return None
 
 
 # ── ログインパスワードの KV 化状態 ─────────────────────────────────────────
@@ -344,16 +433,49 @@ def normalize_block_target(raw) -> str | None:
     return normalize_ip(text)
 
 
+_TRUSTED_PROXY_NETWORKS = [
+    ipaddress.ip_network(cidr) for cidr in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+        "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+        "::1/128", "fc00::/7", "fe80::/10",
+    )
+]
+
+
 def client_ip_from(request) -> str:
-    """クライアントIPを返す。既存実装（ログイン失敗・昇格レート制限など）と
-    同じく、--proxy-headers 前提で X-Forwarded-For の先頭を使い、なければ
-    接続元を使う。判定を新規に甘くしないため方式は揃える。"""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        first = forwarded.split(",")[0].strip()
-        if first:
-            return first
-    return (request.client.host if request.client else None) or "unknown"
+    """クライアントIPを返す（v1.71で信頼境界を修正）。
+
+    Render 前段（Cloudflare）はクライアントが送った X-Forwarded-For を
+    消さずに末尾へ追記するため、先頭要素は偽装できる。IPブロックや
+    レート制限の回避に使える形にしないため、次の順で判定する。
+    1. 接続元がプライベート/ループバック（＝前段プロキシ経由）のときだけ
+       CF-Connecting-IP（Cloudflare が上書きする値）を使う。
+    2. 同じ条件で XFF がある場合は「末尾から2番目」（前段が追記した
+       実クライアント。末尾は Cloudflare のエッジIP）を使う。1要素だけ
+       ならそれを使う（玄関プロキシが実IPを1つだけ入れる経路）。
+    3. それ以外（直接接続）は転送ヘッダーを信用せず接続元を使う。
+    """
+    peer = (request.client.host if request.client else None) or ""
+    peer_ip = normalize_ip(peer)
+    peer_is_proxy = False
+    if peer_ip:
+        # is_private は文書用レンジ等も含むため、前段プロキシとして
+        # 信頼する範囲（RFC1918・ループバック・リンクローカル・CGNAT・
+        # ULA）だけを明示する。
+        addr = ipaddress.ip_address(peer_ip)
+        peer_is_proxy = any(addr in net for net in _TRUSTED_PROXY_NETWORKS)
+    if peer_is_proxy:
+        cf_ip = normalize_ip(request.headers.get("cf-connecting-ip") or "")
+        if cf_ip:
+            return cf_ip
+        forwarded = request.headers.get("x-forwarded-for") or ""
+        entries = [normalize_ip(e) for e in forwarded.split(",")]
+        entries = [e for e in entries if e]
+        if len(entries) >= 2:
+            return entries[-2]
+        if len(entries) == 1:
+            return entries[0]
+    return peer_ip or peer or "unknown"
 
 
 def blocked_ip_hash(normalized_ip: str) -> str:

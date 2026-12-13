@@ -242,8 +242,7 @@ async def api_view_status(request: Request):
     tier = await _tier_of(request)
     if tier in ("owner", "premium"):
         return {"ok": True, "role": tier, "unlimited": True, "used": 0, "remaining": None, "limit": None}
-    forwarded = request.headers.get("x-forwarded-for")
-    ip = forwarded.split(",")[0].strip() if forwarded else ((request.client.host if request.client else None) or "unknown")
+    ip = core.client_ip_from(request)
     limit = LEVELS[LEVEL_VIP]["view_daily_limit"] if tier == "vip" else LEVELS[LEVEL_GENERAL]["view_daily_limit"]
     data = await _worker_view_status(
         ip,
