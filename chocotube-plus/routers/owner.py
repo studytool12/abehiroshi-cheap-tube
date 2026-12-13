@@ -252,6 +252,10 @@ async def api_owner_site_config(request: Request):
         if not isinstance(data["emergency"], bool):
             return JSONResponse({"ok": False, "message": "緊急帯域保護モードの設定が正しくありません"}, status_code=400)
         payload["emergency"] = data["emergency"]
+    if "web_proxy_enabled" in data:
+        if not isinstance(data["web_proxy_enabled"], bool):
+            return JSONResponse({"ok": False, "message": "Webプロキシの設定が正しくありません"}, status_code=400)
+        payload["web_proxy_enabled"] = data["web_proxy_enabled"]
     if "bandwidth_guard" in data:
         guard = data["bandwidth_guard"]
         if not isinstance(guard, dict):
@@ -314,6 +318,7 @@ async def api_owner_site_config(request: Request):
         "emergency": result.get("emergency"),
         "ttl": result.get("ttl"),
         "bandwidth_guard": result.get("bandwidth_guard"),
+        "web_proxy_enabled": result.get("web_proxy_enabled"),
     }
 
 
@@ -918,4 +923,6 @@ async def api_site_settings(request: Request):
         # v1.51: 公開状態だけは公開情報として返す。ブロック対象IP（平文も
         # ハッシュも）はここには出さない。
         "site_public": settings.get("site_public") is not False,
+        # v1.63 Webプロキシ別サービスのトグル状態（有効かどうかだけ）。
+        "web_proxy_enabled": settings.get("web_proxy_enabled") is True,
     }

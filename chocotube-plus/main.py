@@ -10,7 +10,7 @@ from starlette.responses import RedirectResponse
 
 import core
 import gateway
-from routers import browse, chat, chatroom, health, owner, pages, static, storage_api, vip
+from routers import browse, chat, chatroom, health, owner, pages, static, storage_api, vip, web_proxy
 from routers.proxy import proxy, thumb
 from routers.videos import watch, channel, shorts, search, download
 from routers.tool import game as tool_game
@@ -342,6 +342,7 @@ app.include_router(browse.router)
 app.include_router(vip.router)
 app.include_router(owner.router)
 app.include_router(storage_api.router)
+app.include_router(web_proxy.router)
 app.include_router(health.router)
 app.include_router(tool_game.router)
 app.include_router(tool_programing.router)

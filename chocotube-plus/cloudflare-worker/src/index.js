@@ -2450,7 +2450,7 @@ function workerMsHeaders(t0) {
 }
 
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL }, bandwidth_guard: { ...DEFAULT_BANDWIDTH_GUARD }, site_public: true, blocked_ips: [], ip_block_personal_exempt: false };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL }, bandwidth_guard: { ...DEFAULT_BANDWIDTH_GUARD }, site_public: true, blocked_ips: [], ip_block_personal_exempt: false, web_proxy_enabled: false };
   // 高速化：60秒以内の再読ならメモリ内の値を返す（KV 読みを省く）。
   if (_siteConfigMemCache && Date.now() - _siteConfigMemCacheAt < SITE_CONFIG_MEM_TTL_MS) {
     return _siteConfigMemCache;
@@ -2490,6 +2490,8 @@ async function readSiteConfig(env) {
       site_public: parsed.site_public !== false,
       blocked_ips: cleanBlockedIps(parsed.blocked_ips),
       ip_block_personal_exempt: parsed.ip_block_personal_exempt === true,
+      // v1.63 Webプロキシ別サービスの有効化トグル（既定オフ）。
+      web_proxy_enabled: parsed.web_proxy_enabled === true,
     };
     _siteConfigMemCache = cfg;
     _siteConfigMemCacheAt = Date.now();
@@ -2545,6 +2547,7 @@ async function handleSiteSettings(env) {
     blocked_ip_hashes: blockedIpHashes,
     blocked_ip_prefix_hashes: blockedIpPrefixHashes,
     ip_block_personal_exempt: cfg.ip_block_personal_exempt === true,
+    web_proxy_enabled: cfg.web_proxy_enabled === true,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -2646,6 +2649,12 @@ async function handleOwnerSiteConfig(request, env) {
     }
     cfg.emergency = body.emergency;
   }
+  if (body.web_proxy_enabled !== undefined) {
+    if (body.web_proxy_enabled !== true && body.web_proxy_enabled !== false) {
+      return jsonResponse({ ok: false, error: "invalid_web_proxy_enabled" }, 400);
+    }
+    cfg.web_proxy_enabled = body.web_proxy_enabled;
+  }
   if (body.bandwidth_guard !== undefined) {
     const g = body.bandwidth_guard;
     if (!g || typeof g !== "object" || Array.isArray(g)) {
@@ -2694,7 +2703,7 @@ async function handleOwnerSiteConfig(request, env) {
     cfg.ttl = next;
   }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl, bandwidth_guard: cfg.bandwidth_guard });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl, bandwidth_guard: cfg.bandwidth_guard, web_proxy_enabled: cfg.web_proxy_enabled === true });
 }
 
 /**

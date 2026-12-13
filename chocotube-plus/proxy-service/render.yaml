@@ -1,0 +1,25 @@
+# Webプロキシ別サービス用（本体とは別のRenderアカウント/サービスで使う）。
+# RenderのBlueprintとして読ませるか、ダッシュボードで手動作成して
+# Root Directory を chocotube-plus/proxy-service に設定すること。
+services:
+  - type: web
+    name: abehiroshi-web-proxy
+    env: python
+    rootDir: chocotube-plus/proxy-service
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: PROXY_TOKEN_SECRET
+        sync: false
+      - key: MAIN_SITE_URL
+        value: https://abehiroshi-cheap.onrender.com
+      - key: WISP_BANDWIDTH_KBPS
+        value: "1024"
+      - key: WISP_CONNECTIONS
+        value: "300"
+      - key: WISP_SESSION_MAX_MB
+        value: "500"

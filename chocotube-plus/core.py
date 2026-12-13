@@ -37,7 +37,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.62"
+APP_VERSION = "1.63"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -436,7 +436,7 @@ def is_ip_blocked(normalized_ip: str, settings: dict) -> bool:
 async def get_site_settings() -> dict:
     """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
     global _login_configured
-    defaults = {"login_configured": _login_configured is True, "bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False}
+    defaults = {"login_configured": _login_configured is True, "bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False, "web_proxy_enabled": False}
     now = time.time()
     if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
         return _site_settings_cache["value"]
@@ -473,6 +473,8 @@ async def get_site_settings() -> dict:
                     data.get("blocked_ip_prefix_hashes")
                 ),
                 "ip_block_personal_exempt": data.get("ip_block_personal_exempt") is True,
+                # v1.63 Webプロキシ別サービスの有効化トグル（既定オフ）。
+                "web_proxy_enabled": data.get("web_proxy_enabled") is True,
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"

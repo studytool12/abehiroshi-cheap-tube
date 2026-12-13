@@ -703,6 +703,19 @@
 
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
+              <div class="settings-row-label">Webプロキシ（別サービス）</div>
+              <div class="settings-row-desc">ブラウザ内で任意サイトを閲覧できる機能です。帯域を本体から切り離すため別サービスで動かし、本体は入口と認証トークン発行だけを担います。利用は<strong>プレミアム/owner限定</strong>。帯域モードが「節約」・緊急帯域保護モード中は自動で停止します。別サービスの接続設定（環境変数）が入っていない間は、オンにしても入口は出ません</div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerWebProxyEnabled" /> Webプロキシをオンにする</label>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerWebProxySaveBtn" type="button">保存する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerWebProxyState"></div>
+            <div class="settings-row-desc" id="ownerWebProxyMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
               <div class="settings-row-label">サムネイル画質</div>
               <div class="settings-row-desc">一覧のサムネイルを Cloudflare のキャッシュから配信します。高画質は 480×360、標準は 320×180、節約は 120×90 の画像を使います。節約にするほど転送量が減ります</div>
             </div>

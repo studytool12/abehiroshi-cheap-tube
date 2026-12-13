@@ -852,6 +852,10 @@ function initOwnerPanel() {
         }
         // 緊急帯域保護モード（v1.29）
         if (emEnabled) emEnabled.checked = data.emergency === true;
+        // Webプロキシ別サービス（v1.63）
+        const wpEnabled = document.getElementById('ownerWebProxyEnabled');
+        if (wpEnabled) wpEnabled.checked = data.web_proxy_enabled === true;
+        refreshWebProxyState();
         const ann = data.announcement || {};
         if (annInput) annInput.value = ann.text || '';
         if (annEnabled) annEnabled.checked = ann.enabled === true;
@@ -1372,6 +1376,55 @@ function initOwnerPanel() {
       showEmMessage('認証サーバーに接続できませんでした');
     } finally {
       emSaveBtn.disabled = false;
+    }
+  });
+
+  // Webプロキシ別サービス（v1.63）：トグル保存と現在の状態表示。
+  const webProxySaveBtn = document.getElementById('ownerWebProxySaveBtn');
+  const webProxyMessage = document.getElementById('ownerWebProxyMessage');
+  const showWebProxyMessage = (text) => { if (webProxyMessage) webProxyMessage.textContent = text; };
+  async function refreshWebProxyState() {
+    const el = document.getElementById('ownerWebProxyState');
+    if (!el) return;
+    try {
+      const res = await fetch('/api/owner/web-proxy', { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (!data.ok) { el.textContent = ''; return; }
+      const reasons = {
+        not_configured: '別サービスの接続設定（環境変数）が未設定のため、入口は出ていません',
+        disabled: 'オフのため入口は出ていません',
+        bandwidth_guard: '帯域保護のため自動停止中です',
+      };
+      el.textContent = '今の状態：' + (data.available
+        ? '有効（プレミアム/ownerのサイドバーに入口が出ています）'
+        : (reasons[data.reason] || '停止中です'));
+    } catch (_e) { el.textContent = ''; }
+  }
+  if (webProxySaveBtn) webProxySaveBtn.addEventListener('click', async () => {
+    const webProxyEnabledEl = document.getElementById('ownerWebProxyEnabled');
+    const enabled = !!(webProxyEnabledEl && webProxyEnabledEl.checked);
+    webProxySaveBtn.disabled = true;
+    showWebProxyMessage('保存中…');
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ web_proxy_enabled: enabled }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        showWebProxyMessage(enabled
+          ? 'Webプロキシをオンにしました（接続設定が入っていれば入口が出ます）'
+          : 'Webプロキシをオフにしました（新しい入場は止まります）');
+        refreshWebProxyState();
+      } else {
+        showWebProxyMessage(data.message || '保存に失敗しました');
+      }
+    } catch (_e) {
+      showWebProxyMessage('認証サーバーに接続できませんでした');
+    } finally {
+      webProxySaveBtn.disabled = false;
     }
   });
 

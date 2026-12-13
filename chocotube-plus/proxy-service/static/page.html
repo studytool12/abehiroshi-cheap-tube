@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Webプロキシ | abehiroshi-cheap</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b1220; color: #e5edf7;
+    font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; }
+  body { display: flex; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    background: #111c30; border-bottom: 1px solid #24365a; flex-wrap: wrap; }
+  #backBtn { flex: none; padding: 8px 14px; border-radius: 999px;
+    background: #0d9488; color: #fff; text-decoration: none; font-weight: 600;
+    font-size: 14px; white-space: nowrap; }
+  #urlForm { display: flex; flex: 1 1 260px; gap: 8px; min-width: 0; }
+  #urlInput { flex: 1; min-width: 0; padding: 9px 14px; border-radius: 999px;
+    border: 1px solid #35507e; background: #0b1220; color: #e5edf7; font-size: 15px; }
+  #goBtn, #transportSelect { flex: none; padding: 8px 14px; border-radius: 999px;
+    border: 1px solid #35507e; background: #16263f; color: #e5edf7; font-size: 14px; }
+  #goBtn { background: #0d9488; border-color: #0d9488; color: #fff; font-weight: 600; cursor: pointer; }
+  #status { flex: none; font-size: 13px; color: #93a9c7; white-space: nowrap; }
+  #frameWrap { flex: 1; min-height: 0; }
+  #frame { width: 100%; height: 100%; border: 0; background: #fff; display: block; }
+  #notice { padding: 28px 20px; line-height: 1.8; color: #b9c7dd; max-width: 640px; }
+  #notice a { color: #2dd4bf; }
+</style>
+</head>
+<body>
+  <div id="bar">
+    <a id="backBtn" href="__MAIN_SITE_URL__/">← 本体サイトへ戻る</a>
+    <form id="urlForm">
+      <input id="urlInput" type="text" placeholder="URLを入力（例: example.com）"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="goBtn" type="submit">開く</button>
+    </form>
+    <select id="transportSelect" title="接続方式">
+      <option value="libcurl" selected>libcurl</option>
+      <option value="epoxy">epoxy</option>
+    </select>
+    <span id="status">準備中…</span>
+  </div>
+  <div id="frameWrap">
+    <div id="notice">
+      <p>ブラウザ内で任意のサイトを閲覧できるWebプロキシです（プレミアム/owner限定）。</p>
+      <p>上の欄にURLを入れて「開く」を押してください。帯域保護のため速度・転送量に上限があります。
+      動画視聴は本体サイトの再生機能の方が速くて安定しています。</p>
+      <p>表示がおかしいときは接続方式（libcurl/epoxy）を切り替えてみてください。
+      セッションが切れたら<a href="__MAIN_SITE_URL__/web-proxy">本体サイトから入り直す</a>と再発行されます。</p>
+    </div>
+    <iframe id="frame" title="Webプロキシ表示領域" hidden></iframe>
+  </div>
+
+<script>
+"use strict";
+const statusEl = document.getElementById("status");
+const frameEl = document.getElementById("frame");
+const noticeEl = document.getElementById("notice");
+const urlInput = document.getElementById("urlInput");
+const transportSelect = document.getElementById("transportSelect");
+let controller = null;
+let frame = null;
+let currentTransport = null;
+
+function setStatus(text) { statusEl.textContent = text; }
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = src;
+    s.onload = resolve;
+    s.onerror = () => reject(new Error("読み込み失敗: " + src));
+    document.head.appendChild(s);
+  });
+}
+
+async function makeTransport(name) {
+  const path = name === "epoxy"
+    ? "/static/vendor/epoxy/index.mjs"
+    : "/static/vendor/libcurl/index.mjs";
+  const mod = await import(path);
+  const Client = mod.default;
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  return new Client({ wisp: scheme + "//" + location.host + "/wisp/" });
+}
+
+async function init() {
+  if (!("serviceWorker" in navigator)) {
+    setStatus("このブラウザはService Worker非対応です");
+    return;
+  }
+  const registration = await navigator.serviceWorker.register("/sw.js", {
+    scope: "/", updateViaCache: "none",
+  });
+  await navigator.serviceWorker.ready;
+  let serviceworker = navigator.serviceWorker.controller || registration.active;
+  if (!serviceworker) {
+    serviceworker = await new Promise((resolve) => {
+      navigator.serviceWorker.addEventListener("controllerchange", () => {
+        resolve(navigator.serviceWorker.controller);
+      }, { once: true });
+    });
+  }
+  // SWがアイドルで終了するとルーティングを忘れる上流バグ対策。
+  setInterval(() => {
+    try { navigator.serviceWorker.controller?.postMessage("keepalive"); } catch (e) {}
+  }, 15000);
+
+  await loadScript("/static/vendor/scramjet/scramjet.js");
+  await loadScript("/static/vendor/controller/controller.api.js");
+  await loadScript("/static/vendor/utils/scramjet-utils.js");
+
+  currentTransport = await makeTransport(transportSelect.value);
+  controller = new window.$scramjetController.Controller({
+    serviceworker,
+    transport: currentTransport,
+    config: {
+      prefix: "/~/sj/",
+      scramjetPath: "/static/vendor/scramjet/scramjet.js",
+      wasmPath: "/static/vendor/scramjet/scramjet.wasm",
+      injectPath: "/static/vendor/controller/controller.inject.js",
+    },
+  });
+  await controller.wait();
+
+  const plugins = [];
+  try {
+    if (window.$scramjetUtils && window.$scramjetUtils.UrlWatcherPlugin) {
+      plugins.push(new window.$scramjetUtils.UrlWatcherPlugin((url) => {
+        if (url) urlInput.value = url;
+      }));
+    }
+  } catch (e) { /* URL追跡は任意機能 */ }
+  frame = controller.createFrame(frameEl, { plugins });
+  setStatus("準備完了");
+}
+
+function normalizeUrl(raw) {
+  const text = (raw || "").trim();
+  if (!text) return null;
+  if (/^https?:\/\//i.test(text)) return text;
+  if (/^[^\s]+\.[^\s]+$/.test(text)) return "https://" + text;
+  return "https://duckduckgo.com/?q=" + encodeURIComponent(text);
+}
+
+document.getElementById("urlForm").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const url = normalizeUrl(urlInput.value);
+  if (!url) return;
+  if (!frame) { setStatus("まだ準備中です"); return; }
+  noticeEl.hidden = true;
+  frameEl.hidden = false;
+  setStatus("読み込み中…");
+  frame.go(url);
+  setTimeout(() => setStatus("表示中"), 1200);
+});
+
+transportSelect.addEventListener("change", async () => {
+  if (!controller) return;
+  setStatus("接続方式を切り替え中…");
+  try {
+    currentTransport = await makeTransport(transportSelect.value);
+    await controller.setTransport(currentTransport);
+    setStatus("準備完了");
+  } catch (e) {
+    setStatus("切替に失敗しました");
+  }
+});
+
+init().catch((err) => {
+  console.error(err);
+  setStatus("初期化に失敗しました。再読み込みしてください");
+});
+</script>
+</body>
+</html>
