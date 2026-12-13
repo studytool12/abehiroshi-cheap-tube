@@ -125,7 +125,7 @@ check("タブごとのloading状態でバー消え残り防止",
       and "setLoading(!!(tab && tab.loading" in page)
 check("pendingNavはタブ紐付け（復元タブ上書き防止）",
       "pendingNav = { tabId: tab.id, raw }" in page
-      and "if (tabs.some((t) => t.url)) newTab();" in page)
+      and "tabs.length > before" in page)  # v1.78: 上限時は上書きしない
 check("タブバー横スクロール位置を保持",
       "bar.scrollLeft = scrollLeft" in page and "scrollIntoView" in page)
 check("数値・メール風入力を検索へ寄せる",

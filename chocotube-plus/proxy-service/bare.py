@@ -62,12 +62,19 @@ _HOP_BY_HOP = {
     "content-length", "host",
 }
 # Bare仕様: forward/pass 対象から除外する値
-_FORBIDDEN_FORWARD = {"connection", "transfer-encoding", "host", "origin", "referer"}
+# cookie/authorization は本体セッション等の実ヘッダーを上流へ漏らさない。
+# 取得先サイト向けのCookieは x-bare-headers 経由で渡るため影響なし。
+_FORBIDDEN_FORWARD = {"connection", "transfer-encoding", "host", "origin", "referer",
+                      "cookie", "authorization"}
 _FORBIDDEN_PASS = {
     "vary", "connection", "transfer-encoding",
     "access-control-allow-headers", "access-control-allow-methods",
     "access-control-expose-headers", "access-control-max-age",
     "access-control-request-headers", "access-control-request-method",
+    # 上流のSet-Cookie等をプロキシオリジンの実ヘッダーとして返さない
+    # （セッション固定・上書きの入口になる）。取得先Cookieは
+    # x-bare-headers 側で処理されるため影響なし。
+    "set-cookie", "clear-site-data", "service-worker-allowed",
 }
 
 # Bare v3 の基本値（キャッシュ有効時は追加分も含む）
@@ -275,6 +282,14 @@ async def _resolve_and_validate(host: str, port: int) -> list[str]:
             if not ip.is_global:
                 raise BareError(403, "FORBIDDEN_DESTINATION",
                                 "この宛先へは接続できません。")
+            # ::127.0.0.1（IPv4互換形式）は is_global が True になる
+            # ため、埋め込みIPv4が非グローバルなら明示的に拒否する。
+            if isinstance(ip, ipaddress.IPv6Address) \
+                    and int(ip) >> 32 == 0 and int(ip) > 1:
+                embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+                if not embedded.is_global:
+                    raise BareError(403, "FORBIDDEN_DESTINATION",
+                                    "この宛先へは接続できません。")
     seen: list[str] = []
     for ip in ips:
         text = str(ip)
@@ -562,7 +577,18 @@ async def _handle(request: Request):
     if request.method not in ("GET", "HEAD"):
         chunks = []
         total = 0
-        async for chunk in request.stream():
+        # 細切れ送信で接続とメモリを無期限に掴まれないよう、
+        # チャンク間の無通信に期限を付ける（通常のアップロードは
+        # 60秒も止まらない）。
+        stream = request.stream().__aiter__()
+        while True:
+            try:
+                chunk = await asyncio.wait_for(stream.__anext__(), timeout=60)
+            except StopAsyncIteration:
+                break
+            except asyncio.TimeoutError:
+                raise BareError(408, "REQUEST_TIMEOUT",
+                                "リクエストの受信が止まりました。")
             total += len(chunk)
             if total > _MAX_REQUEST_BODY:
                 raise BareError(413, "REQUEST_TOO_LARGE", "リクエストが大きすぎます。")

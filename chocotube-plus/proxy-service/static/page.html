@@ -440,7 +440,10 @@ function switchTab(id) {
 const MAX_TABS = 20;
 function newTab(url) {
   if (tabs.length >= MAX_TABS) {
+    // #status はiPad幅で非表示のため、エラー表示でも知らせる。
     setStatus("タブは" + MAX_TABS + "個までです。不要なタブを閉じてください");
+    showError("タブが上限です",
+      "タブは" + MAX_TABS + "個までです。不要なタブを閉じてから開いてください。");
     return activeTab();
   }
   const iframe = document.createElement("iframe");
@@ -503,7 +506,7 @@ function showError(title, msg) {
   setLoading(false);
 }
 function hideError() { $("errorOverlay").classList.remove("show"); }
-function startLoadTimer(tab) {
+function startLoadTimer(tab, ms) {
   // 読み込みが固まったときにローディング表示が消え残らないよう、
   // navigate / 再読み込み / 戻る・進む で共通の期限を張る。
   clearTimeout(tab.loadTimer);
@@ -511,9 +514,9 @@ function startLoadTimer(tab) {
     tab.loading = false;
     if (tab.id === activeTabId) {
       setLoading(false);
-      setStatus("時間がかかっています");
+      setStatus(ms ? "表示中" : "時間がかかっています");
     }
-  }, 30000);
+  }, ms || 30000);
 }
 function navigate(raw) {
   const url = normalizeUrl(raw);
@@ -566,7 +569,8 @@ function onFrameLoad(tab) {
     const doc = tab.el.contentDocument;
     const text = doc && doc.body ? (doc.body.innerText || "").trim() : "";
     if (doc && doc.contentType === "application/json" &&
-        text.startsWith("{") && /detail|UNAUTHORIZED|NOT_FOUND/.test(text)) {
+        text.startsWith("{") &&
+        /"code"\s*:\s*"(UNAUTHORIZED|NOT_FOUND|METHOD_NOT_ALLOWED)"/.test(text)) {
       tab.error = { title: "セッションが切れている可能性があります",
         msg: "ページを取得できませんでした。本体サイトから入り直すと再発行されます。" };
       if (tab.id === activeTabId) showError(tab.error.title, tab.error.msg);
@@ -595,7 +599,12 @@ $("errRetryBtn").addEventListener("click", () => {
   hideError();
   if (tab && tab.url) navigate(tab.url);
 });
-$("errCloseBtn").addEventListener("click", hideError);
+$("errCloseBtn").addEventListener("click", () => {
+  // 消さないとタブ切替・ホーム移動のたびに同じエラーが再表示される。
+  const tab = activeTab();
+  if (tab) tab.error = null;
+  hideError();
+});
 
 /* ── ツールバー ─────────────────────────────────────────────── */
 $("urlForm").addEventListener("submit", (e) => {
@@ -607,7 +616,8 @@ function navHistory(dir) {
   if (!tab || !tab.frame || tab.home) return;
   tab.error = null; hideError();
   tab.loading = true; setLoading(true); setStatus("読み込み中…");
-  startLoadTimer(tab);
+  // 履歴の端では遷移もloadも起きないため短めに解除する。
+  startLoadTimer(tab, 8000);
   try { if (dir < 0) tab.frame.back(); else tab.frame.forward(); }
   catch (e) {
     clearTimeout(tab.loadTimer); tab.loading = false; setLoading(false);
@@ -869,6 +879,8 @@ function restoreTabs() {
 async function init() {
   renderShortcuts(); renderRecent(); renderBookmarkBar();
   fetchUsage();
+  // 残り10分未満のセッションで開くと次回タイマー前に切れるため即延命。
+  keepalive();
   if (!restoreTabs()) newTab();
   if (!("serviceWorker" in navigator)) {
     setStatus("このブラウザはService Worker非対応です");
@@ -945,8 +957,12 @@ async function init() {
     if (same) {
       switchTab(same.id);
       if (!same.pendingRestore && same.home) navigate(initial);
+    } else if (tabs.some((t) => t.url)) {
+      const before = tabs.length;
+      newTab();
+      // 上限で新規タブを作れないときは既存タブを上書きしない。
+      if (tabs.length > before) navigate(initial);
     } else {
-      if (tabs.some((t) => t.url)) newTab();
       navigate(initial);
     }
   }

@@ -425,7 +425,12 @@ background:#0d9488;color:#fff;text-decoration:none;font-weight:600}
   var wait = ("serviceWorker" in navigator)
     ? navigator.serviceWorker.ready.catch(function () {})
     : Promise.resolve();
-  wait.then(function () {
+  // ready はアクティブなSWが無いと永久に解決しないため、5秒で
+  // 打ち切って再読み込みへ進める（回数上限があるので無限ループしない）。
+  var timeout = new Promise(function (resolve) {
+    setTimeout(resolve, 5000);
+  });
+  Promise.race([wait, timeout]).then(function () {
     setTimeout(function () { location.reload(); }, 900);
   });
 })();

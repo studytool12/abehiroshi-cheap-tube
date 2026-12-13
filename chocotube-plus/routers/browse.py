@@ -19,6 +19,7 @@ import hashlib
 import html as html_lib
 import ipaddress
 import re
+import secrets
 import socket
 import time
 from html.parser import HTMLParser
@@ -82,6 +83,9 @@ def _rate_key(request: Request) -> str:
     material = "|".join([
         _client_ip(request),
         token,
+        # 共有VIP＋学校NAT＋同一UAだと全員同一キーになるため、
+        # /browse で発行する端末IDクッキーでも分ける。
+        request.cookies.get("choco_browse_dev", ""),
         request.headers.get("user-agent", "")[:200],
     ])
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
@@ -152,7 +156,21 @@ def _is_private_ip(host: str) -> bool:
         ip = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return any(ip in net for net in _BLOCKED_NETWORKS)
+    if any(ip in net for net in _BLOCKED_NETWORKS):
+        return True
+    if isinstance(ip, ipaddress.IPv6Address):
+        # ::ffff:127.0.0.1（射影）・6to4・Teredo・::127.0.0.1（互換）は
+        # 埋め込みIPv4で再判定しないと検査をすり抜ける。
+        embedded = [ip.ipv4_mapped, ip.sixtofour]
+        if ip.teredo:
+            embedded.extend(ip.teredo)
+        if int(ip) >> 32 == 0 and int(ip) > 1:
+            embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+        for v4 in embedded:
+            if v4 is not None and any(v4 in net for net in _BLOCKED_NETWORKS
+                                      if net.version == 4):
+                return True
+    return False
 
 
 async def _resolve_safe(host: str) -> list[str]:
@@ -203,7 +221,7 @@ def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str |
     raw = (raw or "").strip()
     if not raw:
         return None, "URLを入力してください"
-    if len(raw) > 2048:
+    if len(raw) > 8192:
         return None, "URLが長すぎます"
     if "://" not in raw:
         candidate = raw.lstrip("/")
@@ -373,6 +391,7 @@ _ASSET_ATTRS = {
     "script": ("src",),
     "link": ("href", "imagesrcset"),
     "image": ("href", "xlink:href"),
+    "feimage": ("href", "xlink:href"),
     "use": ("href", "xlink:href"),
     "source": ("src", "srcset"),
     "video": ("src", "poster"),
@@ -382,13 +401,18 @@ _ASSET_ATTRS = {
     "track": ("src",),
     "input": ("src",),
 }
-_URL_RE = re.compile(r"url\(\s*(['\"]?)([^'\")]+)\1\s*\)", re.IGNORECASE)
+# 引用符内の ) を含むファイル名（url("x)y.png")）も拾う。
+_URL_RE = re.compile(
+    r"url\(\s*(?:(['\"])((?:(?!\1).)*)\1|([^'\")]+))\s*\)", re.IGNORECASE)
 # @import "foo.css" 形式（url()でない書き方）もプロキシ内に留める。
 _IMPORT_RE = re.compile(r"(@import\s+)(['\"])([^'\"]+)\2", re.IGNORECASE)
 # image-set("a.png" 1x, ...) の文字列形式。url()形式だけ書き換えると
 # 文字列候補が相対のまま残り、本体オリジン基準で404になる。
+# type("image/png") のような入れ子括弧で途切れないようにする
+# （途切れると2候補目以降が相対のまま残って404になる）。
 _IMAGE_SET_RE = re.compile(
-    r"(-webkit-image-set\(|image-set\()([^)]*)(\))", re.IGNORECASE)
+    r"(-webkit-image-set\(|image-set\()((?:[^()]|\([^()]*\))*)(\))",
+    re.IGNORECASE)
 _IMAGE_SET_STR_RE = re.compile(r"(['\"])([^'\"]+)\1")
 
 
@@ -415,7 +439,7 @@ def _rewrite_url(ref: str, base: str, kind: str) -> str:
 
 def _rewrite_css_urls(css: str, base: str) -> str:
     def _sub(m: re.Match) -> str:
-        url = m.group(2).strip()
+        url = (m.group(2) or m.group(3) or "").strip()
         if not url or url.lower().startswith("data:"):
             return m.group(0)
         return f"url({_rewrite_url(url, base, 'asset')})"
@@ -508,8 +532,10 @@ def _decode_text(body: bytes, content_type: str) -> str:
             charset = css_charset.group(1).decode("ascii", "ignore").lower()
     codec = _CHARSET_ALIASES.get(charset, charset or "utf-8")
     try:
-        text = body.decode(codec)
-    except (LookupError, UnicodeDecodeError):
+        # 不正バイト1つで全体をUTF-8読み直しすると全文字化けする。
+        # その文字だけ置換し、未知codecのときだけUTF-8へ倒す。
+        text = body.decode(codec, errors="replace")
+    except LookupError:
         text = body.decode("utf-8", errors="replace")
     # UTF-8 BOM が残ると先頭に文字化け（\ufeff）が出るため落とす。
     return text.lstrip("\ufeff")
@@ -562,7 +588,20 @@ class _BrowseRewriter(HTMLParser):
                 continue
             if name == "srcdoc" and drop_srcdoc:
                 continue
-            if tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
+            if name == "srcdoc" and value:
+                # srcdoc単独iframeの中身も書き換えないと相対参照が
+                # 本体オリジンで404・絶対参照がフィルタ直撃になる。
+                sub = _BrowseRewriter(self.base)
+                try:
+                    sub.feed(value)
+                    sub.close()
+                    value = sub.result()
+                except Exception:
+                    pass
+            elif name == "href" and tag in (
+                    "mi", "mo", "mn", "ms", "mtext", "annotation-xml"):
+                value = _rewrite_url(value, self.base, "nav")
+            elif tag in _NAV_ATTRS and name in _NAV_ATTRS[tag]:
                 value = _rewrite_url(value, self.base, "nav")
             elif tag in _ASSET_ATTRS and name in _ASSET_ATTRS[tag]:
                 value = (_rewrite_srcset(value, self.base)
@@ -644,6 +683,7 @@ class _BrowseRewriter(HTMLParser):
             self.out.append(
                 '<input type="hidden" name="u" value="'
                 + html_lib.escape(form_action, quote=True) + '">'
+                '<input type="hidden" name="__browse_form" value="1">'
             )
 
     def handle_startendtag(self, tag: str, attrs: list) -> None:
@@ -768,9 +808,16 @@ async def _require_browse(request: Request, kind: str = "nav") -> str | None:
 @router.get("/browse")
 async def browse_page(request: Request):
     locked = not await is_vip(request)
-    return templates.TemplateResponse(
+    resp = templates.TemplateResponse(
         request, "browse.html", {"active": "browse", "browse_locked": locked}
     )
+    if not request.cookies.get("choco_browse_dev"):
+        # レート制限を利用者単位に分けるための端末ID（個人情報なし）。
+        resp.set_cookie(
+            "choco_browse_dev", secrets.token_hex(8), httponly=True,
+            samesite="lax", max_age=86400 * 365, path="/browse",
+            secure=request.url.scheme == "https")
+    return resp
 
 
 @router.get("/browse/go")
@@ -785,11 +832,30 @@ async def browse_go(request: Request, u: str = ""):
     # GETフォーム送信では入力項目が /browse/go?u=...&q=... の形で来る。
     # u 以外の項目を対象URLのクエリへマージしないと検索フォーム等が
     # 動かない。
-    extra = [(k, v) for k, v in request.query_params.multi_items() if k != "u"]
-    if extra:
+    items = list(request.query_params.multi_items())
+    if any(k == "__browse_form" for k, _v in items):
+        # 本来のGETフォーム送信はactionのクエリを入力項目で置き換える。
+        # 先頭のu（宛先hidden）とマーカーを除いた全項目が入力項目で、
+        # name="u" の項目もそのまま通す。
+        extra = []
+        skipped_u = False
+        for k, v in items:
+            if k == "__browse_form":
+                continue
+            if k == "u" and not skipped_u:
+                skipped_u = True
+                continue
+            extra.append((k, v))
         parsed_target = urlparse(target)
-        merged = parse_qsl(parsed_target.query, keep_blank_values=True) + extra
-        target = urlunparse(parsed_target._replace(query=urlencode(merged)))
+        target = urlunparse(parsed_target._replace(query=urlencode(extra)))
+    else:
+        extra = [(k, v) for k, v in items if k != "u"]
+        if extra:
+            parsed_target = urlparse(target)
+            merged = parse_qsl(parsed_target.query,
+                               keep_blank_values=True) + extra
+            target = urlunparse(parsed_target._replace(
+                query=urlencode(merged)))
     if not await _host_is_safe(urlparse(target).hostname or ""):
         return HTMLResponse(_error_page("そのホストは開けません"), status_code=400, headers=_BROWSE_HEADERS)
     try:
