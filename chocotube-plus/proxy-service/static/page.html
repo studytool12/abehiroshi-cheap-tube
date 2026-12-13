@@ -219,6 +219,7 @@ let tabs = [];        // {id, el(iframe), frame, url, title, home}
 let activeTabId = null;
 let tabSeq = 0;
 let ready = false;
+let pendingNav = null;
 
 function setStatus(t) { statusEl.textContent = t; }
 function setLoading(on) { loadBar.classList.toggle("active", !!on); }
@@ -257,7 +258,9 @@ function applyTheme(name) {
   try { localStorage.setItem("sjTheme", name); } catch (e) {}
 }
 $("themeSel").addEventListener("change", (e) => applyTheme(e.target.value));
-applyTheme(localStorage.getItem("sjTheme") || "pro");
+let savedTheme = "pro";
+try { savedTheme = localStorage.getItem("sjTheme") || "pro"; } catch (e) {}
+applyTheme(["pro","midnight","graphite","ember"].includes(savedTheme) ? savedTheme : "pro");
 
 /* ── URL正規化 ──────────────────────────────────────────────── */
 function normalizeUrl(raw) {
@@ -357,7 +360,11 @@ function navigate(raw) {
   const url = normalizeUrl(raw);
   const tab = activeTab();
   if (!url || !tab) return;
-  if (!ready || !tab.frame) { setStatus("まだ準備中です。少し待ってください"); return; }
+  if (!ready || !tab.frame) {
+    pendingNav = raw;
+    setStatus("準備中です。完了したら自動で開きます");
+    return;
+  }
   hideError();
   tab.home = false; tab.url = url; tab.title = hostOf(url);
   urlInput.value = url;
@@ -568,6 +575,13 @@ async function ensureSwRouting() {
   await new Promise((r) => setTimeout(r, 600));
   return checkSwRouting();
 }
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(label + "がタイムアウトしました")), ms)),
+  ]);
+}
 async function init() {
   renderShortcuts(); renderRecent(); renderBookmarkBar();
   newTab();
@@ -577,21 +591,25 @@ async function init() {
       "Service Workerに対応したブラウザで開いてください。");
     return;
   }
-  const registration = await navigator.serviceWorker.register("/sw.js", {
-    scope: "/", updateViaCache: "none",
-  });
-  await navigator.serviceWorker.ready;
+  const registration = await withTimeout(
+    navigator.serviceWorker.register("/sw.js", {
+      scope: "/", updateViaCache: "none",
+    }), 15000, "Service Worker登録");
+  await withTimeout(navigator.serviceWorker.ready, 15000, "Service Worker起動");
   let serviceworker = navigator.serviceWorker.controller || registration.active;
   if (!serviceworker) {
-    serviceworker = await new Promise((resolve) => {
+    serviceworker = await withTimeout(new Promise((resolve) => {
       navigator.serviceWorker.addEventListener("controllerchange", () => {
         resolve(navigator.serviceWorker.controller);
       }, { once: true });
-    });
+    }), 15000, "Service Worker制御開始");
   }
   // SWがアイドルで終了するとルーティングを忘れるため、生存信号を送り続ける。
   setInterval(() => {
-    try { navigator.serviceWorker.controller?.postMessage("keepalive"); } catch (e) {}
+    try {
+      const c = navigator.serviceWorker.controller;
+      if (c) c.postMessage("keepalive");
+    } catch (e) {}
   }, 10000);
   // SW復帰通知: controller側の再初期化に加え、こちらでも登録を確かめる。
   navigator.serviceWorker.addEventListener("message", (e) => {
@@ -617,14 +635,26 @@ async function init() {
       injectPath: "/static/vendor/controller/controller.inject.js",
     },
   });
-  await controller.wait();
+  await withTimeout(controller.wait(), 20000, "ブラウザ初期化");
   for (const tab of tabs) if (!tab.frame) attachFrame(tab);
   const routed = await ensureSwRouting();
   ready = true;
   setStatus(routed ? "準備完了" : "準備完了（表示できない場合は再読み込み）");
   const initial = new URLSearchParams(location.search).get("u");
-  if (initial) navigate(initial);
+  if (pendingNav) { const p = pendingNav; pendingNav = null; navigate(p); }
+  else if (initial) navigate(initial);
 }
+// 閲覧中にセッションが切れないよう10分ごとに延命する。
+setInterval(() => {
+  fetch("/session/keepalive", { credentials: "same-origin" })
+    .then((r) => {
+      if (r.status === 401) {
+        showError("セッションが切れました",
+          "本体サイトから入り直すと、新しいセッションが発行されます。");
+      }
+    })
+    .catch(() => {});
+}, 10 * 60 * 1000);
 init().catch((err) => {
   console.error(err);
   setStatus("初期化に失敗しました");

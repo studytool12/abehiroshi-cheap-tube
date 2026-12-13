@@ -468,9 +468,13 @@ class ClientV3 extends Client {
             credentials: "same-origin",
             method: method,
             signal,
-            //@ts-expect-error this exists but isnt typed ig
-            duplex: "half",
         };
+        // abehiroshi-cheap patch: duplex is only valid (and required)
+        // for streaming bodies; setting it unconditionally can throw
+        // TypeError in some browsers.
+        if (typeof ReadableStream !== "undefined" && body instanceof ReadableStream) {
+            options.duplex = "half";
+        }
         if (body !== undefined) {
             options.body = body;
         }
@@ -515,8 +519,10 @@ class ClientV3 extends Client {
         for (const status of passStatus) {
             headers.append("x-bare-pass-status", status.toString());
         }
-        splitHeaders(headers);
-        return headers;
+        // abehiroshi-cheap patch: upstream discards splitHeaders' return
+        // value, so headers over 3072 bytes were sent unsplit and could
+        // be rejected by the server. Return the split result.
+        return splitHeaders(headers);
     }
 }
 

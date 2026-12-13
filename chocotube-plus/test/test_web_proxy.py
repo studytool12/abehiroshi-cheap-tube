@@ -108,12 +108,13 @@ state = run_state(base_settings, 2)
 check("有効化＋プレミアムで利用可能", state["available"] is True)
 state = run_state({**base_settings, "web_proxy_enabled": False}, 2)
 check("トグルOFFで停止", state["available"] is False and state["reason"] == "disabled")
+# v1.66: 別アカウントで帯域が分離されたため、本体の帯域モードでは止めない
 state = run_state({**base_settings, "bandwidth_mode": "limited"}, "owner")
-check("帯域limitedで自動停止",
-      state["available"] is False and state["reason"] == "bandwidth_guard")
+check("帯域limitedでも利用可能（別アカウントで帯域分離済み）",
+      state["available"] is True)
 state = run_state({**base_settings, "emergency": True}, "owner")
-check("緊急帯域保護で自動停止",
-      state["available"] is False and state["reason"] == "bandwidth_guard")
+check("緊急帯域保護でも利用可能（別アカウントで帯域分離済み）",
+      state["available"] is True)
 state = run_state(base_settings, None)
 check("一般/VIPは対象外",
       state["available"] is False and state["reason"] == "not_eligible")

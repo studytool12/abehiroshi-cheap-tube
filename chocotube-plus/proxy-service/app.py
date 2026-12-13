@@ -110,6 +110,30 @@ def _record_auth_failure(ip: str) -> None:
         _auth_failures.clear()
 
 
+@app.get("/session/keepalive")
+async def session_keepalive(request: Request):
+    """閲覧中にセッションを延命する（60分で切れて見れなくなる対策）。
+
+    有効なセッションがある場合だけ新しいセッションクッキーを発行する。
+    切れている場合は401を返し、ページ側が入り直し案内を出す。"""
+    payload = _session_payload(request.cookies)
+    if payload is None:
+        return JSONResponse({"ok": False, "error": "unauthorized"},
+                            status_code=401,
+                            headers={"Cache-Control": "no-store"})
+    session = token_auth.issue_token(
+        _secret(), "session", payload["level"], token_auth.SESSION_TTL_SECONDS)
+    response = JSONResponse({"ok": True},
+                            headers={"Cache-Control": "no-store"})
+    secure = request.headers.get("x-forwarded-proto", request.url.scheme) == "https"
+    response.set_cookie(
+        COOKIE_NAME, session,
+        max_age=token_auth.SESSION_TTL_SECONDS,
+        httponly=True, secure=secure, samesite="lax", path="/",
+    )
+    return response
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "configured": bool(_secret()), "mode": "bare"}
@@ -222,7 +246,7 @@ async def vendor_static(request: Request, path: str):
     return FileResponse(
         target,
         media_type=_MEDIA_TYPES.get(target.suffix, "application/octet-stream"),
-        headers={"Cache-Control": "private, max-age=86400"},
+        headers={"Cache-Control": "private, no-cache"},
     )
 
 

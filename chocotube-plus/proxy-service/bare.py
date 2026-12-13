@@ -21,7 +21,7 @@
 
 環境変数:
 - BARE_BANDWIDTH_KBPS : 全体合算の速度制限 KB/s（既定 1024、0で無制限）
-- BARE_CONCURRENCY    : 同時接続数上限（既定 32）
+- BARE_CONCURRENCY    : 同時接続数上限（既定 64）
 - BARE_MAX_RESPONSE_MB: 1レスポンスの上限 MB（既定 100）
 - BARE_MONTHLY_MAX_MB : 月間転送量上限 MB（既定 4000。プロセス再起動で
                         集計はリセットされる点に注意）
@@ -39,7 +39,7 @@ import os
 import re
 import ssl
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
@@ -72,7 +72,6 @@ _BASE_FORWARD = ["accept-encoding", "accept-language"]
 _BASE_FORWARD_CACHE = ["if-modified-since", "if-none-match", "cache-control"]
 _BASE_PASS = ["content-encoding", "content-length", "last-modified"]
 _BASE_PASS_CACHE = ["if-modified-since", "if-none-match", "cache-control"]
-_BASE_PASS_STATUS_CACHE = [304]
 
 
 def _env_int(name: str, default: int, minimum: int = 0) -> int:
@@ -118,7 +117,7 @@ class _Limiter:
         self._semaphore_limit = 0
 
     def get_semaphore(self) -> asyncio.Semaphore:
-        limit = max(1, _env_int("BARE_CONCURRENCY", 32, 1))
+        limit = max(1, _env_int("BARE_CONCURRENCY", 64, 1))
         if self.semaphore is None or self._semaphore_limit != limit:
             self.semaphore = asyncio.Semaphore(limit)
             self._semaphore_limit = limit
@@ -202,8 +201,11 @@ def _parse_header_list(raw: str | None) -> list[str]:
 
 # ── 宛先検証（SSRF対策） ─────────────────────────────────────────────
 
-async def _resolve_and_validate(host: str, port: int) -> str:
-    """ホスト名を解決し、全IPがグローバルであることを検証して接続先IPを返す。"""
+async def _resolve_and_validate(host: str, port: int) -> list[str]:
+    """ホスト名を解決し、全IPがグローバルであることを検証して接続先候補を返す。
+
+    候補は解決順のまま全て返す。接続時に順に試すことで、IPv6が先に
+    返るがIPv6経路が無い環境（Render等）でもIPv4へ落ちて接続できる。"""
     # IPリテラルはそのまま検証する。
     try:
         ip = ipaddress.ip_address(host)
@@ -231,7 +233,12 @@ async def _resolve_and_validate(host: str, port: int) -> str:
             if not ip.is_global:
                 raise BareError(403, "FORBIDDEN_DESTINATION",
                                 "この宛先へは接続できません。")
-    return str(ips[0])
+    seen: list[str] = []
+    for ip in ips:
+        text = str(ip)
+        if text not in seen:
+            seen.append(text)
+    return seen
 
 
 # ── 上流HTTPクライアント（検証済みIPへ直接接続） ─────────────────────
@@ -359,22 +366,27 @@ class _Upstream:
             pass
 
 
-async def _connect(ip: str, port: int, host: str, use_tls: bool) -> _Upstream:
+async def _connect(ips: list[str], port: int, host: str,
+                   use_tls: bool) -> _Upstream:
+    """検証済みIP候補へ順に接続を試みる。全滅したら CONNECT_ERROR。"""
     ssl_context = None
     server_hostname = None
     if use_tls:
         ssl_context = ssl.create_default_context()
         ssl_context.set_alpn_protocols(["http/1.1"])
         server_hostname = host
-    try:
-        reader, writer = await asyncio.wait_for(
-            asyncio.open_connection(
-                ip, port, ssl=ssl_context, server_hostname=server_hostname,
-                limit=1024 * 1024),
-            timeout=_CONNECT_TIMEOUT)
-    except (OSError, asyncio.TimeoutError, ssl.SSLError):
-        raise BareError(502, "CONNECT_ERROR", "宛先へ接続できませんでした。")
-    return _Upstream(reader, writer)
+    for ip in ips:
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(
+                    ip, port, ssl=ssl_context,
+                    server_hostname=server_hostname,
+                    limit=1024 * 1024),
+                timeout=_CONNECT_TIMEOUT)
+            return _Upstream(reader, writer)
+        except (OSError, asyncio.TimeoutError, ssl.SSLError):
+            continue
+    raise BareError(502, "CONNECT_ERROR", "宛先へ接続できませんでした。")
 
 
 # ── Bare v3 ハンドラ ─────────────────────────────────────────────────
@@ -426,7 +438,11 @@ async def _handle(request: Request):
     pass_headers += [h for h in _parse_header_list(
         request.headers.get("x-bare-pass-headers"))
         if h not in _FORBIDDEN_PASS]
-    pass_status = list(_BASE_PASS_STATUS_CACHE if cache else [])
+    # 注意: cache時でも304は素通ししない。bare-transport の
+    # readBareResponse は !response.ok（304含む）で例外を投げるため、
+    # HTTPステータスは200で返し、実ステータスは x-bare-status で伝える。
+    # クライアントが x-bare-pass-status で明示要求した場合のみ素通しする。
+    pass_status: list[int] = []
     for raw in _parse_header_list(request.headers.get("x-bare-pass-status")):
         if raw.isdigit():
             pass_status.append(int(raw))
@@ -468,7 +484,7 @@ async def _handle(request: Request):
         body = b"".join(chunks)
         await limiter.throttle(len(body))
 
-    ip = await _resolve_and_validate(host, port)
+    ips = await _resolve_and_validate(host, port)
 
     semaphore = limiter.get_semaphore()
     try:
@@ -477,10 +493,10 @@ async def _handle(request: Request):
         raise BareError(503, "TOO_MANY_CONNECTIONS", "同時接続数が上限に達しています。")
     upstream = None
     try:
-        upstream = await _connect(ip, port, host, use_tls)
-        path = parsed.path or "/"
+        upstream = await _connect(ips, port, host, use_tls)
+        path = quote(parsed.path or "/", safe="/%:@!$&'()*+,;=~-._")
         if parsed.query:
-            path += "?" + parsed.query
+            path += "?" + quote(parsed.query, safe="/%:@!$&'()*+,;=~-._?")
         authority = host if port in (80, 443) else f"{host}:{port}"
         if ":" in host and not host.startswith("["):  # IPv6リテラル
             authority = f"[{host}]" if port in (80, 443) else f"[{host}]:{port}"
@@ -490,7 +506,8 @@ async def _handle(request: Request):
         if request.method not in ("GET", "HEAD") or body:
             lines.append(f"Content-Length: {len(body)}")
         lines.append("Connection: close")
-        upstream.writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("iso-8859-1"))
+        # ヘッダー値に非ASCII（クッキー等）が混ざっても落ちないようUTF-8で送る。
+        upstream.writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("utf-8"))
         if body:
             upstream.writer.write(body)
         await asyncio.wait_for(upstream.writer.drain(), timeout=_READ_TIMEOUT)
@@ -504,17 +521,19 @@ async def _handle(request: Request):
 
     # Bare応答ヘッダーを組み立てる。
     headers_obj: dict[str, object] = {}
+    canonical: dict[str, str] = {}
     for name, value in resp_headers:
         if name.lower() in _HOP_BY_HOP and name.lower() != "content-length":
             continue
-        if name in headers_obj:
-            existing = headers_obj[name]
+        key = canonical.setdefault(name.lower(), name)
+        if key in headers_obj:
+            existing = headers_obj[key]
             if isinstance(existing, list):
                 existing.append(value)
             else:
-                headers_obj[name] = [existing, value]
+                headers_obj[key] = [existing, value]
         else:
-            headers_obj[name] = value
+            headers_obj[key] = value
     response_headers: dict[str, str] = {
         "x-bare-status": str(status),
         "x-bare-status-text": status_text,

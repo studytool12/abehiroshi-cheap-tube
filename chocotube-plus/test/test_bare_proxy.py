@@ -115,6 +115,8 @@ class UpstreamHandler(BaseHTTPRequestHandler):
                 self._send(200, data, {"Content-Type": "text/plain"})
         elif self.path == "/notfound":
             self._send(404, b"nope", {"Content-Type": "text/plain"})
+        elif self.path == "/notmod":
+            self._send(304, b"", {"ETag": '"abc"'})
         elif self.path == "/big-headers":
             self._send(200, b"ok", {"X-Big": "x" * 5000})
         else:
@@ -266,6 +268,36 @@ check("CR/LF混入ヘッダーを拒否", resp.status_code == 400)
 
 resp = client.get("/bare/v3/", headers={"X-Bare-Headers": "{}"})
 check("X-Bare-URLなしは400", resp.status_code == 400)
+
+# ── v1.66 バグチェック回帰テスト ─────────────────────────────────────
+# 304はHTTPステータス200で返し x-bare-status で伝える
+# （bare-transport は !response.ok で例外を投げるため）
+resp = client.get("/bare/v3/?cache=abc", headers={
+    "X-Bare-URL": UPSTREAM + "/notmod", "X-Bare-Headers": "{}"})
+check("304はHTTP200＋x-bare-status:304で返す",
+      resp.status_code == 200 and resp.headers.get("x-bare-status") == "304")
+
+# セッション延命エンドポイント
+resp = client.get("/session/keepalive")
+check("セッション延命が新しいクッキーを発行する",
+      resp.status_code == 200 and "web_proxy_session=" in resp.headers.get("set-cookie", ""))
+resp = TestClient(proxy_app_module.app, raise_server_exceptions=False).get("/session/keepalive")
+check("未認証のセッション延命は401", resp.status_code == 401)
+
+# 静的vendorは再検証必須（古いvendorが残らない）
+resp = client.get("/static/vendor/bare/index.mjs")
+check("vendor静的ファイルはno-cacheで再検証される",
+      resp.status_code == 200 and "no-cache" in resp.headers.get("cache-control", ""))
+
+# 同梱bare-transportの改変点（分割ヘッダー戻り値・duplex条件・credentials）
+with open(os.path.join(PROXY_DIR, "static/vendor/bare/index.mjs"), encoding="utf-8") as f:
+    bare_js = f.read()
+check("bare-transportが分割ヘッダーの結果を返す",
+      "return splitHeaders(headers);" in bare_js)
+check("bare-transportのduplexはストリーミング時のみ",
+      "body instanceof ReadableStream" in bare_js)
+check("bare-transportがセッションCookieを送る",
+      'credentials: "same-origin"' in bare_js)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)

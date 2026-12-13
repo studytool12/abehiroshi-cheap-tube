@@ -8,9 +8,12 @@ Render無料枠（月5GB）から切り離すため。本体は入口リンク�
 有効化条件（全て満たしたときだけ入口を出し、トークンを発行する）:
 - 環境変数 WEB_PROXY_SERVICE_URL と WEB_PROXY_TOKEN_SECRET が設定済み
 - owner が管理パネルで web_proxy_enabled をオンにしている（既定オフ）
-- 帯域モードが limited でなく、緊急帯域保護モードでもない
-  （帯域逼迫時はトークン発行を止めて自動停止する）
 - 利用者がプレミアム（level2）または owner
+
+本体の帯域モード（limited/緊急）では停止しない。別サービスは別
+Renderアカウントで帯域枠が本体と分離されており、本体の帯域逼迫を
+理由に閲覧できなくなるのは本末転倒なため（v1.66）。帯域保護は
+別サービス側の速度・転送量上限と owner トグルで行う。
 - アクセス制限（IPブロック・非公開）は既存ミドルウェアが先に判定する
 
 未設定・オフの間は入口リンクを出さず、従来挙動と完全に同一。
@@ -107,8 +110,6 @@ async def web_proxy_state(request: Request) -> dict:
         reason = "not_configured"
     elif not toggle:
         reason = "disabled"
-    elif emergency or effective_mode == "limited":
-        reason = "bandwidth_guard"
     elif level is None:
         reason = "not_eligible"
     return {
@@ -155,7 +156,6 @@ async def api_owner_web_proxy(request: Request):
 _REASON_MESSAGES = {
     "not_configured": "Webプロキシはまだ準備中です（別サービスの接続設定が入っていません）。",
     "disabled": "Webプロキシは現在オフになっています。",
-    "bandwidth_guard": "帯域保護のため、Webプロキシは一時停止中です。",
     "not_eligible": "Webプロキシはプレミアム/owner限定の機能です。",
 }
 
