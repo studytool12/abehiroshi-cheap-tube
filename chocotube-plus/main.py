@@ -2,7 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.gzip import GZipMiddleware
@@ -267,6 +267,24 @@ class AccessControlMiddleware(BaseHTTPMiddleware):
         return _access_restricted_response(request, normalized)
 
 
+def _unauthenticated_response(request):
+    """未ログイン時の応答。API はログイン画面HTMLへ飛ばさない。
+
+    fetch() はリダイレクトを追ってログイン画面のHTMLを200で受け取るため、
+    JSONとして読めず「原因不明の失敗」になっていた。API には401 JSONを
+    返し、画面側がログイン切れとして扱えるようにする。"""
+    if request.url.path.startswith("/api/"):
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(
+            {"ok": False, "error": "unauthorized",
+             "message": "ログインが必要です"},
+            status_code=401,
+            headers={"Cache-Control": "no-store"},
+        )
+    return RedirectResponse(url="/login")
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         path = request.url.path
@@ -274,7 +292,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
         token = request.cookies.get(AUTH_COOKIE_NAME)
         if not token or not token.startswith(AUTH_COOKIE_VALUE):
-            return RedirectResponse(url="/login")
+            return _unauthenticated_response(request)
         # ログイン Cookie にはセッション世代番号が埋め込まれている
         #（"choco_session_ok" だけ＝世代 0、"choco_session_ok:3"＝世代 3）。
         # owner の一括強制ログアウトで世代が上がると、古い Cookie は無効になる。
@@ -282,14 +300,14 @@ class AuthMiddleware(BaseHTTPMiddleware):
         rest = token[len(AUTH_COOKIE_VALUE):]
         if rest:
             if not rest.startswith(":"):
-                return RedirectResponse(url="/login")
+                return _unauthenticated_response(request)
             try:
                 generation = int(rest[1:])
             except ValueError:
-                return RedirectResponse(url="/login")
+                return _unauthenticated_response(request)
         current = await core.get_session_generation()
         if current is not None and generation != current:
-            response = RedirectResponse(url="/login")
+            response = _unauthenticated_response(request)
             response.delete_cookie(AUTH_COOKIE_NAME, secure=request.url.scheme == "https")
             return response
         return await call_next(request)
@@ -325,7 +343,10 @@ async def lifespan(app: FastAPI):
     await core.http_client.aclose()
 
 
-app = FastAPI(lifespan=lifespan)
+# API仕様書（/docs・/openapi.json）は出さない。ログイン済みの一般ユーザーに
+# owner専用APIを含む全エンドポイント一覧が見えてしまうため（別サービスと同様）。
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None,
+              openapi_url=None)
 
 app.include_router(proxy.router)
 app.include_router(thumb.router)
@@ -349,11 +370,72 @@ app.include_router(tool_programing.router)
 
 app.mount("/static", StaticFiles(directory="templates/static"), name="static")
 app.mount("/photo", StaticFiles(directory="photo"), name="photo")
+
+
+def _not_found_response(request, status: int = 404):
+    """不明パス・メソッド違いの応答。真っ白な空応答や生の
+    {"detail": ...} をユーザーに見せない。"""
+    from fastapi.responses import HTMLResponse, JSONResponse
+
+    path = request.url.path
+    if path.startswith(("/api/", "/static/", "/photo/")):
+        return JSONResponse(
+            {"ok": False, "error": "not_found" if status == 404
+             else "method_not_allowed",
+             "message": "見つかりませんでした" if status == 404
+             else "この方法では開けません"},
+            status_code=status,
+            headers={"Cache-Control": "no-store"},
+        )
+    title = "ページが見つかりません" if status == 404 else "この方法では開けません"
+    html = f"""<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} | abehiroshi-cheap</title>
+<style>body{{margin:0;background:#0b1220;color:#e5edf7;font-family:system-ui,sans-serif;
+display:flex;min-height:100vh;align-items:center;justify-content:center}}
+.card{{max-width:480px;padding:32px 28px;background:#111c30;border:1px solid #24365a;
+border-radius:16px;margin:16px}}h1{{font-size:20px;margin:0 0 12px}}
+p{{line-height:1.7;color:#b9c7dd}}a.btn{{display:inline-block;margin:8px 8px 0 0;
+padding:10px 18px;border-radius:999px;background:#0d9488;color:#fff;
+text-decoration:none;font-weight:600}}</style></head>
+<body><div class="card"><h1>{title}</h1>
+<p>URLが間違っているか、ページが移動・削除されています。</p>
+<a class="btn" href="/">トップへ戻る</a>
+<a class="btn" href="/browse">ブラウジングへ</a>
+</div></body></html>"""
+    return HTMLResponse(html, status_code=status,
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.exception_handler(404)
+async def not_found_handler(request, exc):
+    return _not_found_response(request, 404)
+
+
+@app.exception_handler(405)
+async def method_not_allowed_handler(request, exc):
+    return _not_found_response(request, 405)
+
+
 # ↓不明なパスは 404 を返す。（v1.74 で /tool/youtube/wista* は削除済み）
+# ただし末尾スラッシュ違い（/browse/ 等）は正しいパスへ寄せる。
+# catch-all が先に当たるため FastAPI の redirect_slashes が効かず、
+# 以前は /browse/ が真っ白な404になっていた。
 @app.get("/{full_path:path}")
-async def spa_fallback(full_path: str):
-    from fastapi.responses import Response
-    return Response(status_code=404)
+async def spa_fallback(request: Request, full_path: str):
+    from fastapi.responses import RedirectResponse
+
+    path = "/" + full_path
+    if len(path) > 1 and path.endswith("/"):
+        stripped = path.rstrip("/")
+        known = {getattr(route, "path", "") for route in app.routes}
+        if stripped in known:
+            query = request.url.query
+            return RedirectResponse(
+                url=stripped + (f"?{query}" if query else ""),
+                status_code=302)
+    return _not_found_response(request, 404)
 
 class StaticCacheMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):

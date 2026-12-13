@@ -39,13 +39,14 @@ _BROWSE_ASSET_MAX_BYTES = 5 * 1024 * 1024
 _BROWSE_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
 # 同時取得は全体で 3 件まで。
 _BROWSE_SEMAPHORE = asyncio.Semaphore(3)
-# 1IP あたり 10 分に 20 件まで。
+# 1IP あたり 10 分に 40 件まで。学校はNATで全員が同じIPになるため、
+# 小さすぎると複数人で使っただけで全員が止まってしまう。
 _BROWSE_RATE_WINDOW_SECONDS = 10 * 60
-_BROWSE_RATE_MAX = 20
+_BROWSE_RATE_MAX = 40
 # 素材（画像・CSS・JS）はページ1枚で数十件になるため、ナビゲーションと
 # 同じ枠で数えると表示が途中で壊れる。枠を分けて素材側は大きく取る
 # （帯域はサイズ上限と同時取得数で守る）。
-_BROWSE_ASSET_RATE_MAX = 300
+_BROWSE_ASSET_RATE_MAX = 600
 _browse_rate: dict[tuple[str, str], tuple[int, float]] = {}
 
 # 自サイトへの取得（ループ防止）と危険なホストを拒否する。
@@ -169,6 +170,16 @@ def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str |
     host = (parsed.hostname or "").lower()
     if not host:
         return None, "URLの形式が正しくありません"
+    if parsed.username or parsed.password:
+        # 認証情報は案内バーのURL表示にも出てしまうため受け付けない。
+        return None, "認証情報付きURLは開けません"
+    try:
+        port = parsed.port
+    except ValueError:
+        return None, "URLの形式が正しくありません"
+    if port is not None and port < 1024 and port not in (80, 443):
+        # 高機能ブラウザ（Bare）側と揃え、特権ポートへの接続はしない。
+        return None, "そのポートは開けません"
     if own_host and host == own_host.lower():
         return None, "このサイト自体はプロキシ経由で開けません"
     return raw, None
@@ -422,6 +433,10 @@ class _BrowseRewriter(HTMLParser):
                 value = _rewrite_css_urls(value, self.base)
             if tag == "form" and name == "method":
                 value = "get"  # POST は未対応のため GET に寄せる（第2段階で検討）
+            if name == "formmethod":
+                # ボタン側の formmethod=post はフォームの method より
+                # 優先されるため、こちらも GET に寄せないと送信できない。
+                value = "get"
             new_attrs.append((name, value))
         # 遅延読み込み画像（data-src 等）はJSが動かない簡易表示では
         # プレースホルダのままになるため、本来の画像URLへ差し替える。
@@ -546,8 +561,9 @@ def _inject_bar(html_text: str, target_url: str) -> str:
 def _error_page(message: str) -> str:
     return (
         "<!DOCTYPE html><html lang=\"ja\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         "<title>開けませんでした — ブラウジング</title></head>"
-        "<body style=\"font-family:sans-serif;max-width:640px;margin:40px auto;padding:0 16px;\">"
+        "<body style=\"font-family:sans-serif;max-width:640px;margin:40px auto;padding:0 16px;line-height:1.7;\">"
         f"<h1 style=\"font-size:1.1rem;\">ページを開けませんでした</h1><p>{html_lib.escape(message)}</p>"
         "<p><a href=\"/browse\">ブラウジングに戻る</a></p></body></html>"
     )
@@ -575,10 +591,10 @@ async def browse_go(request: Request, u: str = ""):
     """ページを取得して書き換えて返す（owner／VIPのみ）。"""
     denied = await _require_browse(request)
     if denied:
-        return HTMLResponse(_error_page(denied), status_code=403)
+        return HTMLResponse(_error_page(denied), status_code=403, headers=_BROWSE_HEADERS)
     target, err = _normalize_target(u, request.url.hostname)
     if err:
-        return HTMLResponse(_error_page(err), status_code=400)
+        return HTMLResponse(_error_page(err), status_code=400, headers=_BROWSE_HEADERS)
     # GETフォーム送信では入力項目が /browse/go?u=...&q=... の形で来る。
     # u 以外の項目を対象URLのクエリへマージしないと検索フォーム等が
     # 動かない。
@@ -588,26 +604,26 @@ async def browse_go(request: Request, u: str = ""):
         merged = parse_qsl(parsed_target.query, keep_blank_values=True) + extra
         target = urlunparse(parsed_target._replace(query=urlencode(merged)))
     if not await _host_is_safe(urlparse(target).hostname or ""):
-        return HTMLResponse(_error_page("そのホストは開けません"), status_code=400)
+        return HTMLResponse(_error_page("そのホストは開けません"), status_code=400, headers=_BROWSE_HEADERS)
     try:
         status, content_type, body, final_url = await _fetch_capped(target, request.url.hostname)
     except _BrowseBlocked:
-        return HTMLResponse(_error_page("そのホストは開けません"), status_code=400)
+        return HTMLResponse(_error_page("そのホストは開けません"), status_code=400, headers=_BROWSE_HEADERS)
     except _BrowseTooLarge as e:
         return HTMLResponse(
             _error_page(f"ページが大きすぎます（上限 {e.cap // 1024 // 1024}MB）"),
-            status_code=413,
+            status_code=413, headers=_BROWSE_HEADERS,
         )
     except httpx.TimeoutException:
-        return HTMLResponse(_error_page("取得がタイムアウトしました"), status_code=504)
+        return HTMLResponse(_error_page("取得がタイムアウトしました"), status_code=504, headers=_BROWSE_HEADERS)
     except Exception:
-        return HTMLResponse(_error_page("取得できませんでした"), status_code=502)
+        return HTMLResponse(_error_page("取得できませんでした"), status_code=502, headers=_BROWSE_HEADERS)
     if status >= 400:
         return HTMLResponse(
             _error_page(f"取得先が {status} を返しました"), status_code=502,
             headers=_BROWSE_HEADERS,
         )
-    if status in (204, 304) or 300 <= status < 400:
+    if status < 200 or status in (204, 304) or 300 <= status < 400 or not body:
         # Location無しリダイレクトや中身無し応答をそのまま返すと
         # 真っ白なページになるため、案内ページにする。
         return HTMLResponse(
@@ -617,8 +633,11 @@ async def browse_go(request: Request, u: str = ""):
     headers = dict(_BROWSE_HEADERS)
     # Content-Type が無い/汎用でも中身がHTMLなら表示する
     # （ダウンロード扱いになって見れないサイト対策）。
-    looks_html = body[:512].lstrip().lower().startswith(
-        (b"<!doctype html", b"<html"))
+    head = body[:512].lstrip().lower()
+    looks_html = head.startswith(
+        (b"<!doctype html", b"<html", b"<head", b"<body", b"<title",
+         b"<meta", b"<link", b"<style", b"<div", b"<table", b"<form",
+         b"<main", b"<section", b"<article", b"<header", b"<nav"))
     if "text/html" in content_type.lower() or \
             "application/xhtml+xml" in content_type.lower() or (
             looks_html and content_type.split(";")[0].strip().lower()
@@ -628,7 +647,7 @@ async def browse_go(request: Request, u: str = ""):
         try:
             rw.feed(text)
         except Exception:
-            return HTMLResponse(_error_page("ページの書き換えに失敗しました"), status_code=502)
+            return HTMLResponse(_error_page("ページの書き換えに失敗しました"), status_code=502, headers=_BROWSE_HEADERS)
         return HTMLResponse(
             _inject_bar(rw.result(), final_url),
             headers={**headers, "Content-Type": "text/html; charset=utf-8"},
@@ -637,7 +656,7 @@ async def browse_go(request: Request, u: str = ""):
         text = _decode_text(body, content_type)
         return Response(
             _rewrite_css_urls(text, final_url),
-            media_type="text/css",
+            media_type="text/css; charset=utf-8",
             headers=headers,
         )
     return Response(body, media_type=content_type.split(";")[0] or "application/octet-stream", headers=headers)
@@ -671,5 +690,5 @@ async def browse_res(request: Request, u: str = ""):
     headers = dict(_BROWSE_HEADERS)
     if "text/css" in content_type.lower():
         text = _decode_text(body, content_type)
-        return Response(_rewrite_css_urls(text, final_url), media_type="text/css", headers=headers)
+        return Response(_rewrite_css_urls(text, final_url), media_type="text/css; charset=utf-8", headers=headers)
     return Response(body, media_type=content_type.split(";")[0] or "application/octet-stream", headers=headers)

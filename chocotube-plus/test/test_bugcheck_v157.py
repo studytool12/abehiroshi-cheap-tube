@@ -89,7 +89,8 @@ def main():
 
     # レート制限: 素材はナビゲーション枠を消費しない
     _browse_rate.clear()
-    for _ in range(20):
+    # v1.69: 学校NAT共有IP前提で上限は40件/10分に緩和
+    for _ in range(40):
         assert not _rate_limited("1.2.3.4", "nav")
     assert _rate_limited("1.2.3.4", "nav")
     assert not _rate_limited("1.2.3.4", "asset")

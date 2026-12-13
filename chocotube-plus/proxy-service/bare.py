@@ -50,6 +50,9 @@ MAX_HEADER_VALUE = 3072  # Bare仕様の分割閾値
 _MAX_REQUEST_BODY = 64 * 1024 * 1024
 _CONNECT_TIMEOUT = 10.0
 _READ_TIMEOUT = 30.0
+# ボディ受信中の無通信タイムアウト。SSE・long-poll・一時停止する
+# ストリームを30秒で切ると「途中で止まる」ため、ヘッダーより長く取る。
+_BODY_READ_TIMEOUT = 120.0
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
 # 転送しない hop-by-hop / 危険ヘッダー（小文字）
@@ -274,6 +277,17 @@ async def _resolve_and_validate(host: str, port: int) -> list[str]:
 
 # ── 上流HTTPクライアント（検証済みIPへ直接接続） ─────────────────────
 
+def _decode_header_text(raw: bytes) -> str:
+    """ヘッダー行を文字列化する。
+
+    規格上は latin-1 だが、生UTF-8で日本語を送る上流がある。
+    UTF-8として正しく読める場合はそちらを優先し、文字化けを防ぐ。"""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("iso-8859-1")
+
+
 class _Upstream:
     def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         self.reader = reader
@@ -283,11 +297,12 @@ class _Upstream:
         return await asyncio.wait_for(self.reader.readline(), timeout=_READ_TIMEOUT)
 
     async def read_response_head(self) -> tuple[int, str, list[tuple[str, str]]]:
+        interim = 0
         while True:
             line = await self._readline()
             if not line:
                 raise BareError(502, "UPSTREAM_CLOSED", "宛先が応答前に切断しました。")
-            parts = line.decode("iso-8859-1").strip().split(" ", 2)
+            parts = _decode_header_text(line).strip().split(" ", 2)
             if len(parts) < 2 or not parts[0].startswith("HTTP/"):
                 raise BareError(502, "UPSTREAM_INVALID", "宛先の応答が不正です。")
             try:
@@ -304,16 +319,22 @@ class _Upstream:
                     raise BareError(502, "UPSTREAM_INVALID", "宛先のヘッダーが大きすぎます。")
                 if hline in (b"\r\n", b"\n", b""):
                     break
-                text = hline.decode("iso-8859-1").rstrip("\r\n")
+                text = _decode_header_text(hline).rstrip("\r\n")
                 if text[:1] in (" ", "\t") and headers:  # obs-fold は前行へ連結
                     name, value = headers[-1]
                     headers[-1] = (name, value + " " + text.strip())
                     continue
                 if ":" not in text:
-                    raise BareError(502, "UPSTREAM_INVALID", "宛先のヘッダーが不正です。")
+                    # コロンの無い行1つで応答全体を落とさない。
+                    # その行だけ捨てて、表示できる分は表示する。
+                    continue
                 name, value = text.split(":", 1)
                 headers.append((name.strip(), value.strip()))
             if 100 <= status < 200 and status != 101:
+                interim += 1
+                if interim > 10:
+                    raise BareError(502, "UPSTREAM_INVALID",
+                                    "宛先の中間応答が多すぎます。")
                 continue  # 1xx 中間応答は読み飛ばす
             if status == 101:
                 raise BareError(502, "UPSTREAM_INVALID",
@@ -355,6 +376,8 @@ class _Upstream:
                     size = int(line.decode("iso-8859-1").strip().split(";")[0], 16)
                 except ValueError:
                     raise BareError(502, "UPSTREAM_INVALID", "chunked応答が不正です。")
+                if size < 0:
+                    raise BareError(502, "UPSTREAM_INVALID", "chunked応答が不正です。")
                 if size == 0:
                     # トレーラーを読み飛ばす
                     while True:
@@ -366,7 +389,7 @@ class _Upstream:
                 while remaining > 0:
                     chunk = await asyncio.wait_for(
                         self.reader.read(min(16384, remaining)),
-                        timeout=_READ_TIMEOUT)
+                        timeout=_BODY_READ_TIMEOUT)
                     if not chunk:
                         raise BareError(502, "UPSTREAM_CLOSED",
                                         "宛先が途中で切断しました。")
@@ -375,14 +398,20 @@ class _Upstream:
                 await self._readline()  # チャンク末尾のCRLF
         elif "content-length" in lower:
             try:
-                remaining = int(lower["content-length"][0])
+                # 重複ヘッダーが "5, 5" と結合されて来る上流がある。
+                parts = [int(v) for v in
+                         lower["content-length"][0].split(",")]
+                if len(set(parts)) != 1:
+                    raise ValueError("conflicting content-length")
+                remaining = parts[0]
             except ValueError:
                 raise BareError(502, "UPSTREAM_INVALID", "Content-Lengthが不正です。")
             if remaining < 0:
                 raise BareError(502, "UPSTREAM_INVALID", "Content-Lengthが不正です。")
             while remaining > 0:
                 chunk = await asyncio.wait_for(
-                    self.reader.read(min(16384, remaining)), timeout=_READ_TIMEOUT)
+                    self.reader.read(min(16384, remaining)),
+                    timeout=_BODY_READ_TIMEOUT)
                 if not chunk:
                     raise BareError(502, "UPSTREAM_CLOSED", "宛先が途中で切断しました。")
                 remaining -= len(chunk)
@@ -390,7 +419,7 @@ class _Upstream:
         else:
             while True:
                 chunk = await asyncio.wait_for(
-                    self.reader.read(16384), timeout=_READ_TIMEOUT)
+                    self.reader.read(16384), timeout=_BODY_READ_TIMEOUT)
                 if not chunk:
                     break
                 yield await emit(chunk)
@@ -453,6 +482,12 @@ async def _handle(request: Request):
     if parsed.username or parsed.password:
         raise BareError(400, "INVALID_BARE_URL", "認証情報付きURLは対応していません。")
     host = parsed.hostname
+    # 日本語ドメイン等は punycode に直してから解決・SNI・Host に使う。
+    # 生のUTF-8 Host は上流に弾かれて表示できないことがある。
+    try:
+        host = host.encode("idna").decode("ascii")
+    except (UnicodeError, ValueError):
+        raise BareError(400, "INVALID_BARE_URL", "X-Bare-URL が不正です。")
     use_tls = parsed.scheme == "https"
     port = port or (443 if use_tls else 80)
     if port < 1024 and port not in (80, 443) and not _allow_private():
@@ -533,9 +568,11 @@ async def _handle(request: Request):
         path = quote(parsed.path or "/", safe="/%:@!$&'()*+,;=~-._")
         if parsed.query:
             path += "?" + quote(parsed.query, safe="/%:@!$&'()*+,;=~-._?")
-        authority = host if port in (80, 443) else f"{host}:{port}"
+        default_port = 443 if use_tls else 80
+        authority = host if port == default_port else f"{host}:{port}"
         if ":" in host and not host.startswith("["):  # IPv6リテラル
-            authority = f"[{host}]" if port in (80, 443) else f"[{host}]:{port}"
+            authority = (f"[{host}]" if port == default_port
+                         else f"[{host}]:{port}")
         lines = [f"{request.method} {path} HTTP/1.1", f"Host: {authority}"]
         for name, value in outgoing:
             lines.append(f"{name}: {value}")
@@ -579,15 +616,17 @@ async def _handle(request: Request):
             headers_obj[key] = value
     response_headers: dict[str, str] = {
         "x-bare-status": str(status),
-        "x-bare-status-text": status_text,
-        "x-bare-headers": json.dumps(headers_obj, ensure_ascii=False),
+        "x-bare-status-text": "".join(
+            c if 0x20 <= ord(c) != 0x7F else " " for c in status_text),
+        "x-bare-headers": json.dumps(headers_obj, ensure_ascii=True),
         "cache-control": "no-store",
     }
     resp_lower: dict[str, str] = {}
     for name, value in resp_headers:
         resp_lower.setdefault(name.lower(), value)
     for name in pass_headers:
-        if name in resp_lower and name not in response_headers:
+        if name in resp_lower and name not in response_headers \
+                and _valid_header(name, resp_lower[name]):
             # content-length は実フレーミングと一致する場合のみ通す。
             if name == "content-length":
                 if "chunked" in resp_lower.get("transfer-encoding", "").lower():

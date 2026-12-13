@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ブラウザ | abehiroshi-cheap</title>
+<link rel="icon" href="/favicon.ico">
 <style>
   /* 本体のダーク4テーマ（Pro/Midnight/Graphite/Ember）に合わせた配色 */
   :root, [data-theme="pro"] {
@@ -132,6 +133,10 @@
     overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .panelItem .del { flex:none; border:0; background:transparent; color:var(--muted);
     font-size:15px; padding:6px; }
+  @media (pointer:coarse) {
+    /* 16px未満のselectはiPad Safariでフォーカス時に自動ズームする */
+    #themeSel, #searchSel { font-size:16px; }
+  }
   @media (max-width:640px) {
     #status { display:none; }
     #backBtn { padding:8px 10px; font-size:13px; }
@@ -296,9 +301,20 @@ $("searchSel").addEventListener("change", (e) => {
 function normalizeUrl(raw) {
   const text = (raw || "").trim();
   if (!text) return null;
-  if (/^https?:\/\//i.test(text)) return text.replace(/ /g, "%20");
-  if (text.startsWith("//")) return "https:" + text;
-  if (/^[^\s]+\.[^\s]+$/.test(text)) return "https://" + text;
+  let candidate = null;
+  if (/^https?:\/\//i.test(text)) candidate = text;
+  else if (text.startsWith("//")) candidate = "https:" + text;
+  else if (/^[^\s]+\.[^\s]*$/.test(text.split(/[/?#]/)[0]) &&
+           !/\s/.test(text.split(/[/?#]/)[0])) {
+    candidate = "https://" + text;
+  }
+  if (candidate) {
+    try {
+      const u = new URL(candidate.replace(/ /g, "%20"));
+      // ホストが壊れている入力（空白入り等）は検索ワードとして扱う。
+      if (u.hostname && !/%20/.test(u.hostname)) return u.href;
+    } catch (e) { /* 検索へ落とす */ }
+  }
   return SEARCH_ENGINES[searchEngine] + encodeURIComponent(text);
 }
 function hostOf(url) { try { return new URL(url).host; } catch (e) { return url; } }
@@ -367,7 +383,8 @@ function newTab(url) {
   iframe.addEventListener("load", () => onFrameLoad(tab));
   showActive(); saveTabs();
   if (url) navigate(url);
-  else urlInput.focus();
+  // iPadで新規タブのたびにキーボードが開いて画面を覆わないようにする。
+  else if (window.matchMedia("(pointer:fine)").matches) urlInput.focus();
   return tab;
 }
 function closeTab(id) {
@@ -433,6 +450,7 @@ function navigate(raw) {
   }, 30000);
   try { tab.frame.go(url); }
   catch (e) {
+    clearTimeout(tab.loadTimer);
     showError("表示できませんでした",
       "ページを開く処理でエラーになりました。再読み込みするか、本体サイトから入り直してください。");
   }
@@ -446,7 +464,8 @@ function onFrameLoad(tab) {
     const doc = tab.el.contentDocument;
     const text = doc && doc.body ? (doc.body.innerText || "").trim() : "";
     if (doc && doc.title === "読み込み中… | Webプロキシ") return;
-    if (text.startsWith("{") && /detail|UNAUTHORIZED|NOT_FOUND/.test(text)) {
+    if (doc && doc.contentType === "application/json" &&
+        text.startsWith("{") && /detail|UNAUTHORIZED|NOT_FOUND/.test(text)) {
       if (tab.id !== activeTabId) return;
       showError("セッションが切れている可能性があります",
         "ページを取得できませんでした。本体サイトから入り直すと再発行されます。");
@@ -485,6 +504,7 @@ $("fwdNavBtn").addEventListener("click", () => {
 });
 $("reloadBtn").addEventListener("click", () => {
   const tab = activeTab();
+  if (tab && tab.home && tab.url) { navigate(tab.url); return; }
   if (tab && tab.frame && !tab.home) { setLoading(true); tab.frame.reload(); }
 });
 $("homeBtn").addEventListener("click", () => {
@@ -508,6 +528,10 @@ document.addEventListener("keydown", (e) => {
   else if (mod && e.key.toLowerCase() === "w") { e.preventDefault(); if (activeTabId) closeTab(activeTabId); }
   else if (e.altKey && e.key === "ArrowLeft") { const t = activeTab(); if (t && t.frame) t.frame.back(); }
   else if (e.altKey && e.key === "ArrowRight") { const t = activeTab(); if (t && t.frame) t.frame.forward(); }
+  else if (e.key === "Escape") {
+    $("panel").classList.remove("show");
+    hideError();
+  }
 });
 
 /* ── ブックマークバー・ホーム・パネル ───────────────────────── */
@@ -624,9 +648,9 @@ function fetchUsage() {
   fetch("/usage", { credentials: "same-origin" })
     .then((r) => (r.ok ? r.json() : null))
     .then((d) => {
-      if (!d || !d.ok) return;
+      if (!d || !d.ok || typeof d.used_bytes !== "number") return;
       const usedMb = (d.used_bytes / 1048576).toFixed(1);
-      if (d.limit_bytes > 0) {
+      if (typeof d.limit_bytes === "number" && d.limit_bytes > 0) {
         const limitMb = Math.round(d.limit_bytes / 1048576);
         $("usageInfo").textContent =
           "今月の転送量: 約" + usedMb + " MB / 上限 " + limitMb +
@@ -637,12 +661,17 @@ function fetchUsage() {
     })
     .catch(() => {});
 }
+let sessionExpiredShown = false;
 function keepalive() {
   fetch("/session/keepalive", { credentials: "same-origin" })
     .then((r) => {
-      if (r.status === 401) {
+      if (r.status === 401 && !sessionExpiredShown) {
+        // 閉じても10分ごとに再表示されると邪魔なため、1回だけ出す。
+        sessionExpiredShown = true;
         showError("セッションが切れました",
           "本体サイトから入り直すと、新しいセッションが発行されます。");
+      } else if (r.ok) {
+        sessionExpiredShown = false;
       }
     })
     .catch(() => {});

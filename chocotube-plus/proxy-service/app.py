@@ -144,7 +144,36 @@ async def session_keepalive(request: Request):
 
 @app.get("/healthz")
 async def healthz():
-    return {"ok": True, "configured": bool(_secret()), "mode": "bare"}
+    return JSONResponse(
+        {"ok": True, "configured": bool(_secret()), "mode": "bare"},
+        headers={"Cache-Control": "no-store"})
+
+
+# ブラウザが自動で取りに来るもの。無いとタブのアイコンが壊れ、
+# コンソールに404が残るため、最小限のものを返す（認証不要・情報なし）。
+_FAVICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
+    '<rect width="64" height="64" rx="14" fill="#0d9488"/>'
+    '<circle cx="32" cy="32" r="16" fill="none" stroke="#fff" stroke-width="5"/>'
+    '<path d="M16 32h32M32 16c6 6 6 26 0 32M32 16c-6 6-6 26 0 32" '
+    'fill="none" stroke="#fff" stroke-width="4"/></svg>'
+)
+
+
+@app.get("/favicon.ico")
+async def favicon():
+    from fastapi.responses import Response
+
+    return Response(_FAVICON_SVG, media_type="image/svg+xml",
+                    headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/robots.txt")
+async def robots():
+    from fastapi.responses import PlainTextResponse
+
+    return PlainTextResponse("User-agent: *\nDisallow: /\n",
+                             headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/usage")
@@ -335,7 +364,11 @@ background:#0d9488;color:#fff;text-decoration:none;font-weight:600}
 </body></html>"""
 
 
-@app.get("/~/sj/{path:path}")
+# フォーム送信（POST）がSWに拾われなかった場合も、生の405ではなく
+# 同じ案内ページを返す。再読み込みはGETになるため送信内容は戻らないが、
+# 真っ白・エラーJSONよりは入り直し導線がある分だけましになる。
+@app.api_route("/~/sj/{path:path}",
+               methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"])
 async def scramjet_fallback(request: Request, path: str):
     if _session_payload(request.cookies) is None:
         return _error_page(
@@ -351,7 +384,8 @@ async def scramjet_fallback(request: Request, path: str):
 @app.exception_handler(405)
 async def method_not_allowed_handler(request: Request, exc):
     """生の {"detail":"Method Not Allowed"} をユーザーに見せない。"""
-    if request.url.path.startswith(("/bare/", "/static/")):
+    if request.url.path.startswith(("/bare/", "/static/", "/session/")) \
+            or request.url.path == "/usage":
         return JSONResponse(
             {"code": "METHOD_NOT_ALLOWED",
              "message": "この方法では開けません。本体サイトから入り直してください。"},
@@ -365,7 +399,8 @@ async def method_not_allowed_handler(request: Request, exc):
 @app.exception_handler(404)
 async def not_found_handler(request: Request, exc):
     """生の {"detail":"Not Found"} をユーザーに見せない。"""
-    if request.url.path.startswith(("/bare/", "/static/")):
+    if request.url.path.startswith(("/bare/", "/static/", "/session/")) \
+            or request.url.path == "/usage":
         return JSONResponse(
             {"code": "NOT_FOUND",
              "message": "見つかりませんでした。本体サイトから入り直してください。"},

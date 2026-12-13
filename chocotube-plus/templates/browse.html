@@ -40,7 +40,8 @@
   color: var(--text-primary, #e2e8f0);
   border-radius: 0;
   padding: 10px 12px;
-  font-size: .85rem;
+  /* 16px未満だとiPad Safariがフォーカス時に自動ズームして崩れる */
+  font-size: 16px;
   font-family: inherit;
 }
 .browse-url-btn {
@@ -58,6 +59,8 @@
   white-space: nowrap;
 }
 .browse-url-btn:hover { background: rgba(210,105,30,0.18); }
+.browse-url-btn:disabled { opacity: .45; cursor: default; }
+.browse-url-btn:disabled:hover { background: rgba(210,105,30,0.08); }
 .browse-note {
   font-size: .78rem;
   color: var(--text-secondary, #8a9bb0);
@@ -89,7 +92,7 @@
     <p class="browse-desc" style="margin-bottom:14px;">JavaScriptで動くサイトも表示できる本格ブラウザです。タブ、履歴、ブックマーク、よく使うサイトへのショートカット付き。URLか検索ワードを入れると、そのまま開いた状態で起動します。</p>
     <form class="browse-url-form" id="webProxyForm" method="get" action="/web-proxy">
       <input type="text" id="webProxyInput" name="u" class="browse-url-input"
-             placeholder="URLまたは検索ワード（空欄でも開けます）" autocomplete="off" spellcheck="false" />
+             placeholder="URLまたは検索ワード（空欄でも開けます）" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" enterkeyhint="go" />
       <button type="submit" class="browse-url-btn" id="webProxyBtn">ブラウザを開く</button>
     </form>
     <div class="browse-note" id="webProxyState">状態を確認しています…</div>
@@ -107,7 +110,7 @@
   <div class="browse-form-wrap">
     <form class="browse-url-form" id="browseUrlForm" method="get" action="/browse/go">
       <input type="text" id="browseUrlInput" name="u" class="browse-url-input"
-             placeholder="URLまたは検索ワード" autocomplete="off" spellcheck="false" />
+             placeholder="URLまたは検索ワード" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="2048" enterkeyhint="go" />
       <button type="submit" class="browse-url-btn" id="browseUrlBtn">開く</button>
     </form>
     <div class="browse-note">

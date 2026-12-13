@@ -65,7 +65,7 @@ def issue_token(secret: str, kind: str, level, ttl_seconds: int,
 def verify_token(secret: str, token: str, kind: str,
                  now: float | None = None) -> dict | None:
     """検証できれば payload を返す。失敗・期限切れ・種別違いは None。"""
-    if not secret or not token or token.count(".") != 1:
+    if not secret or not token or len(token) > 4096 or token.count(".") != 1:
         return None
     body, sig_text = token.split(".", 1)
     try:
@@ -86,6 +86,17 @@ def verify_token(secret: str, token: str, kind: str,
         return None
     current = now if now is not None else time.time()
     if current >= exp:
+        return None
+    # iat/orig が数値でないと延命処理で例外になり500になるため、
+    # ここで形を保証する。未来の iat（時計ずれ300秒まで許容）も弾く。
+    for key in ("iat", "orig"):
+        value = payload.get(key)
+        if value is not None and (
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)):
+            return None
+    iat = payload.get("iat")
+    if isinstance(iat, (int, float)) and iat > current + 300:
         return None
     level = payload.get("level")
     if level != "owner" and not (
