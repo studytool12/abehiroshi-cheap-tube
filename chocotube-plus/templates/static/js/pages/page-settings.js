@@ -663,14 +663,14 @@ function initVip() {
       const vip = !!data.vip;
       const owner = !!data.owner;
       const user = data.user || null;
-      // v1.78：表示名は plan（一般 / VIP / プレミアム / owner）を使う。
+      // v1.78：表示名は plan（一般 / VIP / SVIP / owner）を使う。
       // role の値（free / vip / owner）は互換のため従来通り。
       statusLabel.textContent = data.plan || (owner ? 'owner' : (vip ? 'VIP' : '一般'));
       // レベル確定仕様（v1.46）の案内文。プランごとに上限を伝える。
       const planSpec = {
         '一般': 'ダウンロードはVIP専用で、画質は144pまで、視聴は1日5回までです。',
         'VIP': '視聴は1日50回まで、画質は720pまで、ダウンロードは1日10回までです。',
-        'プレミアム': '視聴・画質は無制限、ダウンロードは1日30回までです。自前Innertubeの経路の単一選択など、プレミアム限定機能が使えます。',
+        'SVIP': '視聴・画質は無制限、ダウンロードは1日30回までです。自前Innertubeの経路の単一選択など、SVIP限定機能が使えます。',
       };
       let desc = owner
         ? 'ownerです。VIPの機能に加えて、一括強制ログアウトが使えます。ダウンロードは無制限です。'
@@ -1396,7 +1396,7 @@ function initOwnerPanel() {
         bandwidth_guard: '帯域保護のため自動停止中です',
       };
       el.textContent = '今の状態：' + (data.available
-        ? '有効（プレミアム/ownerのサイドバーに入口が出ています）'
+        ? '有効（SVIP/ownerのサイドバーに入口が出ています）'
         : (reasons[data.reason] || '停止中です'));
     } catch (_e) { el.textContent = ''; }
   }
@@ -1679,7 +1679,7 @@ function initOwnerPanel() {
   const userCreatedEl = document.getElementById('ownerUserCreated');
   const userMessageEl = document.getElementById('ownerUserMessage');
   const showUserMessage = (text) => { if (userMessageEl) userMessageEl.textContent = text; };
-  const USER_LEVEL_NAMES = { 0: '一般', 1: 'VIP', 2: 'プレミアム' };
+  const USER_LEVEL_NAMES = { 0: '一般', 1: 'VIP', 2: 'SVIP' };
 
   function formatUserDate(iso) {
     if (!iso) return 'まだログインしていません';

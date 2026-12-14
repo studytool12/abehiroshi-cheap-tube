@@ -2,7 +2,7 @@
 
 本体サイト（abehiroshi-cheap）とは別ドメインで動く独立サービス。
 本体が発行した短寿命の署名付きトークン（token_auth.py 参照）を持つ
-プレミアム/owner だけが閲覧ページ・静的ファイル・/bare/v3/ を使える。
+SVIP/owner だけが閲覧ページ・静的ファイル・/bare/v3/ を使える。
 トークンなし・期限切れ・レベル不足は全て拒否し、オープンプロキシに
 ならない。PROXY_TOKEN_SECRET 未設定時は認証が一切通らない（休眠状態）。
 
@@ -175,7 +175,7 @@ async def session_keepalive(request: Request):
                             headers={"Cache-Control": "no-store"})
     orig = payload.get("orig") or payload.get("iat") or int(time.time())
     if time.time() - orig > token_auth.SESSION_MAX_SECONDS:
-        # 入り直しで本体側の資格（プレミアム/owner・トグル）を再確認する。
+        # 入り直しで本体側の資格（SVIP/owner・トグル）を再確認する。
         return JSONResponse({"ok": False, "error": "session_too_old"},
                             status_code=401,
                             headers={"Cache-Control": "no-store"})
@@ -302,7 +302,7 @@ async def index(request: Request):
     if _session_payload(request.cookies) is None:
         return _error_page(
             401, "ログインが必要です",
-            "このページは本体サイトのプレミアム/owner向け機能です。"
+            "このページは本体サイトのSVIP/owner向け機能です。"
             "本体サイトから入ってください。セッションが切れた場合も、"
             "本体サイトから入り直すと再発行されます。")
     try:
@@ -447,7 +447,7 @@ async def scramjet_fallback(request: Request, path: str):
     if _session_payload(request.cookies) is None:
         return _error_page(
             401, "ログインが必要です",
-            "このページは本体サイトのプレミアム/owner向け機能です。"
+            "このページは本体サイトのSVIP/owner向け機能です。"
             "本体サイトから入ってください。")
     html = _SW_FALLBACK_HTML.replace("__MAIN_SITE_URL__", _main_site_url())
     return HTMLResponse(html, status_code=200,

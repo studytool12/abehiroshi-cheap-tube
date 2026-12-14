@@ -14,8 +14,8 @@ owner 合言葉は従来通りで、ここでは一切変更しない。
                         ダウンロード不可。一般は意図的に強く制限する。
 - レベル 1「VIP」     ：視聴 1日50回まで・画質 720p まで・音質は無制限。
                         ダウンロード 1日10回まで。
-- レベル 2「プレミアム」：視聴・画質・音質 無制限。ダウンロード 1日30回まで。
-                        プレミアム限定機能（自前Innertubeの経路の単一選択）が
+- レベル 2「SVIP」：視聴・画質・音質 無制限。ダウンロード 1日30回まで。
+                        SVIP限定機能（自前Innertubeの経路の単一選択）が
                         使える。
 - owner               ：無制限＋サイトのセキュリティ設定（従来通り別格）。
 共有 VIP 合言葉で入った人（移行期間中の choco_vip クッキー保持者を含む）は
@@ -49,7 +49,7 @@ USER_COOKIE_MAX_AGE = 86400 * 30  # Worker の個人トークン有効期間（3
 # max_quality は表示用の文字列（max_height と対応）。
 # audio_lowest_only: True なら音声は最低ビットレートの 1 本だけに絞る。
 # stream_delay_seconds: 通信制限として、ストリーム取得の前に待つ秒数。
-# route_select: True なら自前Innertubeの経路の単一選択（プレミアム限定機能）
+# route_select: True なら自前Innertubeの経路の単一選択（SVIP限定機能）
 # が使える。False の人は auto（自動フェイルオーバー）固定。
 LEVEL_GENERAL = 0
 LEVEL_VIP = 1
@@ -80,7 +80,7 @@ LEVELS: dict[int, dict] = {
     },
     LEVEL_PREMIUM: {
         "key": "premium",
-        "name": "プレミアム",
+        "name": "SVIP",
         "view_daily_limit": None,
         "dl_daily_limit": 30,
         "max_quality": None,
@@ -97,7 +97,7 @@ LEVELS: dict[int, dict] = {
 SHARED_VIP_DL_DAILY_LIMIT = 10
 SHARED_VIP_VIEW_DAILY_LIMIT = 50
 
-# ティア名（制限適用の単位）。owner はプレミアム相当の無制限＋管理機能。
+# ティア名（制限適用の単位）。owner はSVIP相当の無制限＋管理機能。
 TIER_GENERAL = "general"
 TIER_VIP = "vip"
 TIER_PREMIUM = "premium"
@@ -111,7 +111,7 @@ def tier_for_level(level) -> str:
 
 
 def spec_for_tier(tier: str | None) -> dict:
-    """ティア名から LEVELS の仕様を引く。owner はプレミアムの仕様（無制限）
+    """ティア名から LEVELS の仕様を引く。owner はSVIPの仕様（無制限）
     を使う。旧来の role 表記（None / "free"）は一般として扱う。"""
     if tier == TIER_OWNER:
         return LEVELS[LEVEL_PREMIUM]
@@ -140,15 +140,15 @@ def role_for_level(level) -> str | None:
 
 
 def plan_name(role: str | None, user: dict | None) -> str:
-    """画面表示用のプラン名。owner / プレミアム / VIP / 一般。
+    """画面表示用のプラン名。owner / SVIP / VIP / 一般。
     判定順は _role_of / _tier_of と揃える（共有VIPが個人より先）。
     以前は共有VIP＋個人一般のクッキーが両方あると role=vip なのに
     plan=一般と食い違っていた。"""
     if role == "owner":
         return "owner"
     if role == "vip":
-        # 個人プレミアムは role でも "vip" になるため、個人レベルが
-        # プレミアムならプレミアムと表示する。個人が一般なのに
+        # 個人SVIPは role でも "vip" になるため、個人レベルが
+        # SVIPならSVIPと表示する。個人が一般なのに
         # role=vip なのは共有VIPで入っている場合で、VIP と表示する。
         if user is not None and valid_level(user.get("level")) and user["level"] >= LEVEL_PREMIUM:
             return level_name(user["level"])

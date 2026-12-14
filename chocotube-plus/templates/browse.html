@@ -88,7 +88,7 @@
 {% block content %}
 <main class="browse-main">
   <h1 class="browse-title">ブラウジング</h1>
-  <p class="browse-desc">ウェブページを開くための統合ブラウザです。高機能ブラウザ（タブ・履歴・ブックマーク付き、プレミアム/owner限定）と、軽量な簡易ブラウジング（VIP・owner専用）の2方式をここから使えます。</p>
+  <p class="browse-desc">ウェブページを開くための統合ブラウザです。高機能ブラウザ（タブ・履歴・ブックマーク付き、SVIP/owner限定）と、軽量な簡易ブラウジング（VIP・owner専用）の2方式をここから使えます。</p>
 
   <div class="browse-form-wrap" id="webProxyCard">
     <div style="font-weight:700;color:var(--text-primary,#e2e8f0);margin-bottom:6px;">高機能ブラウザ（Webプロキシ）</div>
@@ -167,10 +167,10 @@
     .then(function(d){
       if (!stateEl) return;
       if (d && d.available) {
-        stateEl.textContent = '利用できます（プレミアム/owner限定）。帯域保護のため速度・転送量に上限があります。';
+        stateEl.textContent = '利用できます（SVIP/owner限定）。帯域保護のため速度・転送量に上限があります。';
         if (btn) btn.disabled = false;
       } else if (d && d.reason === 'not_eligible') {
-        stateEl.textContent = '高機能ブラウザはプレミアム/owner限定です。';
+        stateEl.textContent = '高機能ブラウザはSVIP/owner限定です。';
         if (btn) btn.disabled = true;
       } else if (d && d.reason === 'disabled') {
         stateEl.textContent = '高機能ブラウザは現在オフになっています。';

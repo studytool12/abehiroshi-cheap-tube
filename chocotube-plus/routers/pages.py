@@ -112,7 +112,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.83"
+CURRENT_VERSION = "1.84"
 
 router = APIRouter()
 
@@ -144,17 +144,17 @@ async def dl_page(request: Request):
 
 # v1.21: 視聴制限。視聴ページを開くたびに Worker で 1 回消費する。
 # v1.46 レベル確定仕様：一般は 1 日 5 回まで、VIP（共有・個人とも）は
-# 1 日 50 回まで、プレミアム／owner は無制限で数えない。一般の個人
+# 1 日 50 回まで、SVIP／owner は無制限で数えない。一般の個人
 # ユーザーは個人単位、それ以外は IP 単位、VIP はその人の単位で数える。
 # Worker に届かないときは通す。
 _VIEW_LIMIT_MESSAGES = {
     "general": (
         "一般プランは 1 日 5 回までです。明日また見られます。<br />"
-        "VIP にアップグレードすると 1 日 50 回まで、プレミアムなら無制限になります。"
+        "VIP にアップグレードすると 1 日 50 回まで、SVIPなら無制限になります。"
     ),
     "vip": (
         "VIPプランは 1 日 50 回までです。明日また見られます。<br />"
-        "プレミアムなら視聴は無制限になります。"
+        "SVIPなら視聴は無制限になります。"
     ),
 }
 
@@ -175,7 +175,7 @@ a{{display:inline-block;background:#1a73e8;color:#fff;text-decoration:none;borde
 
 async def _free_view_allowed(request: Request) -> tuple[bool, str]:
     """視聴回数を 1 回消費し、(許可, ティア) を返す。
-    プレミアム／owner は無制限で消費しない。一般・VIP は Worker で
+    SVIP／owner は無制限で消費しない。一般・VIP は Worker で
     数える（個人ユーザーは個人単位、共有 VIP はその人の単位、一般の
     未ログイン相当は IP 単位）。Worker に届かないときは通す。"""
     from routers.users import USER_COOKIE_NAME

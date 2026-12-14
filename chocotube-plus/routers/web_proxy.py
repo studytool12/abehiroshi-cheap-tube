@@ -8,7 +8,7 @@ Render無料枠（月5GB）から切り離すため。本体は入口リンク�
 有効化条件（全て満たしたときだけ入口を出し、トークンを発行する）:
 - 環境変数 WEB_PROXY_SERVICE_URL と WEB_PROXY_TOKEN_SECRET が設定済み
 - owner が管理パネルで web_proxy_enabled をオンにしている（既定オフ）
-- 利用者がプレミアム（level2）または owner
+- 利用者がSVIP（level2）または owner
 
 本体の帯域モード（limited/緊急）では停止しない。別サービスは別
 Renderアカウントで帯域枠が本体と分離されており、本体の帯域逼迫を
@@ -86,9 +86,9 @@ def issue_entry_token(level, now: float | None = None) -> str:
 
 
 async def _eligible_level(request: Request):
-    """プレミアムなら 2、owner なら "owner"、それ以外は None。
+    """SVIPなら 2、owner なら "owner"、それ以外は None。
 
-    共有VIPクッキーと個人プレミアムが両方ある場合に _tier_of は
+    共有VIPクッキーと個人SVIPが両方ある場合に _tier_of は
     "vip" に倒れるため、ここでは個人レベルを直接見る。"""
     from routers.users import LEVEL_PREMIUM, current_user
     from routers.vip import is_owner
@@ -161,7 +161,7 @@ async def api_owner_web_proxy(request: Request):
 _REASON_MESSAGES = {
     "not_configured": "Webプロキシはまだ準備中です（別サービスの接続設定が入っていません）。",
     "disabled": "Webプロキシは現在オフになっています。",
-    "not_eligible": "Webプロキシはプレミアム/owner限定の機能です。",
+    "not_eligible": "WebプロキシはSVIP/owner限定の機能です。",
 }
 
 

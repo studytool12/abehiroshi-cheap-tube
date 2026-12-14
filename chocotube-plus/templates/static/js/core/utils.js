@@ -117,9 +117,9 @@ function getThumbMode() {
   } catch { return 'proxy'; }
 }
 
-// 役割（free / vip / owner）とプラン名（一般 / VIP / プレミアム / owner）を
+// 役割（free / vip / owner）とプラン名（一般 / VIP / SVIP / owner）を
 // sessionStorage に 1時間キャッシュする。
-// サムネイル画質の free 固定やプリフェッチの判定、プレミアム限定機能
+// サムネイル画質の free 固定やプリフェッチの判定、SVIP限定機能
 // （経路の単一選択）の可否判定で使う。
 function getCachedRole() {
   try {
@@ -139,11 +139,12 @@ function getCachedPlan() {
     return d.plan || null;
   } catch { return null; }
 }
-// 経路の単一選択（プレミアム限定機能）が使えるプランかどうか。
+// 経路の単一選択（SVIP限定機能）が使えるプランかどうか。
 // プラン不明のときは false（auto 固定）に倒す。最終的な担保はサーバー側。
 function canSelectSelfRoute() {
   const plan = getCachedPlan();
-  return plan === 'プレミアム' || plan === 'owner';
+  // 'プレミアム' は v1.84 改名前のキャッシュ互換
+  return plan === 'SVIP' || plan === 'プレミアム' || plan === 'owner';
 }
 function refreshCachedRole(force) {
   try {
@@ -158,7 +159,7 @@ function refreshCachedRole(force) {
 }
 // 役割が変わった直後（合言葉での昇格・降格）に呼ぶ（v1.48）。
 // 古いプランのキャッシュが sessionStorage に残っていると、経路の
-// 単一選択などのプレミアム限定機能が実際のレベルと食い違って
+// 単一選択などのSVIP限定機能が実際のレベルと食い違って
 // 無効のままになっていた（owner で昇格してもラジオが押せない
 // 不具合の原因）。キャッシュを捨てて取り直す。
 function invalidateCachedRole() {

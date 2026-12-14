@@ -305,9 +305,9 @@ def main() -> int:
 
     c_jiro = make_client(worker)
     r = upgrade(c_jiro, jiro_pw)
-    check("個人パスワード（プレミアム）でログイン", r.status_code == 200 and r.json().get("plan") == "プレミアム", str(r.json()))
+    check("個人パスワード（SVIP）でログイン", r.status_code == 200 and r.json().get("plan") == "SVIP", str(r.json()))
     dl = c_jiro.get("/api/dl/status").json()
-    check("プレミアムのDL上限は30", dl.get("limit") == 30, str(dl))
+    check("SVIPのDL上限は30", dl.get("limit") == 30, str(dl))
 
     r = upgrade(make_client(worker), "no-such-password")
     check("違うパスワードは従来通りの合言葉エラー", r.status_code == 403 and r.json().get("message") == "合言葉が正しくありません", str(r.json()))

@@ -115,9 +115,9 @@ function renderSections(videoId, streamData, meta, dlStatus) {
 
   // v1.18 VIP 区別化：一般プランはダウンロード不可。形式一覧は出さずに
   // アップグレード案内を出す（サムネイルは画像のため対象外で残す）。
-  // プラン体系は 一般（DL不可）／VIP（1日10回）／プレミアム（1日30回）。
+  // プラン体系は 一般（DL不可）／VIP（1日10回）／SVIP（1日30回）。
   const canDownload = !dlStatus || dlStatus.role !== 'free';
-  // role は互換のためプレミアムでも "vip"。区別は tier で見る。
+  // role は互換のためSVIPでも "vip"。区別は tier で見る。
   const dlTier = dlStatus ? (dlStatus.tier || dlStatus.role) : null;
   const dlExhausted = !!(dlStatus && dlTier !== 'owner' && dlStatus.remaining === 0);
   if (dlStatus && dlStatus.role === 'free') {
@@ -129,8 +129,8 @@ function renderSections(videoId, streamData, meta, dlStatus) {
         <div class="dl-upgrade-text">緊急帯域保護モード中のため、今はダウンロードできません。しばらく経ってからもう一度お試しください。</div>`;
     } else {
       box.innerHTML = `
-        <div class="dl-upgrade-title">ダウンロードはVIP・プレミアム専用です</div>
-        <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は144pまでで、視聴は1日5回までです。VIPになると1日10回まで、プレミアムなら1日30回までダウンロードできます。</div>
+        <div class="dl-upgrade-title">ダウンロードはVIP・SVIP専用です</div>
+        <div class="dl-upgrade-text">一般プランではダウンロードできません。画質は144pまでで、視聴は1日5回までです。VIPになると1日10回まで、SVIPなら1日30回までダウンロードできます。</div>
         <a class="dl-upgrade-link" href="/settings">設定のVIPタブからアップグレードする</a>`;
     }
     container.appendChild(box);

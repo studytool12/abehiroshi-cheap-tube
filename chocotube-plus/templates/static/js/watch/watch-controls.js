@@ -35,10 +35,10 @@ async function fetchAltStream(videoId, extraSignal) {
   // 打ち切りは 50秒。auto レースでは勝者が決まり次第こちらは中断
   // されるため、通常再生の体感は変わらない。
   // 再生設定で選んだ自前Innertubeの経路（単一選択）をサーバーへ伝える。
-  // 経路の単一選択はプレミアム限定機能（v1.46）：一般・VIP は auto
+  // 経路の単一選択はSVIP限定機能（v1.46）：一般・VIP は auto
   // （自前Innertube → Vercel → Cloudflare → GAS の自動フェイルオーバー。
   // v1.48 で順序変更）固定で、サーバー側でもそれ以外は auto に倒される。
-  // プレミアム／owner で旧設定に無効な値が残っていたら既定の
+  // SVIP／owner で旧設定に無効な値が残っていたら既定の
   // cloudflare に倒す。
   const _savedRoute = (typeof getSettings === 'function')
     ? (getSettings().selfRoute || '') : '';

@@ -55,7 +55,7 @@ def main():
         urls = [f["url"] for f in out["adaptiveFormats"]]
         assert "c" not in urls, (tier, emergency, urls)
         passed += 1
-    # プレミアム通常時は素通し
+    # SVIP通常時は素通し
     out = _limit_formats_for_role(data, "premium")
     assert len(out["adaptiveFormats"]) == 3
     passed += 1
@@ -69,9 +69,9 @@ def main():
     assert _normalize_self_item({"type": "playlist", "title": "no id"}) is None
     passed += 3
 
-    # plan_name: 共有VIP＋個人一般 → VIP、個人プレミアム → プレミアム
+    # plan_name: 共有VIP＋個人一般 → VIP、個人SVIP → SVIP
     assert plan_name("vip", {"level": 0}) == "VIP"
-    assert plan_name("vip", {"level": 2}) == "プレミアム"
+    assert plan_name("vip", {"level": 2}) == "SVIP"
     assert plan_name("vip", None) == "VIP"
     assert plan_name(None, {"level": 0}) == "一般"
     assert plan_name("owner", {"level": 0}) == "owner"

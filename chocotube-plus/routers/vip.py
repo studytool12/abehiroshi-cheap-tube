@@ -223,7 +223,7 @@ async def _role_of(request: Request) -> str | None:
 
 async def _tier_of(request: Request) -> str:
     """制限適用のためのティアを返す。"owner" / "premium" / "vip" / "general"。
-    _role_of と違い、個人プレミアム（レベル2）を "vip" に潰さず区別する
+    _role_of と違い、個人SVIP（レベル2）を "vip" に潰さず区別する
     （画質上限・視聴上限・経路選択の可否がレベルで違うため）。
     判定順は _role_of と同じ：共有 owner → 共有 VIP → 個人ユーザー。
     共有 VIP は VIP レベル相当（routers.users の確定仕様）。"""
@@ -375,7 +375,7 @@ async def api_vip_status(request: Request):
     # v1.78：個人ユーザーなら識別情報と表示用プラン名も返す（追加フィールド
     # のみで、従来の role / vip / owner の意味は変えていない）。
     # role の値は互換のため従来通り "free" / "vip" / "owner"。
-    # 画面表示の名称は plan（一般 / VIP / プレミアム / owner）を使う。
+    # 画面表示の名称は plan（一般 / VIP / SVIP / owner）を使う。
     from routers.users import current_user, plan_name
 
     user = await current_user(request)

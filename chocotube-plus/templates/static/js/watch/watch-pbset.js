@@ -116,7 +116,7 @@ function initPlaybackSettingsPanel() {
   // Settings tab: self-innertube route（v1.46: Cloudflare / GAS /
   // 自前Innertube の単一選択ラジオ。選んだ経路だけを使う。
   // 旧設定の無効な値（vercel 等）は cloudflare に倒す）
-  // 経路の単一選択はプレミアム限定機能：一般・VIP はラジオを無効化し、
+  // 経路の単一選択はSVIP限定機能：一般・VIP はラジオを無効化し、
   // 案内文を出す（実際の取得も auto 固定。サーバー側でも担保する）。
   const _selfRouteRadios = document.querySelectorAll('input[name="pbsetSelfRoute"]');
   if (_selfRouteRadios.length) {
@@ -134,17 +134,17 @@ function initPlaybackSettingsPanel() {
     const _routeNote = document.getElementById('pbsetSelfRouteNote');
     const _routeRow = document.getElementById('pbsetSelfRouteRow');
     const _applyRouteLock = (plan) => {
-      const allowed = plan === 'プレミアム' || plan === 'owner';
+      const allowed = plan === 'SVIP' || plan === 'プレミアム' || plan === 'owner'; // 旧名は改名前キャッシュ互換
       _selfRouteRadios.forEach(r => { r.disabled = !allowed; });
       if (_routeRow) _routeRow.classList.toggle('route-locked', !allowed);
       if (_routeNote) _routeNote.hidden = allowed;
     };
     const _cachedPlan = (typeof getCachedPlan === 'function') ? getCachedPlan() : null;
-    if (_cachedPlan === 'プレミアム' || _cachedPlan === 'owner') {
+    if (_cachedPlan === 'SVIP' || _cachedPlan === 'プレミアム' || _cachedPlan === 'owner') {
       _applyRouteLock(_cachedPlan);
     } else {
       // プランがまだ分からない間は誤って開放しないようロックしておき、
-      // /api/vip/status で確定したら（プレミアム／owner なら）解除する。
+      // /api/vip/status で確定したら（SVIP／owner なら）解除する。
       // v1.48: キャッシュが「使えない」側（一般／VIP）のときも信用
       // しない。昇格前に作られた古いキャッシュが残っていると、
       // owner でもラジオが無効のままになっていたため、必ずサーバー

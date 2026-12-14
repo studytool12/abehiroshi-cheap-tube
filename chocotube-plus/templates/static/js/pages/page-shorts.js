@@ -98,7 +98,7 @@
     }
 
     // ストリーム取得（再生設定の自前Innertube経路を引き継ぐ。
-    // 経路の単一選択はプレミアム限定機能で、それ以外は auto 固定）
+    // 経路の単一選択はSVIP限定機能で、それ以外は auto 固定）
     try {
       const savedRoute = (typeof getSettings === 'function') ? (getSettings().selfRoute || '') : '';
       const routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
