@@ -6,6 +6,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initSettings();
   initWallpaper();
   initVip();
+  initBlocker();
 });
 
 function initTabs() {
@@ -2094,6 +2095,63 @@ function initOwnerPanel() {
   // owner パネルを開いたときにも一覧を読み込む。
   const _origRefreshOwnerInfo = refreshOwnerInfo;
   refreshOwnerInfo = function () { _origRefreshOwnerInfo(); refreshFeedback(); loadAccessControl(); };
+}
+
+
+function initBlocker() {
+  const listEl = document.getElementById('blockerList');
+  const chInput = document.getElementById('blockerChannelInput');
+  const kwInput = document.getElementById('blockerKeywordInput');
+  const chBtn = document.getElementById('blockerChannelAddBtn');
+  const kwBtn = document.getElementById('blockerKeywordAddBtn');
+  if (!listEl || !window.AbeBlocker) return;
+
+  function render() {
+    const data = AbeBlocker.load();
+    listEl.textContent = '';
+    if (!data.channels.length && !data.keywords.length) {
+      listEl.textContent = 'まだ何も登録されていません';
+      return;
+    }
+    const makeRow = (label, onRemove) => {
+      const row = document.createElement('div');
+      row.className = 'wallpaper-custom-row';
+      const span = document.createElement('span');
+      span.textContent = label;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'settings-danger-btn wallpaper-apply-btn';
+      btn.textContent = '解除';
+      btn.addEventListener('click', () => { onRemove(); render(); });
+      row.appendChild(span);
+      row.appendChild(btn);
+      return row;
+    };
+    data.channels.forEach((c, i) => {
+      listEl.appendChild(makeRow('チャンネル: ' + (c.name || c.id), () => AbeBlocker.removeChannel(i)));
+    });
+    data.keywords.forEach((k, i) => {
+      listEl.appendChild(makeRow('キーワード: ' + k, () => AbeBlocker.removeKeyword(i)));
+    });
+  }
+
+  if (chBtn) chBtn.addEventListener('click', () => {
+    const v = (chInput.value || '').trim();
+    if (!v) return;
+    // UCで始まる24文字前後はチャンネルID、それ以外は名前として扱う
+    if (/^UC[A-Za-z0-9_-]{20,}$/.test(v)) AbeBlocker.addChannel(v, '');
+    else AbeBlocker.addChannel('', v);
+    chInput.value = '';
+    render();
+  });
+  if (kwBtn) kwBtn.addEventListener('click', () => {
+    const v = (kwInput.value || '').trim();
+    if (!v) return;
+    AbeBlocker.addKeyword(v);
+    kwInput.value = '';
+    render();
+  });
+  render();
 }
 
 })();

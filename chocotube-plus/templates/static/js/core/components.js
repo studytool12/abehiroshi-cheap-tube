@@ -1,4 +1,5 @@
 function createVideoCard(video, { forceShorts = false } = {}) {
+  if (window.AbeBlocker && AbeBlocker.isBlocked(video)) return AbeBlocker.hiddenCard();
   const hasVideoId = !!video.videoId;
   const thumb = hasVideoId ? getThumbnailUrl(video.videoId) : null;
   const duration = formatDuration(video.lengthSeconds);
@@ -71,6 +72,7 @@ function createVideoCard(video, { forceShorts = false } = {}) {
 }
 
 function createChannelCard(item) {
+  if (window.AbeBlocker && AbeBlocker.isBlocked(item)) return AbeBlocker.hiddenCard();
   const icon = getChannelIconUrl(item.authorThumbnails);
   // v1.62: チャンネル検索結果のアイコンも記憶しておく。
   if (item.authorId && item.authorThumbnails) rememberChannelIcon(item.authorId, item.authorThumbnails);
@@ -149,6 +151,7 @@ function createResultCard(item) {
 }
 
 function createShortsCard(video, { channelId = null, searchQuery = null, shortsList = null } = {}) {
+  if (window.AbeBlocker && AbeBlocker.isBlocked(video)) return AbeBlocker.hiddenCard();
   const a = document.createElement('a');
   a.className = 'short-card';
   const base = `/shorts/${video.videoId}`;

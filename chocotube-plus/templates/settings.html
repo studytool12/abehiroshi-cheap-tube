@@ -509,6 +509,22 @@
           <input type="text" class="settings-select" id="titleDisguiseCustomInput" placeholder="例：数学の宿題" maxlength="60" />
         </div>
 
+        <div class="settings-row settings-row--col">
+          <div class="settings-row-info">
+            <div class="settings-row-label">チャンネル／キーワードブロッカー</div>
+            <div class="settings-row-desc">見たくないチャンネル（名前かチャンネルID）と、タイトルに含まれるキーワードを登録すると、検索・トレンド・登録・関連などの一覧から消えます。この端末の中だけで判定し、サーバーへは送りません（SkyTube / BravePipe のアイデアを自前実装）</div>
+          </div>
+          <div class="wallpaper-custom-row">
+            <input type="text" class="settings-text-input" id="blockerChannelInput" placeholder="チャンネル名 または チャンネルID" maxlength="120" />
+            <button class="settings-danger-btn wallpaper-apply-btn" id="blockerChannelAddBtn" type="button">チャンネルを隠す</button>
+          </div>
+          <div class="wallpaper-custom-row">
+            <input type="text" class="settings-text-input" id="blockerKeywordInput" placeholder="タイトルのキーワード" maxlength="80" />
+            <button class="settings-danger-btn wallpaper-apply-btn" id="blockerKeywordAddBtn" type="button">キーワードを隠す</button>
+          </div>
+          <div class="settings-row-desc" id="blockerList"></div>
+        </div>
+
         <div class="settings-row">
           <div class="settings-row-info">
             <div class="settings-row-label">パニック：すぐ Googla に戻る</div>

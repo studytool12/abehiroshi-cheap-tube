@@ -10,9 +10,9 @@ def check(name, cond):
     print(("PASS " if cond else "FAIL ") + name)
     if not cond: failures.append(name)
 
-check("version sync 2.03",
+check("version sync",
       json.loads((ROOT / "version.json").read_text())["ver"]
-      == core.APP_VERSION == CURRENT_VERSION == "2.03")
+      == core.APP_VERSION == CURRENT_VERSION)
 spec = importlib.util.spec_from_file_location("ld", ROOT / "routers/links_data.py")
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 check("links 186", len(m.DISTRIBUTION_LINKS) == 186)
@@ -135,7 +135,7 @@ check("defaults sponsor+selfpromo",
       "sponsorBlock: true" in lib and "sponsor: true, selfpromo: true" in lib)
 check("frontend fail-open fetch", "/api/sponsorblock/" in sb and ".catch(" in sb)
 check("about changelog v2.03", "v2.03" in about and "SponsorBlock" in about)
-check("readme badge", "version-2.03" in readme)
+check("readme badge", ("version-" + json.loads((ROOT / "version.json").read_text())["ver"]) in readme)
 check("no websocket added", "new WebSocket" not in sb)
 
 if failures:
