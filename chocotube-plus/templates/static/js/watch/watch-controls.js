@@ -103,9 +103,13 @@ async function fetchBestStream(videoId, excludeParam) {
   // 単一取得元でも「再生できる形」か検証する（レベル制限で形式が
   // 全て外れた場合などに、空のまま終端エラーで止まらず自動
   // リカバリの次段へ進めるため）。
-  if (src === 'rapidapi')  return fetchRapidStream(videoId).then(_requirePlayable);
-  if (src === 'zernio')    return fetchZernioStreamData(videoId);
-  if (src === 'sia')       return fetchSiaStream(videoId).then(_requirePlayable);
+  // v1.92: 単一取得元（RapidAPI／Zernio／Sia）が失敗・空のときは、
+  // そのまま終端エラーにせず自動レース（他の取得元）へフォールバック
+  // する。保存設定が停止中の取得元（Sia等）を指したままだと全動画が
+  // 即エラーになっていたため。成功時は選んだ取得元だけを使う従来通り。
+  if (src === 'rapidapi')  return fetchRapidStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'zernio')    return fetchZernioStreamData(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'sia')       return fetchSiaStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   return fetchAutoRace(videoId, invPath);
 }
 
