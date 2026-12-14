@@ -51,7 +51,25 @@ function trimPlayerData(d) {
       dashManifestUrl: sd.dashManifestUrl || "",
     },
     // v1.59 (N-Major): ライブ判定に使う。
-    videoDetails: { title: (d.videoDetails || {}).title || "", isLiveContent: !!((d.videoDetails || {}).isLiveContent) },
+    // v1.94: Worker 側と同じく動画情報フォールバック用メタデータも残す。
+    videoDetails: (() => {
+      const vd = d.videoDetails || {};
+      return {
+        title: vd.title || "",
+        isLiveContent: !!vd.isLiveContent,
+        author: vd.author || "",
+        channelId: vd.channelId || "",
+        lengthSeconds: vd.lengthSeconds || "0",
+        viewCount: vd.viewCount || "0",
+        shortDescription: String(vd.shortDescription || "").slice(0, 2000),
+        thumbnail: {
+          thumbnails: (((vd.thumbnail || {}).thumbnails) || [])
+            .filter((t) => t && t.url)
+            .slice(0, 4)
+            .map((t) => ({ url: t.url, width: t.width || 0, height: t.height || 0 })),
+        },
+      };
+    })(),
   };
 }
 

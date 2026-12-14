@@ -876,6 +876,13 @@ async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
 
 
 _VIDEOINFO_CACHE: dict = {}
+# v1.94: videoinfo 全体の待ち予算。フロントの取得上限は20秒、Worker の
+# オリジン取得（KV補充）の上限は10秒で、従来は Invidious レジストリ候補を
+# 直列に踏み続けて本番実測19.2秒かかり、両方の上限に当たって
+# 「動画情報の取得に失敗」になっていた。各段に予算を切って合計を
+# 10秒未満に収める（5 + 2.5 + プレイヤー実測約0.5秒）。
+_VIDEOINFO_INVIDIOUS_BUDGET = 5.0
+_VIDEOINFO_WORKER_BUDGET = 2.5
 _VIDEOINFO_TTL = 600  # v1.4: 180秒→600秒に延長し、同じ動画の再取得を減らす（帯域削減）
 _VIDEOINFO_MAX = 300
 _videoinfo_inflight: dict = {}
@@ -940,7 +947,8 @@ async def _fetch_player_metadata(video_id: str) -> dict | None:
     cl = await get_client()
     for base in bases:
         try:
-            r = await cl.get(f"{base}/api/yt/player/{video_id}", timeout=httpx.Timeout(12.0))
+            # v1.94: 全体予算（10秒未満）に収めるため1経路6秒で切る。
+            r = await cl.get(f"{base}/api/yt/player/{video_id}", timeout=httpx.Timeout(6.0))
             if r.status_code != 200:
                 continue
             data = r.json()
@@ -1013,7 +1021,19 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
     try:
         async def _inv() -> dict | None:
             try:
-                result = await proxy_parallel("video", f"/api/v1/videos/{video_id}")
+                # v1.94: 動画情報は動作確認済みインスタンスだけを試す。
+                # レジストリ候補（403・無応答が多い）を直列に踏むと
+                # 予算を食い潰し、速いプレイヤーメタデータ（実測約0.5秒）
+                # へ辿り着く前にフロント/Worker の上限に当たっていた。
+                # 検索等の探索系は従来どおりレジストリ全体を使う。
+                result = await asyncio.wait_for(
+                    proxy_parallel(
+                        "video",
+                        f"/api/v1/videos/{video_id}",
+                        override_instances=list(core.FALLBACK_INSTANCES),
+                    ),
+                    timeout=_VIDEOINFO_INVIDIOUS_BUDGET,
+                )
                 return result["data"]
             except Exception:
                 return None
@@ -1027,7 +1047,16 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             # Invidious が失敗した場合のみ Worker API を試す。
             # v1.82: Worker からの補充取得では Worker へ戻さない
             # （Worker→Render→Worker の循環で10秒級の待ち合いになるため）。
-            result = await _fetch_worker_videoinfo(video_id)
+            # v1.94: KVヒットなら即返る。ミス時は Worker が Render へ
+            # オリジン取得しに来るため長引くので、予算で切って
+            # プレイヤーメタデータへ進む。
+            try:
+                result = await asyncio.wait_for(
+                    _fetch_worker_videoinfo(video_id),
+                    timeout=_VIDEOINFO_WORKER_BUDGET,
+                )
+            except Exception:
+                result = None
 
         if result is None or (isinstance(result, dict) and result.get("error")):
             # v1.92 緊急修理: Invidious 全滅時でもメタデータを返す。
