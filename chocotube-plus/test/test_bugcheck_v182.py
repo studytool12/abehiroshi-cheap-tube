@@ -75,6 +75,17 @@ resp2 = client.get("/api/download/dQw4w9WgXcQ",
                    cookies={"choco_auth": "choco_session_ok:0"})
 check("protected path still gated", resp2.status_code == 401)
 
+# 非公開中でも videoinfo 補充は通る（メタデータのみ・形式URLなし）
+async def _private_settings():
+    return {"site_public": False, "blocked_ips": []}
+
+
+core.get_site_settings = _private_settings
+resp3 = client.get("/api/videoinfo/dQw4w9WgXcQ")
+check("videoinfo ok while private", resp3.status_code == 200)
+resp4 = client.get("/browse")
+check("browse blocked while private", resp4.status_code == 403)
+
 # Worker 側: 旧Cookieを送らず循環回避ヘッダーを送る
 wjs = open(os.path.join(ROOT, "cloudflare-worker/src/index.js"), encoding="utf-8").read()
 seg = wjs[wjs.index("async function handleCacheVideoinfo"):]

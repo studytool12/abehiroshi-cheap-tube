@@ -255,7 +255,11 @@ def _access_restricted_response(request, client_ip=None):
 class AccessControlMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         path = request.url.path
-        if path in _ACCESS_ALLOW_EXACT or path.startswith(_ACCESS_ALLOW_PREFIX):
+        if path in _ACCESS_ALLOW_EXACT or path.startswith(_ACCESS_ALLOW_PREFIX) \
+                or _PUBLIC_VIDEOINFO_RE.match(path):
+            # videoinfo は形式URL除去済みの公開メタデータで Worker 経由では
+            # 既に無認証公開。非公開中・IPブロック中でもキャッシュ補充が
+            # 止まらないよう許可する（サイト内容は出ない）。
             return await call_next(request)
         settings = await core.get_site_settings()
         site_public = settings.get("site_public") is not False
