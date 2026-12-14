@@ -1490,9 +1490,42 @@ def _proxy_cache_get(key: str) -> dict | None:
     if not entry:
         return None
     if time.time() - entry["time"] > entry["ttl"]:
+        # 期限切れでも即消さない。全インスタンス失敗時の
+        # stale-if-error（古い結果でもエラーよりまし）用に残す。
+        # 件数上限は _proxy_cache_set の追い出しで担保する。
+        return None
+    return entry["data"]
+
+
+def _proxy_stale_max_age(entry: dict) -> float:
+    """stale-if-error で返してよい上限年齢（秒）。
+
+    通常TTLの10倍まで（下限10分・上限1時間）。ストリームURLは
+    署名期限が約6時間あるため、video（TTL180秒）でも30分前の
+    結果なら再生できる可能性が高い。無制限に古い結果は返さない。"""
+    return min(3600.0, max(float(entry.get("ttl") or 0) * 10, 600.0))
+
+
+def _proxy_cache_get_stale(key: str) -> dict | None:
+    entry = _proxy_resp_cache.get(key)
+    if not entry:
+        return None
+    if time.time() - entry["time"] > _proxy_stale_max_age(entry):
         _proxy_resp_cache.pop(key, None)
         return None
     return entry["data"]
+
+
+# 全体デッドライン（秒）の既定値。フロントの打ち切りより短くし、
+# サーバーが成功してもフロントが既に諦めている、という無駄をなくす。
+# 検索はフロント12秒、候補は入力中のため短く、動画は再生レースの
+# 50秒枠に収める。呼び出し側は budget 引数でさらに絞れる。
+_PROXY_BUDGET_BY_CATEGORY = {
+    "search": 10.0,
+    "search_suggestions": 5.0,
+    "video": 45.0,
+}
+_PROXY_BUDGET_DEFAULT = 25.0
 
 
 def _is_valid_proxy_data(data) -> bool:
@@ -1515,7 +1548,10 @@ def _proxy_cache_set(key: str, result: dict, ttl: int) -> None:
         return
     if len(_proxy_resp_cache) >= _PROXY_RESP_MAX_SIZE:
         now = time.time()
-        stale = [k for k, v in _proxy_resp_cache.items() if now - v["time"] > v["ttl"]]
+        # stale-if-error の窓を過ぎたものだけ先に捨てる（期限切れ直後の
+        # エントリは全滅時の予備として残す）。
+        stale = [k for k, v in _proxy_resp_cache.items()
+                 if now - v["time"] > _proxy_stale_max_age(v)]
         for k in stale:
             _proxy_resp_cache.pop(k, None)
         if len(_proxy_resp_cache) >= _PROXY_RESP_MAX_SIZE:
@@ -1532,11 +1568,26 @@ async def proxy_parallel(
     prefer_valid_stream: bool = False,
     override_instances: list = None,
     no_cache: bool = False,
+    budget: float | None = None,
 ) -> dict:
+    """Invidious インスタンスを優先順に直列フェイルオーバーで試す。
+
+    budget は全体デッドライン（秒）。未指定時はカテゴリ別の既定値
+    （検索10秒・候補5秒・動画45秒・他25秒）を使う。予算を使い切ったら
+    保持済みフォールバック（prefer_valid_* の有効でない成功応答）→
+    stale キャッシュの順で返し、どちらも無ければ例外にする。
+    レジストリ取得・inflight 合流待ちも予算に含める。"""
     cache_key = f"{category}:{invidious_path}"
     ttl = _proxy_resp_ttl.get(category, _PROXY_RESP_DEFAULT_TTL)
+    if budget is None:
+        budget = _PROXY_BUDGET_BY_CATEGORY.get(category, _PROXY_BUDGET_DEFAULT)
+    deadline = time.monotonic() + max(0.1, float(budget))
 
-    if not no_cache and not exclude_list and override_instances is None:
+    def remaining() -> float:
+        return deadline - time.monotonic()
+
+    cacheable = not no_cache and not exclude_list and override_instances is None
+    if cacheable:
         cached = _proxy_cache_get(cache_key)
         if cached is not None:
             return cached
@@ -1544,20 +1595,44 @@ async def proxy_parallel(
         if cache_key in _proxy_inflight:
             fut = _proxy_inflight[cache_key]
             try:
-                return await asyncio.shield(fut)
+                # 合流待ちも自分の予算まで。所有者は自分の予算で
+                # 必ず終わるため、ここで打ち切っても二重取得はしない
+                # （stale があればそちらを返す）。
+                return await asyncio.wait_for(
+                    asyncio.shield(fut), timeout=max(0.1, remaining()))
+            except asyncio.TimeoutError:
+                stale = _proxy_cache_get_stale(cache_key)
+                if stale is not None:
+                    return stale
+                raise Exception(
+                    f'proxy budget exceeded waiting for inflight "{category}"')
             except Exception:
                 pass
 
     loop = asyncio.get_event_loop()
     fut: asyncio.Future = loop.create_future()
-    if not no_cache and not exclude_list and override_instances is None:
+    if cacheable:
         _proxy_inflight[cache_key] = fut
 
     try:
-        instances = override_instances if override_instances is not None else await get_instances(category)
+        if override_instances is not None:
+            instances = override_instances
+        else:
+            # レジストリ取得（最大10秒）も予算内で切る。切れたら
+            # 動作確認済みフォールバック一覧だけで試行を続ける。
+            try:
+                instances = await asyncio.wait_for(
+                    get_instances(category), timeout=max(0.1, remaining()))
+            except Exception:
+                instances = list(FALLBACK_INSTANCES)
         if exclude_list:
             instances = [b for b in instances if not any(ex in b or b in ex for ex in exclude_list)]
         if not instances:
+            stale = _proxy_cache_get_stale(cache_key) if cacheable else None
+            if stale is not None:
+                if not fut.done():
+                    fut.set_result(stale)
+                return stale
             raise Exception(f'No working instances for category "{category}" after exclusions')
 
         # v1.46 経路再設計：インスタンスは並列レースではなく自動切替
@@ -1572,12 +1647,38 @@ async def proxy_parallel(
         # v1.99: 直近で失敗したインスタンスは後回しにする（全件回避中
         # でも期限の早い順に試すので、試行自体は止まらない）。
         for base in _order_instances_by_health(instances):
+            if remaining() <= 0:
+                errors.append("budget_exceeded")
+                break
             try:
-                result = await _try_instance(base, invidious_path)
+                result = await asyncio.wait_for(
+                    _try_instance(base, invidious_path),
+                    timeout=max(0.1, remaining()))
+            except asyncio.TimeoutError:
+                # 予算で切った試行も失敗として記録し、次回は後回しにする
+                # （従来は wait_for キャンセル時に記録されず、遅い
+                # インスタンスを毎回先頭で踏み直していた）。
+                _instance_record_failure(base)
+                errors.append(f"{base}:budget_exceeded")
+                break
+            except asyncio.CancelledError:
+                # 外側（videoinfo の予算等）から切られた場合も、
+                # 応答が間に合わなかった事実は健全性に残す。
+                _instance_record_failure(base)
+                raise
             except Exception as exc:
                 _instance_record_failure(base)
                 msg = str(exc) or type(exc).__name__
                 errors.append(f"{base}:{msg}")
+                continue
+            data = result.get("data") if isinstance(result, dict) else None
+            if isinstance(data, dict) and data.get("error"):
+                # HTTP 200 のエラーボディを成功扱いにしない。健全性にも
+                # 失敗として記録し、次のインスタンスへ進む（従来は
+                # ここで確定してエラー画面になり、成功記録で
+                # クールダウンまで消えていた）。
+                _instance_record_failure(base)
+                errors.append(f"{base}:error_body")
                 continue
             _instance_record_success(base)
             if prefer_valid_videos:
@@ -1598,24 +1699,32 @@ async def proxy_parallel(
 
         best = winner or fallback
         if best is None:
+            # 全滅・予算切れでも、少し古い結果があればエラーよりまし
+            # （stale-if-error）。exclude/override 時は別条件の結果を
+            # 混ぜないため stale を使わない。
+            stale = _proxy_cache_get_stale(cache_key) if cacheable else None
+            if stale is not None:
+                if not fut.done():
+                    fut.set_result(stale)
+                return stale
             category_cache.pop(category, None)
             raise Exception("All instances failed: " + ", ".join(errors))
 
-        if not no_cache and not exclude_list and override_instances is None:
+        if cacheable:
             _proxy_cache_set(cache_key, best, ttl)
 
         if not fut.done():
             fut.set_result(best)
         return best
 
-    except Exception as exc:
+    except BaseException as exc:
         if not fut.done():
             fut.set_exception(exc)
             # 「Future exception was never retrieved」警告を防ぐため、
             # セットした例外を即座に取得済みとしてマークする
             try:
                 fut.exception()
-            except Exception:
+            except BaseException:
                 pass
         raise
     finally:

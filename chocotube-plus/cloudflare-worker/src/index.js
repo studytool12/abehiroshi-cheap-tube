@@ -1725,6 +1725,17 @@ async function chatAuthRole(env, creds) {
   return null;
 }
 
+// チャット保存の read-modify-write 直列化（isolate 内）。
+// 同時投稿が同じ配列を読んで後勝ち上書きすると片方が消えるため、
+// 同一 isolate 内では保存区間を1本ずつ実行する。別 isolate 間の
+// 競合は保存後の再読・マージ再試行で緩和する（下記 handleChatPost）。
+let chatWriteChain = Promise.resolve();
+function withChatWriteLock(fn) {
+  const run = chatWriteChain.then(fn, fn);
+  chatWriteChain = run.then(() => {}, () => {});
+  return run;
+}
+
 /** 保存済みメッセージ（古い順の配列）を読む。壊れていたら空配列。 */
 async function readChatMessages(env) {
   try {
@@ -1800,6 +1811,8 @@ async function handleChatPost(request, env) {
   name = [...name].slice(0, CHAT_MAX_NAME_LENGTH).join("").trim();
   if (!name) name = role === "owner" ? "owner" : role === "vip" ? "VIP" : "ゲスト";
 
+  // 連投判定〜保存までを直列化する（同時投稿の競合防止）。
+  return withChatWriteLock(async () => {
   // 連投制限：同一 IP の前回投稿から3秒未満なら 429。
   const clientIp = getClientIp(request);
   const rateKey = `chat_rate:${clientIp}`;
@@ -1846,11 +1859,25 @@ async function handleChatPost(request, env) {
   const kept = messages.slice(-CHAT_KEEP_MESSAGES);
   try {
     await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(kept));
+    // 別 isolate の同時投稿に上書きされていたら、マージして書き直す。
+    // KV の結果整合で単に古い値が見えているだけのときは書き直さない
+    // （書き込み枠の節約）：知らないメッセージが混ざっているときだけ
+    // 競合とみなす。
+    const after = await readChatMessages(env);
+    const knownIds = new Set(kept.map((m) => m.id));
+    if (!after.some((m) => m.id === message.id)
+        && after.some((m) => !knownIds.has(m.id))) {
+      const merged = [...after, message]
+        .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))
+        .slice(-CHAT_KEEP_MESSAGES);
+      await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(merged));
+    }
   } catch (_e) {
     // 保存に失敗したら、CORS つきの JSON で 500 を返す（素の 500 にしない）。
     return chatJsonResponse({ ok: false, error: "store_failed" }, 500);
   }
   return chatJsonResponse({ ok: true, message });
+  });
 }
 
 /**
@@ -1915,7 +1942,8 @@ function publicVideoinfo(data) {
 // 旧形式キャッシュが24時間「新鮮」扱いで残ると作者・尺が空の表示が続くため、
 // 薄い結果は新鮮扱いせず取り直し、保存・共有キャッシュも短くする。
 function isThinVideoinfo(data) {
-  if (!data || typeof data !== "object" || !data.title) return false;
+  if (!data || typeof data !== "object") return true;
+  if (!data.title) return true;
   return !data.author && !(Number(data.lengthSeconds) > 0);
 }
 
@@ -1940,10 +1968,10 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
   ]);
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < CACHE_RATE_WINDOW_SECONDS;
   const effectiveCount = inWindow ? rate.count : 0;
-  if (effectiveCount >= CACHE_RATE_MAX_REQUESTS) {
-    return cacheResponse({ ok: false, error: "rate_limited" }, 429, "NONE", workerMsHeaders(t0));
-  }
-  // 書き込み節約：レートのカウントは MISS のときだけ書く（HIT は安いので数えない）。
+  // レート制限の判定はキャッシュ判定の後。従来は HIT まで 429 に
+  // なっていた（学校NAT等の共有IPでは、誰かの MISS 連打で全員の
+  // キャッシュ表示まで止まる）。制限はオリジン取得（MISS）だけに
+  // かける。書き込み節約：カウントも MISS のときだけ書く。
   let envelope = null;
   try {
     if (cacheRaw) envelope = JSON.parse(cacheRaw);
@@ -1972,6 +2000,14 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
     return cacheResponse(envelope.data, 200, "HIT", workerMsHeaders(t0));
   }
 
+  if (effectiveCount >= CACHE_RATE_MAX_REQUESTS) {
+    // 制限中でも期限切れキャッシュがあればそれを返す（stale）。
+    if (envelope && envelope.data && envelope.data.title) {
+      return cacheResponse(envelope.data, 200, "STALE", workerMsHeaders(t0));
+    }
+    return cacheResponse({ ok: false, error: "rate_limited" }, 429, "NONE", workerMsHeaders(t0));
+  }
+
   // ミス／期限切れ：Render の /api/videoinfo へ問い合わせる。
   // v1.82: このエンドポイントは公開メタデータ（形式URL除去済み）なので
   // Cookie は送らない。旧・無署名Cookieは移行期限（2026-12-17）後に
@@ -1983,7 +2019,12 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
       headers: { "X-Abe-Origin": "worker" },
       signal: AbortSignal.timeout(10000), // アプリ側の見切り（10秒）に合わせ、Render を20秒も待たない
     });
-    if (resp.ok) freshData = publicVideoinfo(await resp.json());
+    if (resp.ok) {
+      const parsed = publicVideoinfo(await resp.json());
+      // タイトルすら無い空メタデータは成功として保存しない
+      // （従来は30日保存され、空表示が固定されていた）。
+      if (parsed && parsed.title) freshData = parsed;
+    }
   } catch (_e) {
     freshData = null;
   }
@@ -2005,7 +2046,7 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
   }
 
   // Render 障害時：期限切れでもキャッシュが残っていればそれを返す。
-  if (envelope && envelope.data) {
+  if (envelope && envelope.data && envelope.data.title) {
     if (ctx) {
       if (Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "videoinfo", "stale"));
       // v1.35：障害中も人気の動画の期限を延ばし、復旧までの代替表示を保つ。
@@ -2023,9 +2064,12 @@ function cacheResponse(obj, status, cacheStatus, extraHeaders = {}) {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Cache-Control": isThinVideoinfo(obj)
-        ? "public, max-age=60, s-maxage=60"
-        : "public, max-age=300, s-maxage=3600",
+      // エラー応答（429/502等）は共有キャッシュに残さない。
+      "Cache-Control": obj && obj.error
+        ? "no-store"
+        : isThinVideoinfo(obj)
+          ? "public, max-age=60, s-maxage=60"
+          : "public, max-age=300, s-maxage=3600",
       "X-Cache": cacheStatus,
       ...extraHeaders,
     },
@@ -3539,10 +3583,8 @@ async function handleYtPlayer(request, env, videoId, ctx) {
   ]);
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
   const effectiveCount = inWindow ? rate.count : 0;
-  if (effectiveCount >= 60) {
-    return jsonResponse({ ok: false, error: "rate_limited" }, 429, workerMsHeaders(t0));
-  }
-  // 書き込み節約：レートのカウントは MISS のときだけ書く（HIT は安いので数えない）。
+  // レート制限はキャッシュ判定の後（HIT は除外。共有IPで全員429に
+  // なるのを防ぐ）。カウントも MISS のときだけ書く。
 
   // v1.24：新鮮なキャッシュがあれば YouTube へ行かず即返す。
   let envelope = null;
@@ -3555,10 +3597,31 @@ async function handleYtPlayer(request, env, videoId, ctx) {
   // （形式の種類が ANDROID より少ないため、ANDROID が復旧したら
   // 早めに取り直す）。envelope.freshSeconds があればそれを使う。
   const freshSeconds = (envelope && envelope.freshSeconds) || YT_PLAYER_FRESH_SECONDS;
-  if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < freshSeconds) {
+  // URL入りの形式かマニフェストがある応答だけを HIT にする
+  // （旧判定で保存された劣化応答を新鮮扱いで返し続けない）。
+  const cachedUsable = (() => {
+    if (!envelope || !envelope.data) return false;
+    const sd = envelope.data.streamingData || {};
+    const fmts = [...(sd.formats || []), ...(sd.adaptiveFormats || [])];
+    return fmts.some((f) => f && f.url) || !!sd.hlsManifestUrl;
+  })();
+  if (cachedUsable && nowSeconds - (envelope.cachedAt || 0) < freshSeconds) {
     envelope.data._cache = "HIT";
     if (ctx && Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "player", "hit"));
     return jsonResponse(envelope.data, 200, { "X-Cache": "HIT", "Cache-Control": "public, max-age=300, s-maxage=3600", ...workerMsHeaders(t0) });
+  }
+  if (effectiveCount >= 60) {
+    // 制限中でも、URL期限内の前回応答があれば STALE で返す。
+    if (cachedUsable) {
+      const age = nowSeconds - (envelope.cachedAt || 0);
+      const sd = envelope.data.streamingData || {};
+      const urlLife = (sd.expiresInSeconds || YT_PLAYER_STORE_SECONDS) - 600;
+      if (age < Math.min(YT_PLAYER_STORE_SECONDS, urlLife)) {
+        envelope.data._cache = "STALE";
+        return jsonResponse(envelope.data, 200, { "X-Cache": "STALE", "Cache-Control": "public, max-age=60, s-maxage=300", ...workerMsHeaders(t0) });
+      }
+    }
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429, workerMsHeaders(t0));
   }
 
   const androidBody = {
@@ -3775,26 +3838,36 @@ async function handleYtSearch(request, env, ctx) {
   const searchFreshSeconds = cfg.ttl.search_hours * 60 * 60;
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
   const effectiveCount = inWindow ? rate.count : 0;
-  if (effectiveCount >= 30) {
-    return jsonResponse({ ok: false, error: "rate_limited" }, 429, workerMsHeaders(t0));
-  }
-  // 書き込み節約：レートのカウントは MISS のときだけ書く（HIT は安いので数えない）。
+  // レート制限はキャッシュ判定の後（HIT は除外。共有IPで全員429に
+  // なるのを防ぐ）。カウントも MISS のときだけ書く。
 
   // v1.30：1ページ目の検索結果は KV にキャッシュする。
   // 同じ検索語の2回目以降は YouTube へ行かず即返す。
   // 続きページも同じくキャッシュする（同じ続きトークンの再取得が速くなる）。
   // 新鮮とみなす時間は owner の設定（ttl.search_hours、既定1時間）。
+  let staleEnvelope = null;
   if (cacheRaw) {
     try {
       const envelope = JSON.parse(cacheRaw);
-      if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < searchFreshSeconds) {
-        envelope.data._cache = "HIT";
-        if (ctx && Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "search", "hit"));
-        return jsonResponse(envelope.data, 200, { "X-Cache": "HIT", "Cache-Control": "public, max-age=300, s-maxage=3600", ...workerMsHeaders(t0) });
+      if (envelope && envelope.data && Array.isArray(envelope.data.results)
+          && envelope.data.results.length > 0) {
+        staleEnvelope = envelope;
+        if (nowSeconds - (envelope.cachedAt || 0) < searchFreshSeconds) {
+          envelope.data._cache = "HIT";
+          if (ctx && Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "search", "hit"));
+          return jsonResponse(envelope.data, 200, { "X-Cache": "HIT", "Cache-Control": "public, max-age=300, s-maxage=3600", ...workerMsHeaders(t0) });
+        }
       }
     } catch (_e) {
       // キャッシュ読み込みの失敗は検索を止めない。
     }
+  }
+  if (effectiveCount >= 30) {
+    if (staleEnvelope) {
+      staleEnvelope.data._cache = "STALE";
+      return jsonResponse(staleEnvelope.data, 200, { "X-Cache": "STALE", "Cache-Control": "private, max-age=30", ...workerMsHeaders(t0) });
+    }
+    return jsonResponse({ ok: false, error: "rate_limited" }, 429, workerMsHeaders(t0));
   }
 
   const body = {
@@ -3820,6 +3893,11 @@ async function handleYtSearch(request, env, ctx) {
   // 安定化：両方失敗時は1回だけ再試行する（hedgedYtSearch 内）。
   const { data, retried, error: lastError } = await hedgedYtSearch(body, "ANDROID");
   if (!data) {
+    // stale-if-error：期限切れでも前回結果があればそれを返す。
+    if (staleEnvelope) {
+      staleEnvelope.data._cache = "STALE";
+      return jsonResponse(staleEnvelope.data, 200, { "X-Cache": "STALE", "Cache-Control": "private, max-age=30", ...workerMsHeaders(t0) });
+    }
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
 
@@ -3900,7 +3978,9 @@ async function handleYtSearch(request, env, ctx) {
   // v1.30：保存期間は新鮮さの2倍以上にする（owner が長くしたときに KV の期限で切れないように）。
   // MISS のときだけレートを数える。
   if (ctx) ctx.waitUntil(recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds));
-  if (ctx) {
+  // 結果0件は一時的な取得失敗の可能性があるため保存しない
+  // （従来は最大24時間「0件」が固定されていた）。
+  if (ctx && results.length > 0) {
     ctx.waitUntil(
       env.ABE_CACHE.put(
         searchCacheKey,
@@ -3909,7 +3989,7 @@ async function handleYtSearch(request, env, ctx) {
       ).catch(() => {}),
     );
   }
-  return jsonResponse(payload, 200, { "X-Cache": "MISS", "Cache-Control": "public, max-age=300, s-maxage=3600", ...(retried ? { "X-Retried": "1" } : {}), ...workerMsHeaders(t0) });
+  return jsonResponse(payload, 200, { "X-Cache": "MISS", "Cache-Control": results.length > 0 ? "public, max-age=300, s-maxage=3600" : "private, max-age=30", ...(retried ? { "X-Retried": "1" } : {}), ...workerMsHeaders(t0) });
 }
 
 function normalizeYtSearchItem(item) {
@@ -4055,10 +4135,9 @@ async function handleThumb(request, env, videoId) {
   const nowSeconds = Math.floor(Date.now() / 1000);
   const inWindow = !!rate.firstAt && nowSeconds - rate.firstAt < 60;
   const effectiveCount = inWindow ? rate.count : 0;
-  if (effectiveCount >= 100) {
-    return new Response("rate_limited", { status: 429 });
-  }
-  // 書き込み節約：レートのカウントはキャッシュ MISS のときだけ書く（下で実行）。
+  // レート制限はエッジキャッシュ判定の後（HIT は除外。一覧表示で
+  // サムネを大量に読む共有IPが、キャッシュ済み分まで429にならない）。
+  // カウントも MISS のときだけ書く（下で実行）。
   const cfg = await readSiteConfig(env);
   // ?q= があればそちらを優先（free ユーザーは標準画質に固定される）。
   const reqUrl = new URL(request.url);
@@ -4079,6 +4158,9 @@ async function handleThumb(request, env, videoId) {
     hit.headers.set("X-Cache", "HIT");
     return hit;
   }
+  if (effectiveCount >= 100) {
+    return new Response("rate_limited", { status: 429 });
+  }
   // MISS のときだけレートを数える（HIT は書き込みを省く）。
   await recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds);
 
@@ -4089,8 +4171,12 @@ async function handleThumb(request, env, videoId) {
         signal: AbortSignal.timeout(10000),
       });
       if (!upstream.ok) continue;
-      const contentType = upstream.headers.get("content-type") || "image/jpeg";
+      const contentType = upstream.headers.get("content-type") || "";
+      // 非画像200（HTMLエラー等）・空ボディを immutable で1日
+      // キャッシュしない。画像で中身があるときだけ成功にする。
+      if (!contentType.toLowerCase().startsWith("image/")) continue;
       const body = await upstream.arrayBuffer();
+      if (!body || body.byteLength === 0) continue;
       const headers = new Headers({
         "content-type": contentType.split(";")[0].trim(),
         // v1.30：エッジキャッシュの保持時間は owner の設定（ttl.thumb_max_age、既定86400秒＝24時間）。

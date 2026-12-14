@@ -48,7 +48,7 @@
   text-align: center;
 }
 .contact-note a {
-  color: var(--accent-secondary, #f4a460);
+  color: var(--accent-secondary);
   text-decoration: none;
 }
 .contact-note a:hover { text-decoration: underline; }
@@ -59,18 +59,18 @@
   gap: 5px;
   font-size: .75rem;
   font-weight: 600;
-  color: var(--accent-secondary, #f4a460);
+  color: var(--accent-secondary);
   text-decoration: none;
   padding: 5px 12px;
-  border: 1px solid rgba(210,105,30,0.35);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
   border-radius: 0;
-  background: rgba(210,105,30,0.08);
+  background: rgba(var(--accent-rgb), 0.08);
   transition: background .15s, border-color .15s, color .15s;
   white-space: nowrap;
 }
 .contact-direct-btn:hover {
-  background: rgba(210,105,30,0.18);
-  border-color: rgba(210,105,30,0.6);
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: rgba(var(--accent-rgb), 0.6);
   color: #f5ead8;
 }
 /* 要望フォーム（v1.25・ブラウザから直接 Worker へ送る） */
@@ -113,14 +113,14 @@
   gap: 5px;
   font-size: .8rem;
   font-weight: 600;
-  color: var(--accent-secondary, #f4a460);
-  background: rgba(210,105,30,0.08);
-  border: 1px solid rgba(210,105,30,0.35);
+  color: var(--accent-secondary);
+  background: rgba(var(--accent-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
   border-radius: 0;
   padding: 8px 16px;
   cursor: pointer;
 }
-.contact-feedback-btn:hover { background: rgba(210,105,30,0.18); }
+.contact-feedback-btn:hover { background: rgba(var(--accent-rgb), 0.18); }
 .contact-feedback-btn:disabled { opacity: .5; cursor: default; }
 .contact-feedback-msg {
   font-size: .78rem;

@@ -404,7 +404,7 @@ def _not_found_response(request, status: int = 404):
     from fastapi.responses import HTMLResponse, JSONResponse
 
     path = request.url.path
-    if path.startswith(("/api/", "/static/", "/photo/")):
+    if path.startswith(("/api/", "/static/", "/photo/", "/proxy/")):
         return JSONResponse(
             {"ok": False, "error": "not_found" if status == 404
              else "method_not_allowed",
@@ -442,6 +442,67 @@ async def not_found_handler(request, exc):
 @app.exception_handler(405)
 async def method_not_allowed_handler(request, exc):
     return _not_found_response(request, 405)
+
+
+from fastapi.exceptions import RequestValidationError
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_handler(request, exc):
+    """入力検証エラーで生の {"detail": [...]} を出さない。
+    API には統一形の JSON、画面には404と同じ案内ページを返す。"""
+    from fastapi.responses import JSONResponse
+
+    if request.url.path.startswith(("/api/", "/proxy/")):
+        return JSONResponse(
+            {"ok": False, "error": "invalid_request",
+             "message": "リクエストが正しくありません"},
+            status_code=422,
+            headers={"Cache-Control": "no-store"},
+        )
+    return _not_found_response(request, 404)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request, exc):
+    """未処理例外で素の500（真っ白／生テキスト）を出さない。
+
+    原因の詳細は応答に含めずログにだけ残す。API には統一形の
+    JSON、画面には案内ページを返す。"""
+    import logging
+    import traceback
+
+    logging.getLogger("abehiroshi").error(
+        "unhandled exception on %s %s\n%s",
+        request.method, request.url.path,
+        "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)),
+    )
+    from fastapi.responses import HTMLResponse, JSONResponse
+
+    if request.url.path.startswith(("/api/", "/proxy/", "/static/", "/photo/")):
+        return JSONResponse(
+            {"ok": False, "error": "internal_error",
+             "message": "サーバーでエラーが発生しました。しばらく経ってからもう一度お試しください。"},
+            status_code=500,
+            headers={"Cache-Control": "no-store"},
+        )
+    html = """<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>エラーが発生しました | abehiroshi-cheap</title>
+<style>body{margin:0;background:#0b1220;color:#e5edf7;font-family:system-ui,sans-serif;
+display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{max-width:480px;padding:32px 28px;background:#111c30;border:1px solid #24365a;
+border-radius:16px;margin:16px}h1{font-size:20px;margin:0 0 12px}
+p{line-height:1.7;color:#b9c7dd}a.btn{display:inline-block;margin:8px 8px 0 0;
+padding:10px 18px;border-radius:999px;background:#0d9488;color:#fff;
+text-decoration:none;font-weight:600}</style></head>
+<body><div class="card"><h1>エラーが発生しました</h1>
+<p>サーバー側で問題が起きました。しばらく経ってからもう一度お試しください。</p>
+<a class="btn" href="/">トップへ戻る</a>
+</div></body></html>"""
+    return HTMLResponse(html, status_code=500,
+                        headers={"Cache-Control": "no-store"})
 
 
 # ↓不明なパスは 404 を返す。（v1.74 で /tool/youtube/wista* は削除済み）

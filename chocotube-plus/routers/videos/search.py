@@ -1,3 +1,4 @@
+import asyncio
 import os
 import re
 import time
@@ -21,6 +22,26 @@ _SEARCH_CACHE_HEADERS = {"Cache-Control": "public, max-age=120, s-maxage=600"}
 # 残さない（ブラウザだけ30秒）。続きトークンも返さず、空のまま
 # 次ページを辿り続けるのを止める（YJ経路の既存修正に揃えた）。
 _EMPTY_SEARCH_HEADERS = {"Cache-Control": "private, max-age=30"}
+# 全体デッドライン（秒）。フロントの検索打ち切り12秒に収める。
+# 従来は selfsearch が Worker15→Vercel15→GAS10 の直列で最大40秒、
+# サーバーが成功してもフロントは既に次の経路へ進んでいた。
+_SELFSEARCH_BUDGET = 8.0
+_YJ_BUDGET = 12.0
+_SUGGEST_BUDGET = 2.5
+
+
+def _remain_timeout(deadline: float, cap: float) -> float | None:
+    remain = deadline - time.monotonic()
+    if remain <= 0.2:
+        return None
+    return min(cap, remain)
+
+
+def _stale_search_response(data: dict) -> JSONResponse:
+    # stale-if-error：全経路失敗時に少し古い結果を返す。共有
+    # キャッシュには残さず、ブラウザだけ30秒。
+    return JSONResponse({**data, "_stale": True},
+                        headers=_EMPTY_SEARCH_HEADERS)
 
 
 def _search_response(data: dict) -> JSONResponse:
@@ -103,6 +124,13 @@ def _parse_duration(iso: str) -> int:
     return days * 86400 + hours * 3600 + minutes * 60 + seconds
 
 
+def _safe_int(value) -> int:
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def _parse_published(text: str) -> int:
     try:
         dt = datetime.fromisoformat((text or "").replace("Z", "+00:00"))
@@ -127,6 +155,7 @@ async def api_ytapi_search(
     cached = _YTAPI_CACHE.get(cache_key)
     if cached and now - cached["time"] < _YTAPI_TTL:
         return _search_response(cached["data"])
+    deadline = time.monotonic() + 10.0
 
     client = await get_client()
     try:
@@ -141,36 +170,47 @@ async def api_ytapi_search(
         if nextpage:
             params["pageToken"] = nextpage
         resp = await client.get(
-            f"{_YTAPI_BASE}/search", params=params, timeout=httpx.Timeout(10.0)
+            f"{_YTAPI_BASE}/search", params=params,
+            timeout=httpx.Timeout(_remain_timeout(deadline, 7.0) or 0.1),
         )
         if not resp.is_success:
             return JSONResponse(
                 {"error": f"ytapi search HTTP {resp.status_code}"}, status_code=502
             )
         raw = resp.json()
+        if not isinstance(raw, dict):
+            return JSONResponse({"error": "ytapi search invalid response"}, status_code=502)
         items = raw.get("items", [])
+        if not isinstance(items, list):
+            items = []
+        items = [it for it in items if isinstance(it, dict)]
         video_ids = [
             it["id"]["videoId"]
             for it in items
-            if it.get("id", {}).get("videoId")
+            if isinstance(it.get("id"), dict) and it["id"].get("videoId")
         ]
         details: dict = {}
         if video_ids:
-            resp2 = await client.get(
-                f"{_YTAPI_BASE}/videos",
-                params={
-                    "part": "contentDetails,statistics",
-                    "id": ",".join(video_ids),
-                    "key": api_key,
-                },
-                timeout=httpx.Timeout(10.0),
-            )
-            if resp2.is_success:
-                for v in resp2.json().get("items", []):
-                    details[v.get("id", "")] = v
+            _t2 = _remain_timeout(deadline, 5.0)
+            resp2 = None
+            if _t2 is not None:
+                resp2 = await client.get(
+                    f"{_YTAPI_BASE}/videos",
+                    params={
+                        "part": "contentDetails,statistics",
+                        "id": ",".join(video_ids),
+                        "key": api_key,
+                    },
+                    timeout=httpx.Timeout(_t2),
+                )
+            if resp2 is not None and resp2.is_success:
+                _raw2 = resp2.json()
+                for v in (_raw2.get("items", []) if isinstance(_raw2, dict) else []):
+                    if isinstance(v, dict):
+                        details[v.get("id", "")] = v
         results = []
         for it in items:
-            vid = it.get("id", {}).get("videoId")
+            vid = (it.get("id") or {}).get("videoId") if isinstance(it.get("id"), dict) else None
             if not vid:
                 continue
             sn = it.get("snippet", {}) or {}
@@ -190,8 +230,8 @@ async def api_ytapi_search(
                     "lengthSeconds": _parse_duration(
                         (det.get("contentDetails", {}) or {}).get("duration", "")
                     ),
-                    "viewCount": int(
-                        (det.get("statistics", {}) or {}).get("viewCount", 0) or 0
+                    "viewCount": _safe_int(
+                        (det.get("statistics", {}) or {}).get("viewCount", 0)
                     ),
                     "published": _parse_published(sn.get("publishedAt", "")),
                     "videoThumbnails": (
@@ -213,6 +253,8 @@ async def api_ytapi_search(
             _YTAPI_CACHE[cache_key] = {"data": data, "time": time.time()}
         return _search_response(data)
     except Exception as e:
+        if cached and cached["data"].get("results"):
+            return _stale_search_response(cached["data"])
         return JSONResponse({"error": str(e)}, status_code=502)
 
 
@@ -322,7 +364,11 @@ async def api_worker_search(
                 {"error": f"worker search HTTP {resp.status_code}"}, status_code=502
             )
         raw = resp.json()
+        if not isinstance(raw, dict):
+            return JSONResponse({"error": "worker search invalid response"}, status_code=502)
         items = raw.get("results", [])
+        if not isinstance(items, list):
+            items = []
         results = [
             r for item in items if (r := _normalize_worker_item(item)) is not None
         ]
@@ -338,6 +384,8 @@ async def api_worker_search(
             _WORKER_CACHE[cache_key] = {"data": data, "time": time.time()}
         return _search_response(data)
     except Exception as e:
+        if cached and cached["data"].get("results"):
+            return _stale_search_response(cached["data"])
         return JSONResponse({"error": str(e)}, status_code=502)
 
 
@@ -414,6 +462,75 @@ def _normalize_self_item(item: dict) -> dict | None:
     return None
 
 
+_SELFSEARCH_INFLIGHT: dict = {}
+
+
+async def _self_search_fetch(q, nextpage, sort_v, date_v, duration_v,
+                             type_v, has_filter, deadline) -> dict | None:
+    """Worker → Vercel → GAS の直列フェイルオーバー（全体予算内）。
+
+    配分：本命 Worker に最大6秒、残りを Vercel／GAS で使う。
+    従来は 15+15+10=40秒でフロント12秒打ち切りを大きく超えていた。"""
+    client = await get_client()
+
+    async def _try(url, params, cap):
+        timeout = _remain_timeout(deadline, cap)
+        if timeout is None:
+            return None
+        try:
+            resp = await client.get(url, params=params,
+                                    timeout=httpx.Timeout(timeout))
+            if resp.is_success:
+                data = resp.json()
+                if isinstance(data, dict) and not data.get("error"):
+                    return data
+        except Exception:
+            pass
+        return None
+
+    params: dict = {"q": q}
+    if nextpage:
+        params["nextpage"] = nextpage
+    if sort_v:
+        params["sort"] = sort_v
+    if date_v:
+        params["date"] = date_v
+    if duration_v:
+        params["duration"] = duration_v
+    if type_v:
+        params["type"] = type_v
+    # 1. 自前 Worker（Cloudflare）へ聞く。絞り込み付きで送る。
+    raw = await _try(f"{_self_worker_base_url()}/api/yt/search", params, 6.0)
+    # 1.5. Worker が死んだときは Vercel 予備ルート（設定済みのときだけ）。
+    # Vercel は Cloudflare と同じ /api/yt/search 形を返す（vercel-edge/ 参照）。
+    # 絞り込みにも対応しているため、絞り込み付きでも使える。
+    # 環境変数 VERCEL_API_BASE_URL が未設定の間はこの経路は動かない。
+    if raw is None:
+        vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
+        if vercel_base:
+            raw = await _try(f"{vercel_base}/api/yt/search", params, _SELFSEARCH_BUDGET)
+    # 2. Worker が死んだときは GAS 中継（設定済みのときだけ）。
+    # GAS は sp 非対応のため、絞り込み付きのときは使わない。
+    if raw is None and not has_filter:
+        gas_url = os.environ.get("GAS_INNERTUBE_URL", "").strip().rstrip("/")
+        if gas_url:
+            gas_params = {"search": q}
+            if nextpage:
+                gas_params["continuation"] = nextpage
+            raw = await _try(gas_url, gas_params, _SELFSEARCH_BUDGET)
+    if raw is None:
+        return None
+    items = raw.get("results", [])
+    if not isinstance(items, list):
+        items = []
+    results = [r for item in items if (r := _normalize_self_item(item)) is not None]
+    return {
+        "results": results,
+        "nextpage": raw.get("nextpage") if results else None,
+        "_source": "self",
+    }
+
+
 @router.get("/api/selfsearch")
 async def api_self_search(
     q: str = Query(...),
@@ -445,91 +562,54 @@ async def api_self_search(
     if cached and now - cached["time"] < _SELFSEARCH_TTL:
         return _search_response(cached["data"])
 
-    client = await get_client()
-    raw = None
-    # 1. 自前 Worker（Cloudflare）へ聞く。絞り込み付きで送る。
-    try:
-        params: dict = {"q": q}
-        if nextpage:
-            params["nextpage"] = nextpage
-        if sort_v:
-            params["sort"] = sort_v
-        if date_v:
-            params["date"] = date_v
-        if duration_v:
-            params["duration"] = duration_v
-        if type_v:
-            params["type"] = type_v
-        resp = await client.get(
-            f"{_self_worker_base_url()}/api/yt/search",
-            params=params, timeout=httpx.Timeout(15.0),
-        )
-        if resp.is_success:
-            data = resp.json()
-            if not data.get("error"):
-                raw = data
-    except Exception:
-        raw = None
-    # 1.5. Worker が死んだときは Vercel 予備ルート（設定済みのときだけ）。
-    # Vercel は Cloudflare と同じ /api/yt/search 形を返す（vercel-edge/ 参照）。
-    # 絞り込みにも対応しているため、絞り込み付きでも使える。
-    # 環境変数 VERCEL_API_BASE_URL が未設定の間はこの経路は動かない。
-    if raw is None:
-        vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
-        if vercel_base:
-            try:
-                params = {"q": q}
-                if nextpage:
-                    params["nextpage"] = nextpage
-                if sort_v:
-                    params["sort"] = sort_v
-                if date_v:
-                    params["date"] = date_v
-                if duration_v:
-                    params["duration"] = duration_v
-                if type_v:
-                    params["type"] = type_v
-                resp = await client.get(
-                    f"{vercel_base}/api/yt/search",
-                    params=params, timeout=httpx.Timeout(15.0),
-                )
-                if resp.is_success:
-                    data = resp.json()
-                    if not data.get("error"):
-                        raw = data
-            except Exception:
-                raw = None
-    # 2. Worker が死んだときは GAS 中継（設定済みのときだけ）。
-    # GAS は sp 非対応のため、絞り込み付きのときは使わない。
-    if raw is None and not has_filter:
-        gas_url = os.environ.get("GAS_INNERTUBE_URL", "").strip().rstrip("/")
-        if gas_url:
-            try:
-                params = {"search": q}
-                if nextpage:
-                    params["continuation"] = nextpage
-                resp = await client.get(
-                    gas_url, params=params, timeout=httpx.Timeout(10.0),
-                )
-                if resp.is_success:
-                    data = resp.json()
-                    if not data.get("error"):
-                        raw = data
-            except Exception:
-                raw = None
-    if raw is None:
+    deadline = time.monotonic() + _SELFSEARCH_BUDGET
+    # single-flight：同一クエリの同時検索は1本に合流させる
+    # （Worker のレート制限を Render 出口IP共有で消費し合わないため）。
+    inflight = _SELFSEARCH_INFLIGHT.get(cache_key)
+    if inflight is not None:
+        try:
+            data = await asyncio.wait_for(
+                asyncio.shield(inflight),
+                timeout=max(0.1, deadline - time.monotonic()))
+        except Exception:
+            data = None
+        if data is not None:
+            return _search_response(data)
+        if cached and cached["data"].get("results"):
+            return _stale_search_response(cached["data"])
         return JSONResponse({"error": "self search unavailable"}, status_code=502)
 
-    items = raw.get("results", []) if isinstance(raw, dict) else []
-    if not isinstance(items, list):
-        items = []
-    results = [r for item in items if (r := _normalize_self_item(item)) is not None]
-    data = {
-        "results": results,
-        "nextpage": raw.get("nextpage"),
-        "_source": "self",
-    }
-    if results:
+    loop = asyncio.get_event_loop()
+    fut: asyncio.Future = loop.create_future()
+    _SELFSEARCH_INFLIGHT[cache_key] = fut
+    try:
+        data = await _self_search_fetch(
+            q, nextpage, sort_v, date_v, duration_v, type_v,
+            has_filter, deadline)
+        if not fut.done():
+            fut.set_result(data)
+    except asyncio.CancelledError:
+        if not fut.done():
+            fut.set_result(None)
+        raise
+    except BaseException as exc:
+        if not fut.done():
+            fut.set_exception(exc)
+            try:
+                fut.exception()
+            except BaseException:
+                pass
+        raise
+    finally:
+        if _SELFSEARCH_INFLIGHT.get(cache_key) is fut:
+            _SELFSEARCH_INFLIGHT.pop(cache_key, None)
+
+    if data is None:
+        # stale-if-error：期限切れでも結果があればエラーよりまし。
+        if cached and cached["data"].get("results"):
+            return _stale_search_response(cached["data"])
+        return JSONResponse({"error": "self search unavailable"}, status_code=502)
+    if data["results"]:
         if len(_SELFSEARCH_CACHE) >= _SELFSEARCH_MAX:
             oldest = min(_SELFSEARCH_CACHE, key=lambda k: _SELFSEARCH_CACHE[k]["time"])
             _SELFSEARCH_CACHE.pop(oldest, None)
@@ -618,18 +698,28 @@ async def api_yj_search(
     # 200で返す（検索結果なしとして表示する）。
     last_err: str | None = None
     last_empty_data: dict | None = None
+    deadline = time.monotonic() + _YJ_BUDGET
     for instance in _YJ_INSTANCES:
+        _timeout = _remain_timeout(deadline, _YJ_BUDGET)
+        if _timeout is None:
+            last_err = "budget_exceeded"
+            break
         try:
             resp = await client.get(
                 f"{instance}/yj/search",
                 params=params,
-                timeout=httpx.Timeout(15.0),
+                timeout=httpx.Timeout(_timeout),
             )
             if not resp.is_success:
                 last_err = f"HTTP {resp.status_code}"
                 continue
             raw = resp.json()
+            if not isinstance(raw, dict):
+                last_err = "invalid response"
+                continue
             results_raw = raw.get("results", [])
+            if not isinstance(results_raw, list):
+                results_raw = []
             results = [r for item in results_raw if (r := _normalize_yj_item(item)) is not None]
             data = {
                 "results": results,
@@ -649,6 +739,8 @@ async def api_yj_search(
         except Exception as e:
             last_err = str(e)
             continue
+    if cached and cached["data"].get("results"):
+        return _stale_search_response(cached["data"])
     if last_empty_data is not None:
         # 0件は一時的な取得失敗の可能性もあるため、共有キャッシュに
         # 10分残さない（ブラウザだけ30秒）。
@@ -663,6 +755,8 @@ async def api_suggestions(q: str = Query(...)):
     # v1.46 経路再設計：Piped を削除したため、候補は Google Suggest
     # （APIキー不要）のみから取る。失敗時は空リストを返す（前端は
     # Invidious 候補と端末の検索履歴で補う）。
+    if len(q) > 200:
+        return _suggestions_response({"suggestions": []})
     now = time.time()
     cached = _SUGGEST_CACHE.get(q)
     if cached and now - cached["time"] < _SUGGEST_TTL:
@@ -673,7 +767,7 @@ async def api_suggestions(q: str = Query(...)):
         resp = await client.get(
             "https://suggestqueries.google.com/complete/search",
             params={"client": "firefox", "ds": "yt", "q": q},
-            timeout=httpx.Timeout(5.0),
+            timeout=httpx.Timeout(_SUGGEST_BUDGET),
         )
         if resp.is_success:
             raw = resp.json()

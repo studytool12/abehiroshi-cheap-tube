@@ -39,7 +39,7 @@ body.about-page {
 .about-card {
   background: var(--card-bg, rgba(20,25,40,0.7));
   border: 1px solid var(--card-border, rgba(99,115,150,0.18));
-  border-radius: 0;
+  border-radius: var(--radius-card-lg);
   padding: 22px 22px 20px;
   margin-bottom: 20px;
 }
@@ -84,7 +84,7 @@ body.about-page {
   text-align: center;
   background: var(--bg-secondary, rgba(10,14,26,0.6));
   border: 1px solid var(--card-border, rgba(99,115,150,0.18));
-  border-radius: 0;
+  border-radius: var(--radius-card);
   padding: 14px 24px;
   min-width: 130px;
 }
@@ -99,7 +99,7 @@ body.about-page {
   font-size: 1.5rem;
   font-weight: 900;
   font-family: monospace;
-  color: var(--accent-secondary, #f4a460);
+  color: var(--accent-secondary);
 }
 .version-arrow {
   font-size: 1.2rem;
@@ -120,8 +120,8 @@ body.about-page {
   max-height: 360px;
   overflow-y: auto;
   scroll-behavior: smooth;
-  border-radius: 0;
-  background: var(--bg-secondary, rgba(10,14,26,0.6));
+  border-radius: var(--radius-card);
+  background: var(--bg-secondary);
   border: 1px solid var(--card-border, rgba(99,115,150,0.15));
   padding: 16px 18px;
 }
@@ -134,7 +134,7 @@ body.about-page {
 /* Markdown rendered styles */
 .changelog-wrap h1,.changelog-wrap h2,.changelog-wrap h3 {
   font-size: .88rem; font-weight: 700;
-  color: var(--accent-secondary, #f4a460);
+  color: var(--accent-secondary);
   margin: 14px 0 6px;
   font-family: monospace;
   letter-spacing: .04em;
@@ -157,7 +157,7 @@ body.about-page {
   margin-bottom: 3px;
 }
 .changelog-wrap a {
-  color: var(--accent-secondary, #f4a460);
+  color: var(--accent-secondary);
   text-decoration: none;
 }
 .changelog-wrap a:hover { text-decoration: underline; }
@@ -178,16 +178,16 @@ body.about-page {
 
 /* ── 初回バナー ── */
 .first-login-banner {
-  background: var(--bg-secondary, #f0f0f0);
-  border: 1px solid rgba(210,105,30,0.3);
-  border-radius: 0;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
   padding: 12px 16px;
   display: flex;
   align-items: center;
   gap: 10px;
   margin-bottom: 24px;
   font-size: .8rem;
-  color: var(--accent-secondary, #f4a460);
+  color: var(--accent-secondary);
   cursor: pointer;
   transition: opacity .5s ease, transform .5s ease, max-height .5s ease, margin-bottom .5s ease, padding .5s ease;
   overflow: hidden;
@@ -203,7 +203,7 @@ body.about-page {
   pointer-events: none;
 }
 .first-login-banner svg { flex-shrink: 0; }
-.first-login-banner strong { color: #f5ead8; }
+.first-login-banner strong { color: var(--text-primary); }
 
 @media(max-width:520px) {
   .version-row { gap: 10px; }
@@ -279,16 +279,6 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
     </div>
   </div>
 
-  <!-- 接続状態 -->
-  <div class="about-card">
-    <div class="about-card-title">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
-      接続状態
-      <div class="title-line"></div>
-    </div>
-    <div id="backendStatus" class="about-desc-text">確認中...</div>
-  </div>
-
   <!-- 更新履歴 -->
   <div class="about-card">
     <div class="about-card-title">
@@ -297,8 +287,12 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
-      <h3>v2.00 — 安定化（全体が重くなる瞬間を減らす）</h3>
+      <h3>v2.00 — 大改造（画面の整理・安定化・バグ総点検）</h3>
       <ul>
+        <li>画面の整理: ホームの重複・不要なボタン（about:blankカード・「すべての機能を表示」・押せない特徴ピル）を消してブラウジングへの入口を置き、概要ページの「接続状態」を削除しました。残っていた旧名称の表示（クイズ・Light版など）と茶色系の配色も abehiroshi-cheap の見た目に統一しました（about:blankはサイドバー、概要・配布リンクもサイドバーから今まで通り開けます）</li>
+        <li>待ち時間の上限を全体で統一しました。再生・動画情報・検索などで取得先が不調なとき、画面側が諦めた後も裏で待ち続けたり、逆に成功する直前で失敗扱いになったりしないよう、各処理に全体の期限を付け、期限内では不調な取得先を自動で後回しにして別の経路を試します</li>
+        <li>混雑時の誤判定を減らしました。キャッシュに残っている検索結果・動画情報・サムネイルは、アクセス制限の対象から外してそのまま返します（新しく取得しに行く分だけ制限します）。空っぽの結果や薄い情報を長く固定しないようにもしました</li>
+        <li>細かいバグ・システムエラーの総点検: 想定外のエラーで素のエラー画面が出ないようにし、取得先の異常な応答で検索全体が失敗する穴、ダウンロード回数が二重に減る場合、チャットの同時投稿が消える場合などを直しました</li>
         <li>サイト設定やログイン状態の確認先が不調なとき、アクセスのたびに全員がその確認待ちで詰まって全体が重くなる問題を直しました。直前の確認結果がある間はそれをすぐ使って裏で更新し、確認に失敗した直後はしばらく再確認を控えます。同時アクセスの確認も1回にまとめました（表示内容・画質・権限は今まで通りです）</li>
       </ul>
       <h3>v1.99 — 安定化（不調な取得先を自動で後回しに）</h3>
@@ -930,24 +924,6 @@ Bot認証が使えないとき（PCの電源が切れているときなど）は
       const current = localData && localData.ver ? localData.ver : null;
       document.getElementById('verCurrent').textContent = current != null ? 'v' + current : '?';
     });
-
-  /* ── 接続状態（非同期・失敗してもページはブロックしない） ── */
-  (function(){
-    const wrap = document.getElementById('backendStatus');
-    if (!wrap) return;
-    const labels = { companion: 'Bot認証（Companion）', worker: 'Worker API', invidious: 'Invidious（ritoge）' };
-    fetch('/api/backend-status').then(r => r.ok ? r.json() : null).catch(() => null)
-      .then(data => {
-        if (!data || !data.backends) { wrap.textContent = '状態を取得できませんでした'; return; }
-        wrap.innerHTML = '';
-        Object.keys(labels).forEach(key => {
-          const b = data.backends[key] || {};
-          const row = document.createElement('div');
-          const state = !b.configured ? '未設定' : (b.ok ? '接続OK' : '到達不可');
-          row.textContent = labels[key] + '：' + state + (b.detail ? '（' + b.detail + '）' : '');
-          wrap.appendChild(row);
-        });
-      });
-  })();
+})();
 </script>
 {% endblock %}

@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Choco-light</title>
+<title>abehiroshi-cheap Light</title>
 <style>
 :root {
   --bg: #050d08;
@@ -67,7 +67,7 @@ header{
 [data-theme="light"] header{background:rgba(237,247,242,0.88)}
 .header-left{display:flex;align-items:center;gap:16px;flex-shrink:0}
 .logo{font-size:20px;font-weight:700;cursor:pointer;letter-spacing:-0.5px;display:flex;align-items:center;gap:0;user-select:none}
-.logo-choco{
+.logo-brand{
   background:linear-gradient(130deg,var(--gold) 0%,#00e8a8 100%);
   -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
   font-weight:900;letter-spacing:-.5px;
@@ -125,7 +125,7 @@ main{margin-top:56px;padding:20px 16px;min-height:calc(100vh - 56px);position:re
   filter:drop-shadow(0 0 32px rgba(0,200,140,0.35));
   animation:logo-glow 4s ease-in-out infinite alternate;
 }
-.welcome-logo .logo-choco{font-size:52px}
+.welcome-logo .logo-brand{font-size:52px}
 .welcome-logo .logo-tube{font-size:52px}
 @keyframes logo-glow{
   from{filter:drop-shadow(0 0 24px rgba(0,200,140,0.3))}
@@ -402,7 +402,7 @@ input.hd-vol{width:80px;height:4px;accent-color:var(--red);cursor:pointer}
 <header>
   <div class="header-left">
     <div class="logo" onclick="navigate('home')">
-      <span class="logo-choco">Choco-light</span>
+      <span class="logo-brand">abehiroshi-cheap Light</span>
     </div>
   </div>
 
@@ -418,7 +418,7 @@ input.hd-vol{width:80px;height:4px;accent-color:var(--red);cursor:pointer}
     </div>
 
     <div class="engine-toggle" id="header-engine-toggle">
-      <button class="engine-btn active" id="hbtn-choco" onclick="setEngine('choco')">Choco</button>
+      <button class="engine-btn active" id="hbtn-choco" onclick="setEngine('choco')">自前API</button>
       <button class="engine-btn" id="hbtn-google" onclick="setEngine('google')">Google</button>
     </div>
   </div>
@@ -436,7 +436,7 @@ input.hd-vol{width:80px;height:4px;accent-color:var(--red);cursor:pointer}
   <!-- WELCOME -->
   <div id="view-welcome" class="view active">
     <div class="welcome-wrap">
-      <div class="welcome-logo"><span class="logo-choco">Choco-light</span></div>
+      <div class="welcome-logo"><span class="logo-brand">abehiroshi-cheap Light</span></div>
       <div class="welcome-tagline">🌿 自然と光のビデオフロントエンド</div>
 
       <form class="welcome-search" onsubmit="doWelcomeSearch(event)" autocomplete="off">
@@ -451,7 +451,7 @@ input.hd-vol{width:80px;height:4px;accent-color:var(--red);cursor:pointer}
         <label class="engine-option">
           <input type="radio" name="welcome-engine" value="choco" checked onchange="setEngine('choco')">
           <div class="engine-option-info">
-            <div class="name">🍫 Choco API（推奨）</div>
+            <div class="name">自前API（推奨）</div>
             <div class="desc">Invidiousをベースにした高速APIです。動画情報（再生数・投稿日など）を取得できます。3つのサーバーに並列リクエストし最速で応答します。</div>
           </div>
         </label>
@@ -917,7 +917,7 @@ async function searchChoco(q, grid, metaEl, page) {
   if (!Array.isArray(items) || items.length === 0) { searchHasMore = false; return; }
   const videos = items.filter(v => v.type === 'video' || v.videoId);
   if (videos.length === 0) { searchHasMore = false; return; }
-  if (metaEl) metaEl.innerHTML = `<span class="engine-tag">🍫 Choco API</span> ${videos.length} 件`;
+  if (metaEl) metaEl.innerHTML = `<span class="engine-tag">自前API</span> ${videos.length} 件`;
   renderCards(videos, grid);
   searchHasMore = videos.length >= 10; // 10件未満なら最終ページとみなす
 }

@@ -20,15 +20,16 @@ def test_version_three_places_agree():
 
 def test_home_primary_cards_and_all_features():
     html = read("templates/index.html")
-    # 主要6枚は常時表示、概要・配布リンクは「すべての機能」側（DOMには残る）
-    assert html.count("shortcut-secondary") >= 2
-    assert 'id="allFeaturesBtn"' in html and 'aria-expanded="false"' in html
-    for href in ["/library", "/dl", "/tool", "/chat", "/settings", "/about", "/links"]:
+    # v2.00大改造: 主要6枚のみ。重複・飾りボタンは削除済み
+    # （about:blankカード/「すべての機能を表示」/概要・配布リンクカード/特徴ピル）
+    for href in ["/library", "/dl", "/tool", "/chat", "/settings", "/browse"]:
         assert f'href="{href}"' in html
-    assert 'id="blankOpenBtn"' in html
+    assert 'id="allFeaturesBtn"' not in html
+    assert 'id="blankOpenBtn"' not in html
+    assert "shortcut-secondary" not in html
     # 説明文の省略記号切りをやめ、短い文言にした
     assert "各種YouTube&Game" not in html
-    assert "text-overflow: ellipsis" not in html.split(".all-features-btn")[0].split("カード説明")[-1]
+    assert "text-overflow: ellipsis" not in html
     assert "-webkit-line-clamp: 2" in html
 
 

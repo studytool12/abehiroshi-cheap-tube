@@ -54,13 +54,15 @@ async def _rs0(video_id:str,request:Request):
     _tier=await _tier_of(request);await _free_stream_delay(_tier)
     await _ik()
     if not _RK:return JSONResponse({'error':'no keys configured'},status_code=502)
-    le=None;tk:set[str]=set()
+    le=None;tk:set[str]=set();_deadline=time.monotonic()+16.0
     for _ in range(len(_RK)):
+        _remain=_deadline-time.monotonic()
+        if _remain<=0.2:break
         k=await _nrk()
         if not k or k in tk:break
         tk.add(k)
         try:
-            cl=await get_client();rp=await cl.get(f'https://{_YH}/dl',params={'id':video_id},headers={'X-RapidAPI-Key':k,'X-RapidAPI-Host':_YH},timeout=httpx.Timeout(8.0))
+            cl=await get_client();rp=await cl.get(f'https://{_YH}/dl',params={'id':video_id},headers={'X-RapidAPI-Key':k,'X-RapidAPI-Host':_YH},timeout=httpx.Timeout(min(8.0,_remain)))
             if rp.status_code==429:le=Exception('rate_limited');continue
             if rp.status_code>=500:le=Exception(f'server_error:{rp.status_code}');continue
             rp.raise_for_status();raw=rp.json()
@@ -103,13 +105,13 @@ async def _zs0(video_id:str,request:Request,formatId:int=_ZF_D):
     if _hit and _hit["e"]>_now:return PlainTextResponse(_hit["u"])
     _tu=_ZB+video_id+f"&formatId={formatId}"
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(18.0),follow_redirects=False) as _cl:_rp=await _cl.get(_tu,headers={"User-Agent":_ZUA})
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0),follow_redirects=False) as _cl:_rp=await _cl.get(_tu,headers={"User-Agent":_ZUA})
         _loc=_rp.headers.get("location","")
         if not _loc:return JSONResponse({"error":f"e{_rp.status_code}"},status_code=502)
         if len(_ZC)>=200:
             _oldest=min(_ZC,key=lambda k:_ZC[k]["e"]);_ZC.pop(_oldest,None)
         _ZC[_ck]={"u":_loc,"e":_now+_ZT};return PlainTextResponse(_loc)
-    except Exception as _e:return JSONResponse({"error":str(_e)},status_code=500)
+    except Exception as _e:return JSONResponse({"error":str(_e)},status_code=502)
 async def _zf1(client:httpx.AsyncClient,video_id:str,fmt:int)->dict:
     _ck=f"{video_id}:{fmt}";_now=time.time();_hit=_ZC.get(_ck)
     if _hit and _hit["e"]>_now:return{"formatId":fmt,"url":_hit["u"],**_ZF_M[fmt]}
@@ -129,7 +131,7 @@ async def _zs1(video_id:str,request:Request):
     if await is_emergency():
         _max_h=144 if _max_h is None else min(_max_h,144)
     _fmts=[f for f in _ZF_M if _max_h is None or _fmt_height({"qualityLabel":_ZF_M[f].get("quality","")})<=_max_h]
-    async with httpx.AsyncClient(timeout=httpx.Timeout(18.0),follow_redirects=False) as _cl:_res=await asyncio.gather(*[_zf1(_cl,video_id,f)for f in _fmts])
+    async with httpx.AsyncClient(timeout=httpx.Timeout(12.0),follow_redirects=False) as _cl:_res=await asyncio.gather(*[_zf1(_cl,video_id,f)for f in _fmts])
     return JSONResponse(list(_res))
 
 
@@ -196,7 +198,7 @@ async def _ss0(video_id:str,request:Request):
     _ck=f"sia:{video_id}";_now=time.time();_hit=_SC.get(_ck)
     if _hit and _hit["e"]>_now:return JSONResponse(_limit_formats_for_role(_hit["d"],_tier,emergency=await is_emergency()),headers={'X-Instance-Used':'sia'})
     try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(18.0),follow_redirects=True) as _cl:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(12.0),follow_redirects=True) as _cl:
             _rp=await _cl.get(_SB+video_id,headers={"User-Agent":_ZUA})
         if not _rp.is_success:return JSONResponse({'error':f'e{_rp.status_code}'},status_code=502)
         _raw=_rp.json();_res=_sny(_raw)
@@ -204,7 +206,7 @@ async def _ss0(video_id:str,request:Request):
         if len(_SC)>=200:
             _oldest=min(_SC,key=lambda k:_SC[k]["e"]);_SC.pop(_oldest,None)
         _SC[_ck]={"d":_res,"e":_now+_ST};return JSONResponse(_limit_formats_for_role(_res,_tier,emergency=await is_emergency()),headers={'X-Instance-Used':'sia'})
-    except Exception as _e:return JSONResponse({'error':str(_e)},status_code=500)
+    except Exception as _e:return JSONResponse({'error':str(_e)},status_code=502)
 
 
 # ── ストリーム取得元の死活メモ（2026-12-07確認・v1.6） ──────────────────────
@@ -430,7 +432,7 @@ async def _comp_player(video_id: str, deadline_s: float = 90):
     data = None
     while True:
         try:
-            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=httpx.Timeout(20.0))
+            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=httpx.Timeout(max(0.5, min(20.0, deadline - time.time()))))
             resp.raise_for_status()
             data = resp.json()
         except Exception:
@@ -441,7 +443,7 @@ async def _comp_player(video_id: str, deadline_s: float = 90):
                 return data
         if time.time() >= deadline:
             return data
-        await asyncio.sleep(3)
+        await asyncio.sleep(min(3, max(0.0, deadline - time.time())))
 
 
 async def _comp_player_ext_one(base_url: str, video_id: str, deadline_s: float = 40, max_fails: int = 2, timeout: httpx.Timeout | None = None):
@@ -464,7 +466,14 @@ async def _comp_player_ext_one(base_url: str, video_id: str, deadline_s: float =
     fails = 0
     while True:
         try:
-            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=req_timeout)
+            _remain = deadline - time.time()
+            _timeout = httpx.Timeout(
+                connect=min(req_timeout.connect or 3.0, max(0.5, _remain)),
+                read=min(req_timeout.read or 10.0, max(0.5, _remain)),
+                write=min(req_timeout.write or 5.0, max(0.5, _remain)),
+                pool=min(req_timeout.pool or 3.0, max(0.5, _remain)),
+            )
+            resp = await client.post(url, json={"videoId": video_id}, headers=headers, timeout=_timeout)
             resp.raise_for_status()
             data = resp.json()
             fails = 0
@@ -479,7 +488,7 @@ async def _comp_player_ext_one(base_url: str, video_id: str, deadline_s: float =
                 return data
         if time.time() >= deadline:
             return data
-        await asyncio.sleep(3)
+        await asyncio.sleep(min(3, max(0.0, deadline - time.time())))
 
 
 async def _comp_player_ext(video_id: str, **kwargs):
@@ -547,6 +556,9 @@ async def _comp0(video_id: str, local: bool = False, request: Request = None):
     return _limit_formats_for_role(out, tier, emergency=await is_emergency())
 
 
+_DLSTREAM_FALLBACK_BUDGET = 25.0
+
+
 async def _dlstream_server_fallback(video_id: str) -> dict | None:
     """v1.45: companion が使えないときのサーバー側フォールバック。
 
@@ -559,6 +571,8 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
       2) abe Worker の videoinfo KV キャッシュ（Invidious 互換形）。
          _fetch_worker_videoinfo。形式一覧とメタデータの両方が入っている。
       3) Invidious alt インスタンス（_fetch_alt_invidious）。
+    全体で25秒の予算を切る（従来は自前チェーン2周＋videoinfo＋
+    alt で最悪130秒級ぶら下がり、DLページが無限に読み込み中だった）。
     どの経路も返すのは小さな JSON だけで、ダウンロードリンクは
     googlevideo 直接（/download の 302 方式）になる。dlProxyBase は
     付けないためフロントは via=pc を付けず、バイト列が Render を
@@ -567,7 +581,19 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
     v1.46 経路再設計：v1.45 で入れた videoinfo の先行並行取得は廃止し、
     直列に戻した（並列は bot認証と並列のみ、というユーザー方針）。
     経路1が成功したときだけメタデータ補完のために videoinfo を引く。"""
-    self_out = await _fetch_self_innertube(video_id)
+    deadline = time.monotonic() + _DLSTREAM_FALLBACK_BUDGET
+
+    async def _within(coro, cap):
+        remain = deadline - time.monotonic()
+        if remain <= 0.2:
+            coro.close()
+            return None
+        try:
+            return await asyncio.wait_for(coro, timeout=min(cap, remain))
+        except Exception:
+            return None
+
+    self_out = await _within(_fetch_self_innertube(video_id), _DLSTREAM_FALLBACK_BUDGET)
     if self_out and (self_out.get("formatStreams") or self_out.get("adaptiveFormats")):
         out = {
             "formatStreams": self_out.get("formatStreams") or [],
@@ -582,7 +608,7 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
         }
         # メタデータだけ videoinfo（KV キャッシュ）で補う。形式一覧は
         # player 側の新しい署名 URL を優先するため取り込まない。
-        info = await _fetch_worker_videoinfo(video_id)
+        info = await _within(_fetch_worker_videoinfo(video_id), 3.0)
         if info:
             out["title"] = info.get("title") or out["title"]
             out["author"] = info.get("author") or ""
@@ -603,7 +629,7 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
                 if info_fs:
                     out["formatStreams"] = info_fs
         return out
-    info = await _fetch_worker_videoinfo(video_id)
+    info = await _within(_fetch_worker_videoinfo(video_id), 6.0)
     if info:
         fs = info.get("formatStreams") or []
         af = info.get("adaptiveFormats") or []
@@ -623,7 +649,8 @@ async def _dlstream_server_fallback(video_id: str) -> dict | None:
                 "videoThumbnails": info.get("videoThumbnails") or [],
                 "storyboards": info.get("storyboards") or [],
             }
-    alt_out, _used = await _fetch_alt_invidious(video_id)
+    _alt = await _within(_fetch_alt_invidious(video_id), _ALT_TIMEOUT)
+    alt_out, _used = _alt if _alt else (None, None)
     if alt_out and (alt_out.get("formatStreams") or alt_out.get("adaptiveFormats")):
         return {
             "formatStreams": alt_out.get("formatStreams") or [],
@@ -761,7 +788,7 @@ async def transcript_langs(video_id: str):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     try:
         loop = asyncio.get_event_loop()
-        transcript_list = await loop.run_in_executor(None, lambda: list(_YTA.list(video_id)))
+        transcript_list = await asyncio.wait_for(loop.run_in_executor(None, lambda: list(_YTA.list(video_id))), timeout=10.0)
         if transcript_list:
             tracks = [
                 {
@@ -778,7 +805,7 @@ async def transcript_langs(video_id: str):
         pass
 
     try:
-        result = await proxy_parallel("captions", f"/api/v1/captions/{video_id}")
+        result = await proxy_parallel("captions", f"/api/v1/captions/{video_id}", budget=10.0)
         data = result.get("data", {})
         captions = data.get("captions", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
         if captions:
@@ -808,14 +835,14 @@ async def transcript_data(video_id: str, lang: str = "en", source: str = "auto")
             def _fetch():
                 fetched = _YTA.fetch(video_id, languages=[lang])
                 return [{"text": s.text, "start": s.start, "duration": s.duration} for s in fetched]
-            lines = await loop.run_in_executor(None, _fetch)
+            lines = await asyncio.wait_for(loop.run_in_executor(None, _fetch), timeout=10.0)
             if lines:
                 return JSONResponse(lines)
         except Exception:
             pass
 
     try:
-        result = await proxy_parallel("transcripts", f"/api/v1/transcripts/{video_id}?lang={quote(lang)}")
+        result = await proxy_parallel("transcripts", f"/api/v1/transcripts/{video_id}?lang={quote(lang)}", budget=10.0)
         data = result.get("data", [])
         if isinstance(data, list):
             lines = data
@@ -843,7 +870,7 @@ async def transcript_translate(video_id: str, lang: str = "en", target: str = "j
             translated = tr.translate(target)
             fetched = translated.fetch()
             return [{"text": s.text, "start": s.start, "duration": s.duration} for s in fetched]
-        lines = await loop.run_in_executor(None, _fetch)
+        lines = await asyncio.wait_for(loop.run_in_executor(None, _fetch), timeout=10.0)
         return JSONResponse(lines)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
@@ -883,6 +910,10 @@ _VIDEOINFO_CACHE: dict = {}
 # 10秒未満に収める（5 + 2.5 + プレイヤー実測約0.5秒）。
 _VIDEOINFO_INVIDIOUS_BUDGET = 5.0
 _VIDEOINFO_WORKER_BUDGET = 2.5
+# 全体デッドライン9秒（Worker のオリジン取得上限10秒・フロント20秒の
+# 両方に収める）。各段の予算は残り時間で頭打ちにするため、段が
+# 積み重なっても全体は9秒を超えない。
+_VIDEOINFO_BUDGET = 9.0
 _VIDEOINFO_TTL = 600  # v1.4: 180秒→600秒に延長し、同じ動画の再取得を減らす（帯域削減）
 # v1.95: タイトルだけの薄いメタデータ（旧形式キャッシュ等）を長く固定しない。
 _VIDEOINFO_THIN_TTL = 60
@@ -941,6 +972,15 @@ def _is_thin_videoinfo(data) -> bool:
     except Exception:
         length = 0
     return not data.get("author") and length <= 0
+
+
+def _is_empty_videoinfo(data) -> bool:
+    """タイトルすら無い空メタデータか。
+
+    従来は _is_thin_videoinfo が「タイトル無し」を薄い扱いにせず、
+    {} や {title: ""} が通常TTL600秒＋共有キャッシュ1時間で
+    固定されていた。空結果は成功として返さず、補完→失敗なら502。"""
+    return not isinstance(data, dict) or not data.get("title")
 
 
 async def _fetch_player_metadata(video_id: str) -> dict | None:
@@ -1020,17 +1060,32 @@ async def _fetch_player_metadata(video_id: str) -> dict | None:
 async def api_video_info(video_id: str, request: Request = None, nocache: bool = False):
     if not _YDL_ID_RE.match(video_id or ""):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
+    deadline = time.monotonic() + _VIDEOINFO_BUDGET
+
+    def _remain() -> float:
+        return deadline - time.monotonic()
+
     now = time.time()
     if not nocache:
         cached = _VIDEOINFO_CACHE.get(video_id)
+        if cached and _is_empty_videoinfo(cached.get("data")):
+            _VIDEOINFO_CACHE.pop(video_id, None)
+            cached = None
         if cached and now - cached["time"] < cached.get("ttl", _VIDEOINFO_TTL):
             return JSONResponse(_public_videoinfo(cached["data"]))
 
         if video_id in _videoinfo_inflight:
             fut = _videoinfo_inflight[video_id]
             try:
-                data = await asyncio.shield(fut)
-                return JSONResponse(_public_videoinfo(data))
+                data = await asyncio.wait_for(
+                    asyncio.shield(fut), timeout=max(0.1, _remain()))
+                if not _is_empty_videoinfo(data):
+                    return JSONResponse(_public_videoinfo(data))
+            except asyncio.TimeoutError:
+                # 所有者は9秒予算で必ず終わる。ここで二重取得せず、
+                # 次回（キャッシュが温まった状態）に回す。
+                return JSONResponse(
+                    {"error": "動画情報の取得に失敗しました"}, status_code=502)
             except Exception:
                 pass
 
@@ -1060,7 +1115,7 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
                         f"/api/v1/videos/{video_id}",
                         override_instances=list(core.FALLBACK_INSTANCES),
                     ),
-                    timeout=_VIDEOINFO_INVIDIOUS_BUDGET,
+                    timeout=max(0.1, min(_VIDEOINFO_INVIDIOUS_BUDGET, _remain())),
                 )
                 return result["data"]
             except Exception:
@@ -1081,13 +1136,13 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             try:
                 result = await asyncio.wait_for(
                     _fetch_worker_videoinfo(video_id),
-                    timeout=_VIDEOINFO_WORKER_BUDGET,
+                    timeout=max(0.1, min(_VIDEOINFO_WORKER_BUDGET, _remain())),
                 )
             except Exception:
                 result = None
 
         if (result is None or (isinstance(result, dict) and result.get("error"))
-                or _is_thin_videoinfo(result)):
+                or _is_thin_videoinfo(result) or _is_empty_videoinfo(result)):
             # v1.92 緊急修理: Invidious 全滅時でもメタデータを返す。
             # Worker 補充経由でもプレイヤーAPI直叩きは循環しない。
             # v1.96: Worker KV に残った薄い結果（タイトルのみ、24時間
@@ -1097,19 +1152,23 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             # （本番実測9.3秒。Workerオリジン取得上限10秒に当たる）。
             # 結果が何も無いときだけ従来どおり最後まで待つ。
             if _is_thin_videoinfo(result):
-                try:
-                    meta = await asyncio.wait_for(
-                        _fetch_player_metadata(video_id), timeout=3.0)
-                except Exception:
-                    meta = None
+                _meta_cap = 3.0
             else:
-                meta = await _fetch_player_metadata(video_id)
+                _meta_cap = _VIDEOINFO_BUDGET
+            try:
+                meta = await asyncio.wait_for(
+                    _fetch_player_metadata(video_id),
+                    timeout=max(0.1, min(_meta_cap, _remain())))
+            except Exception:
+                meta = None
             if meta is not None and (not _is_thin_videoinfo(meta)
                                      or _is_thin_videoinfo(result)
                                      or result is None
+                                     or _is_empty_videoinfo(result)
                                      or (isinstance(result, dict)
                                          and result.get("error"))):
                 if not _is_thin_videoinfo(meta) or result is None or (
+                        _is_empty_videoinfo(result)) or (
                         isinstance(result, dict) and result.get("error")):
                     result = meta
                 elif meta.get("videoThumbnails") and not (
@@ -1118,20 +1177,24 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
                     result = meta
 
         if result is not None:
-            is_error = isinstance(result, dict) and result.get("error")
+            is_error = (isinstance(result, dict) and result.get("error")) \
+                or _is_empty_videoinfo(result)
             if is_error:
                 # B8修正: Invidious が返したエラーボディを HTTP 200 で
                 # 返さない。502 にして待機中のリクエストにも例外を伝える
                 # （待機側は再取得へフォールバックする）。
                 if not fut.done():
-                    fut.set_exception(Exception(str(result.get("error"))))
+                    fut.set_exception(Exception(str(
+                        result.get("error") if isinstance(result, dict)
+                        else "empty videoinfo")))
                     # 「Future exception was never retrieved」警告を防ぐため取得済みとマーク
                     try:
                         fut.exception()
                     except Exception:
                         pass
                 return JSONResponse(
-                    {"error": result.get("error") or "動画情報の取得に失敗しました"},
+                    {"error": (result.get("error") if isinstance(result, dict)
+                               else None) or "動画情報の取得に失敗しました"},
                     status_code=502,
                 )
             if len(_VIDEOINFO_CACHE) >= _VIDEOINFO_MAX:
@@ -1194,6 +1257,9 @@ _ALT_INVIDIOUS_INSTANCES = [
     "https://yt.chocolatemoo53.com",
 ]
 _ALT_TIMEOUT = 10.0
+# altstream 全体デッドライン45秒（フロント打ち切り50秒に収める）。
+# 単一経路→auto への逃げ・再試行・alt Invidious まで全部この予算内。
+_ALTSTREAM_BUDGET = 45.0
 _ALT_CACHE: dict = {}
 # v1.45: 120秒→300秒。署名 URL の有効期限（約6時間）に対して十分短く、
 # 同じ動画を開き直したときの再取得（Invidious への往復）を減らす。
@@ -1293,7 +1359,46 @@ def _manifest_entry(sd: dict) -> dict | None:
     return None
 
 
-async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
+# 経路健全性の横展開（Vercel／Cloudflare／GAS／alt Invidious）。
+# 輸送層の失敗（例外・429）だけを記録し、動画依存の失敗
+# （playability・URL無し）は記録しない。auto チェーンでは
+# クールダウン中の経路を後回しではなく飛ばし、死んだ経路の
+# タイムアウト待ちを毎回踏まない。単一経路選択時は従来通り必ず試す。
+_ROUTE_HEALTH: dict = {}
+_ROUTE_COOLDOWN_BASE = 60.0
+_ROUTE_COOLDOWN_MAX = 300.0
+
+
+def _route_record_failure(name: str) -> None:
+    now = time.time()
+    entry = _ROUTE_HEALTH.get(name) or {"fails": 0, "until": 0.0}
+    entry["fails"] = int(entry.get("fails") or 0) + 1
+    entry["until"] = now + min(
+        _ROUTE_COOLDOWN_BASE * (2 ** (entry["fails"] - 1)),
+        _ROUTE_COOLDOWN_MAX)
+    _ROUTE_HEALTH[name] = entry
+
+
+def _route_record_success(name: str) -> None:
+    _ROUTE_HEALTH.pop(name, None)
+
+
+def _route_cooling(name: str) -> bool:
+    entry = _ROUTE_HEALTH.get(name)
+    return bool(entry and entry.get("until", 0) > time.time())
+
+
+def _budget_timeout(deadline: float | None, cap: float) -> float | None:
+    """残り予算で頭打ちにしたタイムアウト。予算切れなら None。"""
+    if deadline is None:
+        return cap
+    remain = deadline - time.monotonic()
+    if remain <= 0.2:
+        return None
+    return min(cap, remain)
+
+
+async def _fetch_via_worker(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
     """Cloudflare Worker 経由の自作プレイヤー API で取得する（v1.22）。"""
     global _SELF_LAST_REASON
     # Render からは YouTube へ直結できないため、Cloudflare 経由で
@@ -1308,7 +1413,15 @@ async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
         cl = await get_client()
         # v1.46: Worker 側の上流リトライ強化（最大3ラウンド・最悪約14.5秒）
         # に合わせ、タイムアウトを 12秒→16秒に広げた。
-        r = await cl.get(f"{WORKER_BASE_URL}/api/yt/player/{video_id}", timeout=httpx.Timeout(16.0))
+        _timeout = _budget_timeout(deadline, 16.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        r = await cl.get(f"{WORKER_BASE_URL}/api/yt/player/{video_id}", timeout=httpx.Timeout(_timeout))
+        if r.status_code == 429:
+            _route_record_failure("cloudflare")
+        elif r.status_code == 200:
+            _route_record_success("cloudflare")
         if r.status_code == 200:
             data = r.json()
             ps = data.get("playabilityStatus") or {}
@@ -1339,11 +1452,11 @@ async def _fetch_via_worker(video_id: str, cache_key: str) -> dict | None:
                         return out
                     _SELF_LAST_REASON = "worker_no_stream_url"
     except Exception:
-        pass
+        _route_record_failure("cloudflare")
     return None
 
 
-async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
+async def _fetch_via_vercel(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
     """Vercel Edge 経由の自作プレイヤー API で取得する。
 
     v1.46 で再生チェーンから外したが、v1.48 でユーザーの指示により
@@ -1359,7 +1472,15 @@ async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
         return None
     try:
         cl = await get_client()
-        r = await cl.get(f"{vercel_base}/api/yt/player/{video_id}", timeout=httpx.Timeout(16.0))
+        _timeout = _budget_timeout(deadline, 16.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        r = await cl.get(f"{vercel_base}/api/yt/player/{video_id}", timeout=httpx.Timeout(_timeout))
+        if r.status_code == 429:
+            _route_record_failure("vercel")
+        elif r.status_code == 200:
+            _route_record_success("vercel")
         if r.status_code == 200:
             data = r.json()
             ps = data.get("playabilityStatus") or {}
@@ -1393,11 +1514,15 @@ async def _fetch_via_vercel(video_id: str, cache_key: str) -> dict | None:
             return None
         _SELF_LAST_REASON = f"vercel_http_{r.status_code}"
     except Exception:
-        pass
+        _route_record_failure("vercel")
     return None
 
 
-async def _fetch_self_innertube(video_id: str, route: str = "auto") -> dict | None:
+_SELF_INFLIGHT: dict = {}
+
+
+async def _fetch_self_innertube(video_id: str, route: str = "auto",
+                                deadline: float | None = None) -> dict | None:
     """自前 Innertube（ANDROID）でストリーム情報を取得する。v1.8で複数
     クライアント＋実機 UA ヘッダ＋失敗理由の記録を追加。
 
@@ -1421,15 +1546,61 @@ async def _fetch_self_innertube(video_id: str, route: str = "auto") -> dict | No
       3秒空けて1回だけチェーン全体を再試行する（直列）。Worker の
       未キャッシュ取得は bot 判定の揺れで間欠的に失敗し、時間を置くと
       成功する実績があるため。
-    キャッシュは経路ごとに分ける。"""
-    out = await _fetch_self_innertube_once(video_id, route)
-    if out:
+    キャッシュは経路ごとに分ける。
+
+    全体デッドライン（既定45秒）の中で再試行まで収める。従来は
+    1周最大約51秒×2周＋3秒で、フロント50秒打ち切りを大きく超えて
+    いた（サーバーが成功してもフロントは失敗扱い）。
+    同一動画・同一経路の同時取得は single-flight で1本に合流させる
+    （同時アクセスでフルチェーンが増幅し、Worker のレート制限を
+    Render 出口IP共有で全員分消費するのを防ぐ）。"""
+    if deadline is None:
+        deadline = time.monotonic() + _ALTSTREAM_BUDGET
+    key = (video_id, route)
+    inflight = _SELF_INFLIGHT.get(key)
+    if inflight is not None:
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(inflight),
+                timeout=max(0.1, deadline - time.monotonic()))
+        except Exception:
+            return None
+    loop = asyncio.get_event_loop()
+    fut: asyncio.Future = loop.create_future()
+    _SELF_INFLIGHT[key] = fut
+    try:
+        out = await _fetch_self_innertube_once(video_id, route, deadline)
+        if not out:
+            remain = deadline - time.monotonic()
+            if remain > 2.5:
+                # 再試行の待ちも予算内。残りが少ないときは待ちを縮め、
+                # 2周目に最低2秒は残す。
+                await asyncio.sleep(min(3.0, remain - 2.0))
+                out = await _fetch_self_innertube_once(video_id, route, deadline)
+        if not fut.done():
+            fut.set_result(out)
         return out
-    await asyncio.sleep(3)
-    return await _fetch_self_innertube_once(video_id, route)
+    except asyncio.CancelledError:
+        # 合流待ち側までキャンセル扱いにしない（None を返して
+        # 次の経路へ進めるようにする）。
+        if not fut.done():
+            fut.set_result(None)
+        raise
+    except BaseException as exc:
+        if not fut.done():
+            fut.set_exception(exc)
+            try:
+                fut.exception()
+            except BaseException:
+                pass
+        raise
+    finally:
+        if _SELF_INFLIGHT.get(key) is fut:
+            _SELF_INFLIGHT.pop(key, None)
 
 
-async def _fetch_self_innertube_once(video_id: str, route: str = "auto") -> dict | None:
+async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
+                                     deadline: float | None = None) -> dict | None:
     """_fetch_self_innertube の1回分。選んだ経路だけを使う。"""
     now = time.time()
     cache_key = video_id if route == "auto" else f"{video_id}|{route}"
@@ -1437,26 +1608,38 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto") -> dict
     if hit and now - hit[0] < _SELF_TTL:
         return hit[1]
     if route == "cloudflare":
-        return await _fetch_via_worker(video_id, cache_key)
+        return await _fetch_via_worker(video_id, cache_key, deadline)
     if route == "gas":
-        return await _fetch_via_gas(video_id, cache_key)
+        return await _fetch_via_gas(video_id, cache_key, deadline)
     if route == "self":
-        return await _fetch_via_direct(video_id, cache_key)
+        return await _fetch_via_direct(video_id, cache_key, deadline)
     # auto: 自前Innertube（直結） → Vercel → Cloudflare → GAS の
     # 直列フェイルオーバー（v1.48 でユーザー指示により順序変更）。
-    out = await _fetch_via_direct(video_id, cache_key)
+    # 輸送層で失敗した経路はクールダウン中だけ飛ばす（直結は従来の
+    # 休止フラグで判定）。全部クールダウン中なら、期限が一番早い
+    # 経路だけをプローブとして試す（試行自体は止めない）。
+    out = await _fetch_via_direct(video_id, cache_key, deadline)
     if out:
         return out
-    out = await _fetch_via_vercel(video_id, cache_key)
-    if out:
-        return out
-    out = await _fetch_via_worker(video_id, cache_key)
-    if out:
-        return out
-    return await _fetch_via_gas(video_id, cache_key)
+    routes = [
+        ("vercel", _fetch_via_vercel),
+        ("cloudflare", _fetch_via_worker),
+        ("gas", _fetch_via_gas),
+    ]
+    active = [(name, fn) for name, fn in routes if not _route_cooling(name)]
+    if not active:
+        active = [min(routes,
+                      key=lambda r: _ROUTE_HEALTH.get(r[0], {}).get("until", 0))]
+    for _name, fn in active:
+        if deadline is not None and deadline - time.monotonic() <= 0.2:
+            break
+        out = await fn(video_id, cache_key, deadline)
+        if out:
+            return out
+    return None
 
 
-async def _fetch_via_gas(video_id: str, cache_key: str) -> dict | None:
+async def _fetch_via_gas(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
     """GAS 中継だけで取得する（v1.46 で _fetch_via_self から分離）。"""
     global _SELF_LAST_REASON
     # v1.10: GAS 中継（Google Apps Script の UrlFetchApp から youtubei を叩く。
@@ -1469,8 +1652,13 @@ async def _fetch_via_gas(video_id: str, cache_key: str) -> dict | None:
         try:
             # v1.45 高速化：共有クライアントを使う（理由は _fetch_via_worker と同じ）。
             cl = await get_client()
-            r = await cl.get(gas_url, params={"videoId": video_id}, timeout=httpx.Timeout(10.0))
+            _timeout = _budget_timeout(deadline, 10.0)
+            if _timeout is None:
+                _SELF_LAST_REASON = "budget_exceeded"
+                return None
+            r = await cl.get(gas_url, params={"videoId": video_id}, timeout=httpx.Timeout(_timeout))
             if r.status_code == 429:
+                _route_record_failure("gas")
                 _SELF_LAST_REASON = "gas_http_429"
                 return None
             r.raise_for_status()
@@ -1489,23 +1677,28 @@ async def _fetch_via_gas(video_id: str, cache_key: str) -> dict | None:
                 return None
             out = {"formatStreams": fs, "adaptiveFormats": af, "_source": "gas-innertube",
                    "title": data.get("title") or ""}
+            _route_record_success("gas")
             _self_cache_put(cache_key, out)
             _SELF_LAST_REASON = ""
             return out
         except httpx.TimeoutException:
+            _route_record_failure("gas")
             _SELF_LAST_REASON = "gas_timeout"
             return None
         except httpx.HTTPStatusError as e:
+            if e.response.status_code == 429:
+                _route_record_failure("gas")
             _SELF_LAST_REASON = f"gas_http_{e.response.status_code}"
             return None
         except Exception as e:
+            _route_record_failure("gas")
             _SELF_LAST_REASON = f"gas_error_{type(e).__name__}"
             return None
     _SELF_LAST_REASON = "gas_not_configured"
     return None
 
 
-async def _fetch_via_direct(video_id: str, cache_key: str) -> dict | None:
+async def _fetch_via_direct(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
     """直結（Render から YouTube の player API へ直接 POST）で取得する
     （v1.46 で _fetch_via_self から分離）。接続層で遮断されることが
     確定済みのため、タイムアウト／bot 判定が続いたら5分間休止する
@@ -1524,6 +1717,10 @@ async def _fetch_via_direct(video_id: str, cache_key: str) -> dict | None:
     # v1.45 高速化：試行ごとにクライアントを作らず共有クライアントを使う。
     cl = await get_client()
     for url, client_name, client_ver, ua in attempts:
+        _timeout = _budget_timeout(deadline, _SELF_ATTEMPT_TIMEOUT)
+        if _timeout is None:
+            last_reason = "budget_exceeded"
+            break
         try:
             r = await cl.post(
                 url,
@@ -1541,7 +1738,7 @@ async def _fetch_via_direct(video_id: str, cache_key: str) -> dict | None:
                     "X-YouTube-Client-Name": "3",
                     "X-YouTube-Client-Version": client_ver,
                 },
-                timeout=httpx.Timeout(_SELF_ATTEMPT_TIMEOUT),
+                timeout=httpx.Timeout(_timeout),
             )
             if r.status_code == 429:
                 last_reason = "http_429_rate_limited"
@@ -1610,10 +1807,11 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of as _tier_of_delay
+    deadline = time.monotonic() + _ALTSTREAM_BUDGET
     # 一般レベルの通信制限（遅延）。他経路と揃える（以前はここだけ
     # 遅延が無く、selfstream 直叩きで迂回できた）。
     await _free_stream_delay(await _tier_of_delay(request))
-    out = await _fetch_self_innertube(video_id, route=route)
+    out = await _fetch_self_innertube(video_id, route=route, deadline=deadline)
     if not out:
         return JSONResponse({"error": "self innertube fetch failed", "reason": _SELF_LAST_REASON or "unknown"}, status_code=502)
     from routers.vip import _tier_of
@@ -1621,12 +1819,15 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     return JSONResponse(_limit_formats_for_role(out, await _tier_of(request), emergency=await is_emergency()), headers={"X-Instance-Used": out.get("_source") or "innertube-self"})
 
 
-async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
+async def _fetch_alt_invidious(video_id: str, deadline: float | None = None) -> tuple[dict | None, str | None]:
     # v1.45 高速化：共有クライアントを使う（理由は _fetch_via_worker と同じ）。
     cl = await get_client()
     for base in _ALT_INVIDIOUS_INSTANCES:
+        _timeout = _budget_timeout(deadline, _ALT_TIMEOUT)
+        if _timeout is None:
+            break
         try:
-            r = await cl.get(f"{base}/api/v1/videos/{video_id}", timeout=httpx.Timeout(_ALT_TIMEOUT))
+            r = await cl.get(f"{base}/api/v1/videos/{video_id}", timeout=httpx.Timeout(_timeout))
             r.raise_for_status()
             data = r.json()
             if isinstance(data, dict) and data.get("error"):
@@ -1647,8 +1848,10 @@ async def _fetch_alt_invidious(video_id: str) -> tuple[dict | None, str | None]:
             }
             if data.get("title"):
                 out["title"] = data["title"]
+            _route_record_success("alt-invidious")
             return out, base
         except Exception:
+            _route_record_failure("alt-invidious")
             continue
     return None, None
 
@@ -1669,6 +1872,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
     from routers.vip import _tier_of
 
     tier = await _tier_of(request)
+    deadline = time.monotonic() + _ALTSTREAM_BUDGET
     await _free_stream_delay(tier)
     now = time.time()
     alt_key = video_id if route == "auto" else f"{video_id}|{route}"
@@ -1676,12 +1880,12 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
     if hit and now - hit[0] < _ALT_TTL:
         return JSONResponse(_limit_formats_for_role(hit[1], tier, emergency=await is_emergency()), headers={"X-Instance-Used": hit[2]})
     # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
-    self_out = await _fetch_self_innertube(video_id, route=route)
+    self_out = await _fetch_self_innertube(video_id, route=route, deadline=deadline)
     if not self_out and route != "auto":
         # v1.92 緊急修理: 単一経路（既定 cloudflare）が動画単位で
         # 失敗したら、再生不能で終わらせず auto チェーンへ逃がす。
         # 経路選択は「優先する経路」として扱い、失敗時のみ次へ進む。
-        self_out = await _fetch_self_innertube(video_id, route="auto")
+        self_out = await _fetch_self_innertube(video_id, route="auto", deadline=deadline)
     if self_out:
         if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
@@ -1690,7 +1894,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
         _ALT_CACHE[alt_key] = (now, self_out, _self_label)
         return JSONResponse(_limit_formats_for_role(self_out, tier, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
     # 1) Invidious（chocolatemoo53）を試す（インスタンスは内部で自動切替）
-    out, used = await _fetch_alt_invidious(video_id)
+    out, used = await _fetch_alt_invidious(video_id, deadline=deadline)
     if out:
         if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])

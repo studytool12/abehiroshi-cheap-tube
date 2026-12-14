@@ -53,24 +53,24 @@
   gap: 5px;
   font-size: .875rem;
   font-weight: 600;
-  color: var(--accent-secondary, #f4a460);
-  background: rgba(210,105,30,0.08);
-  border: 1px solid rgba(210,105,30,0.35);
+  color: var(--accent-secondary);
+  background: rgba(var(--accent-rgb), 0.08);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
   border-radius: var(--radius-pill);
   padding: 8px 20px;
   cursor: pointer;
   white-space: nowrap;
 }
-.browse-url-btn:hover { background: rgba(210,105,30,0.18); }
+.browse-url-btn:hover { background: rgba(var(--accent-rgb), 0.18); }
 .browse-url-btn:disabled { opacity: .45; cursor: default; }
-.browse-url-btn:disabled:hover { background: rgba(210,105,30,0.08); }
+.browse-url-btn:disabled:hover { background: rgba(var(--accent-rgb), 0.08); }
 .browse-note {
   font-size: .875rem;
   color: var(--text-secondary, #8a9bb0);
   line-height: 1.7;
   margin-top: 14px;
 }
-.browse-note a { color: var(--accent-secondary, #f4a460); text-decoration: none; }
+.browse-note a { color: var(--accent-secondary); text-decoration: none; }
 .browse-note a:hover { text-decoration: underline; }
 .browse-locked {
   background: var(--card-bg, rgba(20,25,40,0.7));
@@ -81,7 +81,7 @@
   line-height: 1.7;
   color: var(--text-primary, #e2e8f0);
 }
-.browse-locked a { color: var(--accent-secondary, #f4a460); text-decoration: none; }
+.browse-locked a { color: var(--accent-secondary); text-decoration: none; }
 .browse-locked a:hover { text-decoration: underline; }
 </style>
 {% endblock %}

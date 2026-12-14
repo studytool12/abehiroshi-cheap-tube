@@ -48,7 +48,7 @@ async def proxy_main(path: str, request: Request):
         innertube_cont_key = _innertube_cont_get(channel_id, tab, inv_cont_in) if inv_cont_in else None
 
         invidious_task = asyncio.create_task(
-            proxy_parallel(category, invidious_path, prefer_valid_videos=True)
+            proxy_parallel(category, invidious_path, prefer_valid_videos=True, budget=15.0)
         )
         if innertube_cont_key:
             innertube_task = asyncio.create_task(fetch_innertube_continuation(innertube_cont_key))
@@ -124,6 +124,7 @@ async def proxy_stream(path: str, request: Request):
         result = await proxy_parallel(
             "video", invidious_path, exclude_list,
             prefer_valid_stream=True, override_instances=vb_instances,
+            budget=45.0,
         )
         headers = {}
         if result.get("used_instance"):

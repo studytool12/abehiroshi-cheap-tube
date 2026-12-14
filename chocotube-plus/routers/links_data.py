@@ -69,11 +69,11 @@ DISTRIBUTION_LINKS = [
         "note": "",
     },
     {
-        "name": "ちょこ（nana-17）",
+        "name": "ミラー（nana-17）",
         "url": "https://choco-tube-plus-nana-17.onrender.com/",
         "category": "youtube",
         "added": "2026-10-02",
-        "note": "Choco-tube-plusのミラー（要ログイン）",
+        "note": "abehiroshi-cheapのミラー（要ログイン）",
     },
         {
         "name": "いくらTube",
@@ -1054,7 +1054,7 @@ DISTRIBUTION_LINKS = [
         "note": "GAS製",
     },
     {
-        "name": "pluschocotube系ミラー",
+        "name": "ミラー（Vercel）",
         "url": "https://pluschocotuhe-th.vercel.app",
         "category": "youtube",
         "added": "2026-12-06",

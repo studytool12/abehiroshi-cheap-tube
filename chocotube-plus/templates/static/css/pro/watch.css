@@ -2,7 +2,7 @@
 /* Overrides only the ~30 lines that differ from the base (watch.css).   */
 /* All shared rules live in watch.css which is loaded first.             */
 body.page-watch {
-  --w-a1:   13, 148, 136;   /* primary accent RGB (brown) */
+  --w-a1:   13, 148, 136;   /* primary accent RGB */
   --w-a2:   20, 184, 166;   /* secondary accent RGB */
   --w-adk:  #115e59;       /* accent dark – gradient end */
   --w-dbg:  11, 21, 20;     /* dark backdrop RGB */

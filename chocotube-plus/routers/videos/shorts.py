@@ -356,7 +356,8 @@ async def choco_shorts_search(q: str = Query(...), page: int = Query(1, ge=1, le
         return JSONResponse({"error": str(e), "items": []}, status_code=502)
 
     items_raw = raw if isinstance(raw, list) else (
-        raw.get("shorts") or raw.get("items") or raw.get("results") or raw.get("videos") or []
+        (raw.get("shorts") or raw.get("items") or raw.get("results")
+         or raw.get("videos") or []) if isinstance(raw, dict) else []
     )
     if not isinstance(items_raw, list):
         items_raw = []
@@ -398,16 +399,20 @@ async def xeroxyt_shorts_search_stream(q: str = Query(...)):
                 for page in range(1, 4)
             ]
             tasks = [asyncio.ensure_future(c) for c in coros]
-            for fut in asyncio.as_completed(tasks):
-                batch = await fut
-                new_items = []
-                for raw in batch:
-                    normalized = _normalize_xeroxyt_item(raw)
-                    if normalized and normalized["videoId"] not in seen:
-                        seen.add(normalized["videoId"])
-                        new_items.append(normalized)
-                if new_items:
-                    yield f"data: {json.dumps({'items': new_items}, ensure_ascii=False)}\n\n"
+            try:
+                for fut in asyncio.as_completed(tasks):
+                    batch = await fut
+                    new_items = []
+                    for raw in batch:
+                        normalized = _normalize_xeroxyt_item(raw)
+                        if normalized and normalized["videoId"] not in seen:
+                            seen.add(normalized["videoId"])
+                            new_items.append(normalized)
+                    if new_items:
+                        yield f"data: {json.dumps({'items': new_items}, ensure_ascii=False)}\n\n"
+            finally:
+                for task in tasks:
+                    task.cancel()
         yield 'data: {"done":true}\n\n'
 
     return StreamingResponse(

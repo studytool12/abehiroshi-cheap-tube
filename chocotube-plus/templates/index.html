@@ -6,31 +6,6 @@
   /* ホームは「ロゴ＋検索」を中心にした開始ページ。
      動画グリッドとトレンドは置かず、検索とショートカットに絞る。 */
   .home-main { padding-top: 0; }
-  .home-features {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 0.7rem;
-    max-width: 900px;
-    margin: 0 auto;
-    padding: 0 1rem 3rem;
-  }
-  .home-feature {
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    min-height: 44px;
-    padding: 0.55rem 0.95rem;
-    border-radius: var(--radius-card);
-    background: var(--card-bg);
-    border: 1px solid var(--border);
-    color: var(--muted);
-    font-size: 0.875rem;
-    line-height: 1.5;
-    font-weight: 600;
-  }
-  .home-feature svg { color: var(--accent-bright); flex-shrink: 0; }
-  .home-feature strong { color: var(--text); font-weight: 700; }
   /* お知らせバナー（v1.26・owner が設定） */
   .announcement-banner {
     display: flex;
@@ -133,27 +108,6 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .all-features-btn {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    min-width: 200px;
-    min-height: 48px;
-    margin: 16px auto 0;
-    padding: 12px 24px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-pill);
-    color: var(--text);
-    font-size: 0.95rem;
-    font-weight: 700;
-    font-family: inherit;
-    cursor: pointer;
-    transition: border-color .15s ease, background .15s ease, transform .15s ease;
-  }
-  .all-features-btn:hover { border-color: var(--accent); background: var(--surface2); }
-  .all-features-btn:active { transform: scale(0.98); }
 </style>
 {% endblock %}
 {% block content %}
@@ -227,14 +181,14 @@
         <span class="shortcut-label">チャット</span>
         <span class="shortcut-sub">みんなと話す</span>
       </a>
-      <button type="button" class="shortcut-card sc-blank" id="blankOpenBtn" style="font-family:inherit;cursor:pointer;">
+      <a href="/browse" class="shortcut-card sc-browse">
         <div class="sc-deco"></div>
         <div class="shortcut-icon-wrap">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7c2 0 3.6.6 5 1.5M22 12s-3.5 7-10 7c-2 0-3.6-.6-5-1.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
         </div>
-        <span class="shortcut-label">about:blankで開く</span>
-        <span class="shortcut-sub">履歴に残さない</span>
-      </button>
+        <span class="shortcut-label">ブラウジング</span>
+        <span class="shortcut-sub">サイト内ブラウザ</span>
+      </a>
       <a href="/settings" class="shortcut-card sc-settings">
         <div class="sc-deco"></div>
         <div class="shortcut-icon-wrap">
@@ -243,67 +197,17 @@
         <span class="shortcut-label">設定</span>
         <span class="shortcut-sub">アプリの設定</span>
       </a>
-      <a href="/about" class="shortcut-card sc-about shortcut-secondary" hidden>
-        <div class="sc-deco"></div>
-        <div class="shortcut-icon-wrap">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
-        </div>
-        <span class="shortcut-label">概要</span>
-        <span class="shortcut-sub">このサイトについて</span>
-      </a>
-      <a href="/links" class="shortcut-card sc-links shortcut-secondary" hidden>
-        <div class="sc-deco"></div>
-        <div class="shortcut-icon-wrap">
-          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-        </div>
-        <span class="shortcut-label">配布リンク</span>
-        <span class="shortcut-sub">リンク集</span>
-      </a>
     </div>
-    <button type="button" class="all-features-btn" id="allFeaturesBtn" aria-expanded="false">すべての機能を表示</button>
-    <noscript><style>.shortcut-secondary[hidden]{display:flex!important}#allFeaturesBtn{display:none}</style></noscript>
   </section>
   <script>
   (function() {
-    var btn = document.getElementById('allFeaturesBtn');
-    if (btn) btn.addEventListener('click', function() {
-      var open = btn.getAttribute('aria-expanded') !== 'true';
-      document.querySelectorAll('.shortcut-secondary').forEach(function(el) { el.hidden = !open; });
-      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
-      btn.textContent = open ? 'すべての機能を閉じる' : 'すべての機能を表示';
-    });
     var close = document.getElementById('announcementClose');
     if (close) close.addEventListener('click', function() {
       var banner = document.getElementById('announcementBanner');
       if (banner) banner.hidden = true;
     });
   })();
-  document.getElementById('blankOpenBtn').addEventListener('click', function() {
-    var w = window.open('about:blank', '_blank');
-    if (!w) { alert('ポップアップがブロックされました。ブラウザの設定で許可してください'); return; }
-    var d = w.document;
-    d.title = 'abehiroshi-cheap';
-    d.body.style.margin = '0';
-    var f = d.createElement('iframe');
-    f.src = window.location.origin + '/';
-    f.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:none;';
-    d.body.appendChild(f);
-  });
   </script>
 
-  <section class="home-features">
-    <div class="home-feature">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="15" height="15"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/></svg>
-      <span><strong>Bot認証</strong>が標準</span>
-    </div>
-    <div class="home-feature">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="15" height="15"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
-      <span>取得元が落ちても<strong>自動で切り替え</strong></span>
-    </div>
-    <div class="home-feature">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="15" height="15"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span>履歴は<strong>端末の中だけ</strong></span>
-    </div>
-  </section>
 </main>
 {% endblock %}

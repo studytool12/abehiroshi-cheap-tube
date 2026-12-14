@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import os
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Query, Request
@@ -337,6 +337,25 @@ _DL_DEDUPE_TTL = 600.0
 _DL_DEDUPE_MAX = 1000
 _dl_recent_consumes: dict[str, float] = {}
 _dl_consume_locks: dict[str, asyncio.Lock] = {}
+_dl_consume_lock_refs: dict[str, int] = {}
+
+
+def _dl_dedupe_identity(url: str, filename: str) -> str:
+    """二重消費防止の同一性キー。
+
+    署名URLは再解析のたびに変わるため、URL全体をキーにすると
+    上流403後の再解析→再要求で二重消費していた。googlevideo の
+    id（コンテンツ識別子）＋itag（形式）＋ファイル名で同一視する。
+    id が取れないURLは従来通りURL全体を使う。"""
+    try:
+        qs = parse_qs(urlparse(url).query)
+        content_id = (qs.get("id") or [""])[0]
+        itag = (qs.get("itag") or [""])[0]
+    except Exception:
+        content_id = itag = ""
+    if content_id:
+        return f"{content_id}\0{itag}\0{filename}"
+    return f"{url}\0{filename}"
 
 
 async def _consume_download(request: Request, role: str | None, url: str, filename: str) -> JSONResponse | None:
@@ -347,8 +366,10 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
     if role != "vip":
         return None
     token = await _dl_token_of(request)
-    key = hashlib.sha256(f"{token}\0{url}\0{filename}".encode()).hexdigest()
+    key = hashlib.sha256(
+        f"{token}\0{_dl_dedupe_identity(url, filename)}".encode()).hexdigest()
     lock = _dl_consume_locks.setdefault(key, asyncio.Lock())
+    _dl_consume_lock_refs[key] = _dl_consume_lock_refs.get(key, 0) + 1
     try:
         async with lock:
             now = time.monotonic()
@@ -377,11 +398,16 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
             _dl_recent_consumes[key] = now
             return None
     finally:
-        # ロックは消さずに残す（待機中の要求と競合しないため）。
-        # 増えすぎたら使用中でないものだけ掃除する。
-        if len(_dl_consume_locks) > _DL_DEDUPE_MAX:
-            for k in [k for k, lk in _dl_consume_locks.items() if not lk.locked()]:
-                del _dl_consume_locks[k]
+        # 参照カウントで掃除する。従来は上限超過時に未使用ロックを
+        # 一括削除していたため、削除直前に参照を取得した要求と
+        # 新規ロックを作った要求が並行し、二重消費し得た。
+        refs = _dl_consume_lock_refs.get(key, 1) - 1
+        if refs <= 0:
+            _dl_consume_lock_refs.pop(key, None)
+            if _dl_consume_locks.get(key) is lock:
+                _dl_consume_locks.pop(key, None)
+        else:
+            _dl_consume_lock_refs[key] = refs
 
 
 @router.get("/download")

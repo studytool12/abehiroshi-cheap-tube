@@ -104,13 +104,13 @@ a { color: var(--accent); }
   background: var(--surface);
 }
 .header-ui-btn.ui-btn-pro {
-  color: #d2691e;
-  border-color: rgba(210,140,70,0.45);
-  background: rgba(139,69,19,0.12);
+  color: var(--accent-bright);
+  border-color: var(--accent);
+  background: rgba(var(--accent-rgb), 0.12);
 }
 .header-ui-btn.ui-btn-pro:hover {
-  background: rgba(139,69,19,0.22);
-  border-color: rgba(210,140,70,0.7);
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: var(--border-glow);
 }
 
 /* ── alias vars (abehiroshi-cheap): about/contact 等が参照する変数を各テーマの実変数へ割り当てる ── */

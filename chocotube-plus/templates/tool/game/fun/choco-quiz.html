@@ -3,21 +3,21 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width,initial-scale=1.0"/>
-<title>チョコクイズ</title>
+<title>知識クイズ</title>
 <style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 
 :root{
-  --bg:#1a0e08;
-  --surface:rgba(40,22,12,0.95);
-  --surface2:rgba(55,30,16,0.9);
-  --accent:#d2691e;
-  --accent2:#f4a460;
+  --bg:#0b1514;
+  --surface:rgba(18,36,34,0.95);
+  --surface2:rgba(24,48,45,0.9);
+  --accent:#0d9488;
+  --accent2:#2dd4bf;
   --gold:#ffd700;
-  --text:#f5ead8;
-  --muted:#b8a48f;
-  --border:rgba(210,140,70,0.22);
-  --glow:rgba(210,105,30,0.5);
+  --text:#e6f4f1;
+  --muted:#9db8b2;
+  --border:rgba(94,234,212,0.22);
+  --glow:rgba(13,148,136,0.5);
   --green:#22c55e;
   --red:#ef4444;
   --heart:#ff6b6b;
@@ -26,8 +26,8 @@
 html,body{
   width:100%;min-height:100%;
   background:
-    radial-gradient(900px 600px at 15% -5%,rgba(210,105,30,0.18),transparent 60%),
-    radial-gradient(700px 500px at 85% 5%,rgba(139,69,19,0.22),transparent 65%),
+    radial-gradient(900px 600px at 15% -5%,rgba(13,148,136,0.18),transparent 60%),
+    radial-gradient(700px 500px at 85% 5%,rgba(13,148,136,0.22),transparent 65%),
     var(--bg);
   background-attachment:fixed;
   font-family:system-ui,-apple-system,'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;
@@ -58,7 +58,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
   line-height:1.1;
   margin-bottom:6px;
 }
-.title-logo .choco{color:var(--accent2)}
+.title-logo .brand{color:var(--accent2)}
 .title-logo .quiz{color:var(--gold)}
 
 .title-sub{
@@ -90,9 +90,9 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 .btn:active{transform:translateY(0)}
 
 .btn-stage{
-  background:linear-gradient(135deg,#8b4513,#c46a25);
-  color:#f5ead8;
-  box-shadow:0 4px 20px rgba(139,69,19,0.5);
+  background:linear-gradient(135deg,#0d9488,#14b8a6);
+  color:#e6f4f1;
+  box-shadow:0 4px 20px rgba(13,148,136,0.5);
 }
 .btn-endless{
   background:linear-gradient(135deg,#1a1a2e,#16213e);
@@ -144,7 +144,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 .stage-card:hover:not(.locked){
   border-color:rgba(210,140,70,0.5);
   transform:translateX(4px);
-  box-shadow:0 0 20px rgba(210,105,30,0.2);
+  box-shadow:0 0 20px rgba(13,148,136,0.2);
 }
 .stage-card.locked{
   opacity:.45;cursor:not-allowed;
@@ -158,11 +158,11 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 .stage-num{
   width:44px;height:44px;
   border-radius:50%;
-  background:linear-gradient(135deg,#8b4513,#c46a25);
+  background:linear-gradient(135deg,#0d9488,#14b8a6);
   display:flex;align-items:center;justify-content:center;
   font-weight:900;font-size:1.1rem;
   flex-shrink:0;
-  box-shadow:0 0 12px rgba(139,69,19,0.5);
+  box-shadow:0 0 12px rgba(13,148,136,0.5);
 }
 .stage-card.locked .stage-num{
   background:rgba(80,60,50,0.6);
@@ -185,7 +185,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 }
 .stage-badge.cleared-badge{background:rgba(34,197,94,0.15);color:#4ade80;border:1px solid rgba(34,197,94,0.3)}
 .stage-badge.locked-badge{background:rgba(100,80,60,0.2);color:var(--muted);border:1px solid var(--border)}
-.stage-badge.available-badge{background:rgba(210,105,30,0.15);color:var(--accent2);border:1px solid rgba(210,105,30,0.3)}
+.stage-badge.available-badge{background:rgba(13,148,136,0.15);color:var(--accent2);border:1px solid rgba(13,148,136,0.3)}
 
 .back-btn{
   width:min(400px,92vw);
@@ -236,7 +236,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
 .quiz-progress-wrap{
   width:min(560px,96vw);
   height:5px;
-  background:rgba(139,69,19,0.2);
+  background:rgba(13,148,136,0.2);
   border-radius:999px;
   overflow:hidden;
   margin-bottom:18px;
@@ -265,7 +265,7 @@ canvas#bg{position:fixed;inset:0;width:100%;height:100%;z-index:0;pointer-events
   margin-bottom:18px;
 }
 svg.timer-ring{transform:rotate(-90deg)}
-.timer-ring-bg{stroke:rgba(139,69,19,0.2);fill:none;stroke-width:4}
+.timer-ring-bg{stroke:rgba(13,148,136,0.2);fill:none;stroke-width:4}
 .timer-ring-fill{
   fill:none;stroke-width:4;
   stroke-linecap:round;
@@ -284,7 +284,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 }
 .q-dot{
   width:10px;height:10px;border-radius:50%;
-  background:rgba(139,69,19,0.25);
+  background:rgba(13,148,136,0.25);
   transition:background .3s,transform .2s;
 }
 .q-dot.c{background:var(--green)}
@@ -298,7 +298,7 @@ svg.timer-ring{transform:rotate(-90deg)}
   border-radius:18px;
   padding:20px;
   margin-bottom:16px;
-  box-shadow:0 0 30px rgba(139,69,19,0.2);
+  box-shadow:0 0 30px rgba(13,148,136,0.2);
   backdrop-filter:blur(10px);
 }
 .question-num{
@@ -334,7 +334,7 @@ svg.timer-ring{transform:rotate(-90deg)}
 }
 .choice:hover:not(:disabled){
   border-color:rgba(210,140,70,0.55);
-  background:rgba(139,69,19,0.18);
+  background:rgba(13,148,136,0.18);
   transform:translateX(4px);
 }
 .choice.correct{
@@ -384,15 +384,15 @@ svg.timer-ring{transform:rotate(-90deg)}
 .next-btn{
   width:min(560px,96vw);
   padding:.82rem;
-  background:linear-gradient(135deg,#8b4513,#c46a25);
+  background:linear-gradient(135deg,#0d9488,#14b8a6);
   border:none;border-radius:12px;
-  color:#f5ead8;
+  color:#e6f4f1;
   font-size:.92rem;font-weight:700;
   cursor:pointer;
   margin-top:12px;
   display:none;
   transition:opacity .2s,transform .15s,box-shadow .2s;
-  box-shadow:0 4px 20px rgba(139,69,19,0.45);
+  box-shadow:0 4px 20px rgba(13,148,136,0.45);
   font-family:inherit;
 }
 .next-btn:hover{opacity:.9;transform:translateY(-2px)}
@@ -407,7 +407,7 @@ svg.timer-ring{transform:rotate(-90deg)}
   border-radius:20px;
   padding:28px 24px 24px;
   text-align:center;
-  box-shadow:0 0 50px rgba(139,69,19,0.3);
+  box-shadow:0 0 50px rgba(13,148,136,0.3);
 }
 
 .result-emoji{font-size:3.5rem;margin-bottom:10px;display:block}
@@ -458,12 +458,12 @@ svg.timer-ring{transform:rotate(-90deg)}
 
 .btn-result-primary{
   padding:.82rem;
-  background:linear-gradient(135deg,#8b4513,#c46a25);
+  background:linear-gradient(135deg,#0d9488,#14b8a6);
   border:none;border-radius:12px;
-  color:#f5ead8;font-size:.92rem;font-weight:700;
+  color:#e6f4f1;font-size:.92rem;font-weight:700;
   cursor:pointer;
   transition:opacity .2s,transform .15s;
-  box-shadow:0 4px 18px rgba(139,69,19,0.45);
+  box-shadow:0 4px 18px rgba(13,148,136,0.45);
   font-family:inherit;
 }
 .btn-result-primary:hover{opacity:.9;transform:translateY(-2px)}
@@ -533,15 +533,15 @@ svg.timer-ring{transform:rotate(-90deg)}
 <!-- LOADING -->
 <div class="screen active" id="loadingScreen">
   <div class="loading-spinner"></div>
-  <div class="loading-text">チョコクイズ を読み込み中...</div>
+  <div class="loading-text">知識クイズを読み込み中...</div>
 </div>
 
 <!-- TITLE -->
 <div class="screen" id="titleScreen">
   <div class="title-logo pop">
-    <span class="choco">🍫 チョコ</span><span class="quiz">クイズ</span>
+    <span class="brand">知識</span><span class="quiz">クイズ</span>
   </div>
-  <div class="title-sub">// CHOCOLATE KNOWLEDGE CHALLENGE</div>
+  <div class="title-sub">// KNOWLEDGE CHALLENGE</div>
   <div class="title-btn-group">
     <button class="btn btn-stage" onclick="showStageSelect()">ステージモード</button>
     <button class="btn btn-endless" onclick="startEndless()">エンドレスモード</button>
@@ -620,8 +620,8 @@ function initPts(){
 }
 function drawBg(){
   ctx.clearRect(0,0,W,H);
-  for(let i=0;i<nds.length;i++){for(let j=i+1;j<nds.length;j++){const dx=nds[i].x-nds[j].x,dy=nds[i].y-nds[j].y,d=Math.sqrt(dx*dx+dy*dy);if(d<140){ctx.beginPath();ctx.moveTo(nds[i].x,nds[i].y);ctx.lineTo(nds[j].x,nds[j].y);ctx.strokeStyle=`rgba(139,69,19,${.09*(1-d/140)})`;ctx.lineWidth=.6;ctx.stroke()}}const n=nds[i];n.x+=n.vx;n.y+=n.vy;if(n.x<0||n.x>W)n.vx*=-1;if(n.y<0||n.y>H)n.vy*=-1}
-  for(const p of pts){ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fillStyle=p.warm?`rgba(210,105,30,${p.a*.5})`:`rgba(244,164,96,${p.a*.4})`;ctx.fill();p.x+=p.vx;p.y+=p.vy;p.a+=(Math.random()-.5)*.04;p.a=Math.max(.1,Math.min(1,p.a));if(p.x<-5)p.x=W+5;if(p.x>W+5)p.x=-5;if(p.y<-5)p.y=H+5;if(p.y>H+5)p.y=-5}
+  for(let i=0;i<nds.length;i++){for(let j=i+1;j<nds.length;j++){const dx=nds[i].x-nds[j].x,dy=nds[i].y-nds[j].y,d=Math.sqrt(dx*dx+dy*dy);if(d<140){ctx.beginPath();ctx.moveTo(nds[i].x,nds[i].y);ctx.lineTo(nds[j].x,nds[j].y);ctx.strokeStyle=`rgba(13,148,136,${.09*(1-d/140)})`;ctx.lineWidth=.6;ctx.stroke()}}const n=nds[i];n.x+=n.vx;n.y+=n.vy;if(n.x<0||n.x>W)n.vx*=-1;if(n.y<0||n.y>H)n.vy*=-1}
+  for(const p of pts){ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fillStyle=p.warm?`rgba(13,148,136,${p.a*.5})`:`rgba(45,212,191,${p.a*.4})`;ctx.fill();p.x+=p.vx;p.y+=p.vy;p.a+=(Math.random()-.5)*.04;p.a=Math.max(.1,Math.min(1,p.a));if(p.x<-5)p.x=W+5;if(p.x>W+5)p.x=-5;if(p.y<-5)p.y=H+5;if(p.y>H+5)p.y=-5}
   requestAnimationFrame(drawBg);
 }
 resize();initPts();drawBg();
@@ -629,11 +629,11 @@ window.addEventListener('resize',()=>{resize();initPts()});
 
 /* ──── STAGE CONFIG ──── */
 const STAGES=[
-  {id:1,name:'チョコ見習い',  emoji:'🌱',total:5,  pass:3,  time:20},
-  {id:2,name:'チョコ探求者',  emoji:'🔍',total:8,  pass:5,  time:18},
-  {id:3,name:'チョコ愛好家',  emoji:'❤️',total:10, pass:7,  time:16},
-  {id:4,name:'チョコ職人',    emoji:'🔧',total:12, pass:9,  time:15},
-  {id:5,name:'チョコマスター',emoji:'👑',total:15, pass:12, time:12},
+  {id:1,name:'見習い',  emoji:'🌱',total:5,  pass:3,  time:20},
+  {id:2,name:'探求者',  emoji:'🔍',total:8,  pass:5,  time:18},
+  {id:3,name:'愛好家',  emoji:'❤️',total:10, pass:7,  time:16},
+  {id:4,name:'職人',    emoji:'🔧',total:12, pass:9,  time:15},
+  {id:5,name:'マスター',emoji:'👑',total:15, pass:12, time:12},
 ];
 const ENDLESS_TIME=15;
 const Q_URL='https://raw.githubusercontent.com/kuru-bana/Chocolate-Learning-Committee/refs/heads/main/choco-site/q.txt';

@@ -215,9 +215,9 @@ GAMES = [
     },
     {
         "slug": "choco-quiz",
-        "title": "チョコクイズ",
+        "title": "知識クイズ",
         "thumb": "/photo/game/choco-quiz.svg",
-        "desc": "チョコレートの知識を試す本格クイズ！ステージ1〜5＆エンドレスモードで腕試し。",
+        "desc": "知識を試す本格クイズ！ステージ1〜5＆エンドレスモードで腕試し。",
         "file": "templates/tool/game/fun/choco-quiz.html",
         "genre": "クイズ",
         "added": "2025-06-15",
