@@ -884,6 +884,8 @@ _VIDEOINFO_CACHE: dict = {}
 _VIDEOINFO_INVIDIOUS_BUDGET = 5.0
 _VIDEOINFO_WORKER_BUDGET = 2.5
 _VIDEOINFO_TTL = 600  # v1.4: 180秒→600秒に延長し、同じ動画の再取得を減らす（帯域削減）
+# v1.95: タイトルだけの薄いメタデータ（旧形式キャッシュ等）を長く固定しない。
+_VIDEOINFO_THIN_TTL = 60
 _VIDEOINFO_MAX = 300
 _videoinfo_inflight: dict = {}
 
@@ -927,6 +929,20 @@ def _videoinfo_rate_limited(ip: str, now: float | None = None) -> bool:
     return count > _VIDEOINFO_RATE_MAX
 
 
+def _is_thin_videoinfo(data) -> bool:
+    """タイトルはあるが作者・尺がどちらも無い薄いメタデータか。
+    v1.95: 旧形式のプレイヤーキャッシュ（title のみ）が残っている間、
+    それを通常TTL・共有キャッシュ1時間で固定すると、作者・尺・再生数が
+    空の表示が長く続く。薄い結果は短いTTLでだけ保持する。"""
+    if not isinstance(data, dict) or not data.get("title"):
+        return False
+    try:
+        length = int(data.get("lengthSeconds") or 0)
+    except Exception:
+        length = 0
+    return not data.get("author") and length <= 0
+
+
 async def _fetch_player_metadata(video_id: str) -> dict | None:
     """v1.92 緊急修理: Invidious が全滅しても動画メタデータを返すための
     最終フォールバック。自作プレイヤーAPI（Cloudflare → Vercel）の
@@ -945,6 +961,7 @@ async def _fetch_player_metadata(video_id: str) -> dict | None:
     if vercel_base:
         bases.append(vercel_base)
     cl = await get_client()
+    thin_fallback = None
     for base in bases:
         try:
             # v1.94: 全体予算（10秒未満）に収めるため1経路6秒で切る。
@@ -969,7 +986,12 @@ async def _fetch_player_metadata(video_id: str) -> dict | None:
                 length = int(vd.get("lengthSeconds") or 0)
             except Exception:
                 length = 0
-            return {
+            if not thumbs:
+                # サムネだけは動画IDから決まる標準URLで補える。
+                thumbs = [{"quality": "high",
+                           "url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                           "width": 480, "height": 360}]
+            meta = {
                 "type": "video",
                 "title": vd.get("title") or "",
                 "videoId": video_id,
@@ -983,9 +1005,15 @@ async def _fetch_player_metadata(video_id: str) -> dict | None:
                 "recommendedVideos": [],
                 "_source": "player-metadata",
             }
+            if not _is_thin_videoinfo(meta):
+                return meta
+            # v1.95: 薄い結果で即確定せず、次の経路（Vercel等）に
+            # 充実したメタデータが無いか試す。全滅時のみ薄い結果を使う。
+            if thin_fallback is None:
+                thin_fallback = meta
         except Exception:
             continue
-    return None
+    return thin_fallback
 
 
 @router.get("/api/videoinfo/{video_id}")
@@ -995,7 +1023,7 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
     now = time.time()
     if not nocache:
         cached = _VIDEOINFO_CACHE.get(video_id)
-        if cached and now - cached["time"] < _VIDEOINFO_TTL:
+        if cached and now - cached["time"] < cached.get("ttl", _VIDEOINFO_TTL):
             return JSONResponse(_public_videoinfo(cached["data"]))
 
         if video_id in _videoinfo_inflight:
@@ -1085,13 +1113,21 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             if len(_VIDEOINFO_CACHE) >= _VIDEOINFO_MAX:
                 oldest = min(_VIDEOINFO_CACHE, key=lambda k: _VIDEOINFO_CACHE[k]["time"])
                 _VIDEOINFO_CACHE.pop(oldest, None)
-            _VIDEOINFO_CACHE[video_id] = {"data": result, "time": time.time()}
+            thin = _is_thin_videoinfo(result)
+            _VIDEOINFO_CACHE[video_id] = {
+                "data": result, "time": time.time(),
+                "ttl": _VIDEOINFO_THIN_TTL if thin else _VIDEOINFO_TTL,
+            }
             if not fut.done():
                 fut.set_result(result)
             # v1.55: 動画メタデータは public, max-age=300, s-maxage=3600
             # （ユーザー指示の検索・動画メタデータ・サムネイル共通ルール）。
             # 権限で中身が変わらないため public でよい。
-            return JSONResponse(_public_videoinfo(result), headers={"Cache-Control": "public, max-age=300, s-maxage=3600"})
+            # v1.95: 薄いメタデータだけは共有キャッシュにも長く残さない。
+            cache_control = ("public, max-age=60, s-maxage=60" if thin
+                             else "public, max-age=300, s-maxage=3600")
+            return JSONResponse(_public_videoinfo(result),
+                                headers={"Cache-Control": cache_control})
 
         if not fut.done():
             fut.set_exception(Exception("fetch failed"))
