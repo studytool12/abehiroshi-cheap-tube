@@ -96,7 +96,7 @@ async def _worker_get(path: str, params: dict) -> tuple[int, dict]:
 
 def _reset_site_settings_cache() -> None:
     """サイト設定のプロセス内キャッシュを消す（変更をすぐ反映させる）。"""
-    core._site_settings_cache.update({"value": None, "at": 0.0})
+    core._site_settings_cache.update({"value": None, "at": 0.0, "fail_at": 0.0})
 
 
 async def _worker_bump(owner_token: str) -> tuple[int, dict]:

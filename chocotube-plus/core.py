@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.99"
+APP_VERSION = "2.00"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -132,28 +132,63 @@ _CLIENT_TIMEOUT = httpx.Timeout(connect=5.0, read=18.0, write=5.0, pool=5.0)
 _WORKER_BASE_URL = os.environ.get(
     "VIP_WORKER_URL", "https://abe.abehiroshi-cheap.workers.dev"
 ).rstrip("/")
-_generation_cache: dict = {"value": None, "at": 0.0}
+_generation_cache: dict = {"value": None, "at": 0.0, "fail_at": 0.0}
 _GENERATION_CACHE_TTL = 60.0
+# v2.00 安定化: 設定・世代取得のスタンピード対策。期限切れでも前回値が
+# あれば即返して裏で1本だけ更新し（SWR＋singleflight）、更新に失敗したら
+# しばらく再問い合わせしない（ネガティブキャッシュ）。従来は Worker 不調時に
+# 全リクエストが毎回最大15秒待ちの問い合わせをしていた。
+_SETTINGS_NEGATIVE_TTL = 10.0
+_SETTINGS_FETCH_TIMEOUT = httpx.Timeout(connect=2.0, read=3.0, write=2.0, pool=2.0)
+_generation_refresh_task = None
+
+
+async def _refresh_session_generation(start_at):
+    try:
+        client = await get_client()
+        resp = await client.get(
+            f"{_WORKER_BASE_URL}/api/session/generation",
+            timeout=_SETTINGS_FETCH_TIMEOUT,
+        )
+        if resp.status_code == 200:
+            gen = int(resp.json().get("generation", 0))
+            # 更新中に owner が世代を直接書き換えていたら、古い取得結果で
+            # 上書きしない（一括ログアウトを巻き戻さない）。
+            if _generation_cache["at"] == start_at:
+                _generation_cache.update(
+                    {"value": gen, "at": time.time(), "fail_at": 0.0})
+            return _generation_cache["value"]
+    except Exception:
+        pass
+    if _generation_cache["at"] == start_at:
+        _generation_cache["fail_at"] = time.time()
+    return _generation_cache["value"]
+
+
+def _ensure_generation_refresh():
+    global _generation_refresh_task
+    if _generation_refresh_task is None or _generation_refresh_task.done():
+        # 開始時点の at をここで固定する。タスク実行開始時に読むと、
+        # その間に owner が書き換えた値を古い取得結果で上書きし得る。
+        _generation_refresh_task = asyncio.ensure_future(
+            _refresh_session_generation(_generation_cache["at"]))
+    return _generation_refresh_task
 
 
 async def get_session_generation() -> int | None:
     """Worker の現在のセッション世代番号を返す。取得できなければ前回値／None。"""
     now = time.time()
-    if now - _generation_cache["at"] < _GENERATION_CACHE_TTL and _generation_cache["value"] is not None:
+    if _generation_cache["value"] is not None:
+        if now - _generation_cache["at"] < _GENERATION_CACHE_TTL:
+            return _generation_cache["value"]
+        # 期限切れ: 前回値を即返し、裏で1本だけ更新する。
+        if now - _generation_cache.get("fail_at", 0.0) >= _SETTINGS_NEGATIVE_TTL:
+            _ensure_generation_refresh()
         return _generation_cache["value"]
-    try:
-        client = await get_client()
-        resp = await client.get(
-            f"{_WORKER_BASE_URL}/api/session/generation",
-            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
-        )
-        if resp.status_code == 200:
-            gen = int(resp.json().get("generation", 0))
-            _generation_cache.update({"value": gen, "at": now})
-            return gen
-    except Exception:
-        pass
-    return _generation_cache["value"]
+    if 0 < now - _generation_cache.get("fail_at", 0.0) < _SETTINGS_NEGATIVE_TTL:
+        return None
+    # 前回値なし: 同時アクセスは1本の取得に合流する。
+    return await asyncio.shield(_ensure_generation_refresh())
 
 
 # ── ログイン Cookie の署名（v1.71）──────────────────────────────────────
@@ -272,8 +307,9 @@ def get_login_password_hash() -> str | None:
 
 # ── サイト全体の設定（帯域モード・固定壁紙・お知らせバナー・累計アクセス数）─────────────────
 # Worker の /api/site-settings を読む。60 秒だけプロセス内でキャッシュする。
-_site_settings_cache: dict = {"value": None, "at": 0.0}
+_site_settings_cache: dict = {"value": None, "at": 0.0, "fail_at": 0.0}
 _SITE_SETTINGS_CACHE_TTL = 60.0
+_site_settings_refresh_task = None
 
 
 def _clean_announcement(raw) -> dict:
@@ -550,18 +586,14 @@ def is_ip_blocked(normalized_ip: str, settings: dict) -> bool:
     return False
 
 
-async def get_site_settings() -> dict:
-    """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
+async def _refresh_site_settings(start_at):
+    """Worker からサイト設定を取り直す。成功時は新しい値、失敗時は前回値／None。"""
     global _login_configured
-    defaults = {"login_configured": _login_configured is True, "bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False, "web_proxy_enabled": False}
-    now = time.time()
-    if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL and _site_settings_cache["value"] is not None:
-        return _site_settings_cache["value"]
     try:
         client = await get_client()
         resp = await client.get(
             f"{_WORKER_BASE_URL}/api/site-settings",
-            timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
+            timeout=_SETTINGS_FETCH_TIMEOUT,
         )
         if resp.status_code == 200:
             data = resp.json()
@@ -601,11 +633,45 @@ async def get_site_settings() -> dict:
             # KV の読みが遅れて false が返ってきたときに上書きしないため。
             if data.get("login_configured"):
                 _login_configured = True
-            _site_settings_cache.update({"value": value, "at": now})
-            return value
+            # 更新中に owner がキャッシュをリセットしていたら、古い取得
+            # 結果で上書きしない（変更直後の設定を巻き戻さない）。
+            if _site_settings_cache["at"] == start_at:
+                _site_settings_cache.update(
+                    {"value": value, "at": time.time(), "fail_at": 0.0})
+                return value
+            return _site_settings_cache["value"]
     except Exception:
         pass
-    return _site_settings_cache["value"] or defaults
+    if _site_settings_cache["at"] == start_at:
+        _site_settings_cache["fail_at"] = time.time()
+    return _site_settings_cache["value"]
+
+
+def _ensure_site_settings_refresh():
+    global _site_settings_refresh_task
+    if _site_settings_refresh_task is None or _site_settings_refresh_task.done():
+        _site_settings_refresh_task = asyncio.ensure_future(
+            _refresh_site_settings(_site_settings_cache["at"]))
+    return _site_settings_refresh_task
+
+
+async def get_site_settings() -> dict:
+    """Worker のサイト設定を返す。取得できなければ既定値（normal・壁紙なし）。"""
+    now = time.time()
+    if _site_settings_cache["value"] is not None:
+        if now - _site_settings_cache["at"] < _SITE_SETTINGS_CACHE_TTL:
+            return _site_settings_cache["value"]
+        # v2.00: 期限切れでも前回値を即返し、裏で1本だけ更新する。
+        # Worker 不調時に全リクエストが問い合わせ待ちで詰まるのを防ぐ。
+        if now - _site_settings_cache.get("fail_at", 0.0) >= _SETTINGS_NEGATIVE_TTL:
+            _ensure_site_settings_refresh()
+        return _site_settings_cache["value"]
+    defaults = {"login_configured": _login_configured is True, "bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False, "web_proxy_enabled": False}
+    if 0 < now - _site_settings_cache.get("fail_at", 0.0) < _SETTINGS_NEGATIVE_TTL:
+        return defaults
+    # 前回値なし: 同時アクセスは1本の取得に合流する。
+    value = await asyncio.shield(_ensure_site_settings_refresh())
+    return value or defaults
 
 
 async def is_emergency() -> bool:
