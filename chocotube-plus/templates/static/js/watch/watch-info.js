@@ -1,3 +1,82 @@
+/* v2.02 チャプター（FreeTube/Invidiousのアイデアを自前実装）。
+   説明文の行頭・行末タイムスタンプから抽出する。誤検出を避けるため
+   3件以上・昇順・尺以内（尺が分かる場合）のものだけ採用する。 */
+function extractChapters(description, durationSec) {
+  const text = String(description || '');
+  if (!text) return [];
+  const found = [];
+  const tsRe = /(?:^|[\s(\[【\-–—])(\d{1,2}):([0-5]\d)(?::([0-5]\d))?(?=$|[\s)\]】\-–—:：])/;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.length > 200) continue;
+    const m = line.match(tsRe);
+    if (!m) continue;
+    const secs = m[3] !== undefined
+      ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])
+      : Number(m[1]) * 60 + Number(m[2]);
+    // タイトルはタイムスタンプを除いた残り（区切り記号も落とす）
+    let title = (line.slice(0, m.index) + ' ' + line.slice(m.index + m[0].length))
+      .replace(/^[\s\-–—:：|｜・/]+|[\s\-–—:：|｜・/]+$/g, '')
+      .replace(/\s+/g, ' ').trim();
+    if (!title) title = formatTs(secs);
+    found.push({ secs, title });
+  }
+  const sorted = found
+    .filter((c, i, a) => a.findIndex(x => x.secs === c.secs) === i)
+    .sort((a, b) => a.secs - b.secs)
+    .filter(c => !durationSec || c.secs < durationSec);
+  return sorted.length >= 3 ? sorted : [];
+}
+
+function renderChapters(meta) {
+  const section = document.getElementById('chapterSection');
+  const list = document.getElementById('chapterList');
+  const markers = document.getElementById('chapterMarkers');
+  if (!section || !list) return;
+  let desc = meta.description || '';
+  if (!desc && meta.descriptionHtml) {
+    const tmp = document.createElement('div');
+    tmp.innerHTML = meta.descriptionHtml;
+    desc = tmp.textContent || '';
+  }
+  const duration = Number(meta.lengthSeconds) || 0;
+  const chapters = extractChapters(desc, duration);
+  list.innerHTML = '';
+  if (markers) markers.innerHTML = '';
+  if (!chapters.length) { section.hidden = true; return; }
+  section.hidden = false;
+  chapters.forEach(ch => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chapter-btn';
+    const ts = document.createElement('span');
+    ts.className = 'chapter-ts';
+    ts.textContent = formatTs(ch.secs);
+    btn.appendChild(ts);
+    btn.appendChild(document.createTextNode(ch.title));
+    btn.addEventListener('click', () => seekPlayerToSeconds(ch.secs));
+    list.appendChild(btn);
+  });
+  // シークバーへの目印（尺が分かる場合のみ。クリックは透過）
+  const drawMarkers = (dur) => {
+    if (!markers || !dur) return;
+    markers.innerHTML = '';
+    chapters.forEach(ch => {
+      if (ch.secs <= 0) return;
+      const dot = document.createElement('span');
+      dot.className = 'chapter-marker';
+      dot.style.left = Math.min(100, (ch.secs / dur) * 100) + '%';
+      dot.title = ch.title;
+      markers.appendChild(dot);
+    });
+  };
+  if (duration) drawMarkers(duration);
+  else {
+    const player = document.getElementById('videoPlayer');
+    if (player) player.addEventListener('loadedmetadata', () => drawMarkers(player.duration), { once: true });
+  }
+}
+
 function renderVideoInfo(meta, videoId) {
   currentVideoMeta = meta;
   document.title = `${meta.title || '動画'} - abehiroshi-cheap`;
@@ -123,6 +202,7 @@ function renderVideoInfo(meta, videoId) {
       }
     });
   }
+  renderChapters(meta); // v2.02
 }
 
 /* ===== COMMENTS ===== */

@@ -5,17 +5,29 @@
    登録リストは localStorage（library.js の getSubscriptions /
    toggleSubscription）が正。ライブラリページの「登録チャンネルの新着」
    （v1.45）と同じ /api/channels/{id}/latest を使うが、こちらは専用
-   ページとして上限を広げ（最大20チャンネル・全体60件）、キャッシュも
-   別キーで持つ。解除時はライブラリ側の新着キャッシュも一緒に捨てて、
-   表示が食い違わないようにする。 */
+   ページとして上限を広げ、キャッシュも別キーで持つ。解除時は
+   ライブラリ側の新着キャッシュも一緒に捨てて、表示が食い違わない
+   ようにする。
+   v2.02: siatubeのアイデアを自前実装。5チャンネルずつ分割取得して
+   取れた分から逐次描画し、登録数に応じて1チャンネルあたりの本数を
+   スケーリングする（帯域は本数制限と全体上限で相殺）。一部失敗しても
+   残りを表示する。 */
 
 const FEED_CACHE_KEY = 'chocotube_subs_feed';
 const LIB_FRESH_CACHE_KEY = 'chocotube_subs_fresh'; // ライブラリ側の新着キャッシュ
 const FEED_TTL_MS = 3600 * 1000; // 1時間キャッシュ（ライブラリ側と同方針）
-const FEED_MAX_CHANNELS = 20;    // 新着を取るのは直近の登録順に最大20チャンネル
-const FEED_PER_CHANNEL = 5;      // 1チャンネルから採用する新着の上限
-const FEED_MAX_ITEMS = 60;       // フィード全体の表示上限
+const FEED_CHUNK = 5;            // v2.02: 5チャンネルずつ分割取得して逐次描画
+const FEED_MAX_ITEMS = 120;      // フィード全体の表示上限（サムネ帯域の相殺）
 const FEED_CONCURRENCY = 4;      // 同時取得数（帯域と上流への配慮）
+let _feedGen = 0;                // 逐次描画の世代（更新連打・解除時の競合防止）
+
+// v2.02: 登録数が少ないほど1チャンネルから深く取る
+function feedPerChannel(subCount) {
+  if (subCount <= 10) return 30;
+  if (subCount <= 30) return 10;
+  if (subCount <= 60) return 5;
+  return 3;
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
@@ -100,12 +112,12 @@ function readFeedCache() {
   return null;
 }
 
-async function fetchChannelLatest(ch) {
+async function fetchChannelLatest(ch, perChannel) {
   const raw = await fetchMain(`/api/channels/${encodeURIComponent(ch.authorId)}/latest`);
   const items = Array.isArray(raw) ? raw : (raw.videos || []);
   return items
     .filter(v => v && v.videoId && !v.errorMessage)
-    .slice(0, FEED_PER_CHANNEL)
+    .slice(0, perChannel)
     .map(v => ({
       videoId: v.videoId,
       title: v.title || '',
@@ -120,29 +132,27 @@ async function fetchChannelLatest(ch) {
     }));
 }
 
-// 同時取得数を絞ったプールでチャンネルを巡回する（帯域と上流への配慮）。
+// 1チャンク（最大5チャンネル）を同時取得数を絞って取る。
 // 1チャンネルの失敗はそのチャンネルだけ諦めて全体は止めない。
-async function fetchAllLatest(channels) {
-  const perChannel = new Array(channels.length).fill(null);
+async function fetchChunkLatest(channels, perChannel) {
+  const per = new Array(channels.length).fill(null);
   let failed = 0;
   let next = 0;
   async function worker() {
     while (next < channels.length) {
       const i = next++;
       try {
-        perChannel[i] = await fetchChannelLatest(channels[i]);
+        per[i] = await fetchChannelLatest(channels[i], perChannel);
       } catch (_e) {
         failed++;
-        perChannel[i] = [];
+        per[i] = [];
       }
     }
   }
   await Promise.all(
     Array.from({ length: Math.min(FEED_CONCURRENCY, channels.length) }, () => worker())
   );
-  const merged = perChannel.flat();
-  merged.sort((a, b) => (b.published || 0) - (a.published || 0));
-  return { items: merged.slice(0, FEED_MAX_ITEMS), failed };
+  return { items: per.flat(), failed };
 }
 
 async function renderFeed(force) {
@@ -152,6 +162,7 @@ async function renderFeed(force) {
   if (!grid || !empty || !status) return;
   const subs = getSubscriptions();
   if (!subs.length) return;
+  const gen = ++_feedGen;
 
   if (!force) {
     const cached = readFeedCache();
@@ -167,16 +178,29 @@ async function renderFeed(force) {
   for (let i = 0; i < 8; i++) grid.appendChild(createSkeletonCard());
   empty.hidden = true;
 
-  const targets = subs.slice(0, FEED_MAX_CHANNELS);
-  const { items, failed } = await fetchAllLatest(targets);
+  // v2.02: 全登録チャンネルを5件ずつ分割し、取れた分から描画する
+  const perChannel = feedPerChannel(subs.length);
+  let items = [];
+  let failed = 0;
+  let doneChannels = 0;
+  for (let i = 0; i < subs.length; i += FEED_CHUNK) {
+    const chunk = subs.slice(i, i + FEED_CHUNK);
+    const r = await fetchChunkLatest(chunk, perChannel);
+    if (gen !== _feedGen) return; // 新しい取得が始まっていたら古い結果を捨てる
+    failed += r.failed;
+    doneChannels += chunk.length;
+    items = items.concat(r.items);
+    items.sort((a, b) => (b.published || 0) - (a.published || 0));
+    items = items.slice(0, FEED_MAX_ITEMS);
+    renderFeedItems(items);
+    if (doneChannels < subs.length) {
+      status.textContent = `新着動画を取得中...（${doneChannels}/${subs.length}チャンネル）`;
+    }
+  }
   try {
     localStorage.setItem(FEED_CACHE_KEY, JSON.stringify({ fetchedAt: Date.now(), items }));
   } catch (_e) { /* 保存できなくても表示はする */ }
-  renderFeedItems(items);
   const notes = [];
-  if (subs.length > FEED_MAX_CHANNELS) {
-    notes.push(`登録${subs.length}件のうち直近${FEED_MAX_CHANNELS}チャンネル分を表示`);
-  }
   if (failed > 0) notes.push(`一部チャンネルの取得に失敗しました（${failed}件）`);
   notes.push(`最終更新 ${formatFeedDate(Date.now())}`);
   status.textContent = notes.join('・');

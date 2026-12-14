@@ -272,6 +272,8 @@ const LIB_SETTINGS_KEY = 'chocotube_settings';
 function getSettings() {
   const defaults = {
     defaultSpeed: 1, loop: false, autoplayNext: true, defaultVolume: 100, autoplay: true, savePosition: true,
+    /* v2.02 自動送りフィルタ（既定は無効＝従来挙動） */
+    autoNextMaxMin: 0, autoNextSkipRecent: false,
     searchRegion: 'JP', searchSort: 'relevance', searchDate: '', searchDuration: '',
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,

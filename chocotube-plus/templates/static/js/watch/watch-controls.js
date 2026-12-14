@@ -1,3 +1,24 @@
+/* v2.02 自動送りフィルタ（siatubeのアイデアを自前実装）。
+   関連動画から次の1本を選ぶ。既定（上限0・直近除外OFF）では従来どおり
+   先頭を選ぶ。フィルタで全滅した場合は自動送りしない（null）ことで、
+   意図しない長尺・直近再生への移動を避ける。 */
+function pickAutoNext(related, settings, recentIds, currentId) {
+  const list = (related || []).filter(v => v && v.videoId && v.videoId !== currentId);
+  if (!list.length) return null;
+  const s = settings || {};
+  const maxMin = Number(s.autoNextMaxMin) || 0;
+  const recent = s.autoNextSkipRecent ? new Set((recentIds || []).slice(0, 3)) : new Set();
+  const picked = list.find(v => {
+    if (recent.has(v.videoId)) return false;
+    if (maxMin > 0) {
+      const len = Number(v.lengthSeconds) || 0;
+      if (!len || len > maxMin * 60) return false; // 尺不明は上限判定できないので除外
+    }
+    return true;
+  });
+  return picked || null;
+}
+
 function instanceHostname(invInstance) {
   if (!invInstance) return '';
   if (invInstance === 'innertube-self-worker') return 'Cloudflare';
@@ -759,6 +780,23 @@ function initCustomControls() {
     _pbSetState(pbAutoplay, _ps.autoplay !== false);
     _pbSetState(pbSavePos,  !!_ps.savePosition);
     _pbSetState(pbAutoNext, !!_ps.autoplayNext);
+    // v2.02 自動送りフィルタの初期値と保存
+    const pbAutoNextMaxMin = document.getElementById('pbAutoNextMaxMin');
+    const pbAutoNextSkipRecent = document.getElementById('pbAutoNextSkipRecentToggle');
+    if (pbAutoNextMaxMin) {
+      pbAutoNextMaxMin.value = String(Number(_ps.autoNextMaxMin) || 0);
+      pbAutoNextMaxMin.addEventListener('change', () => {
+        _pbPersist({ autoNextMaxMin: Number(pbAutoNextMaxMin.value) || 0 });
+      });
+    }
+    if (pbAutoNextSkipRecent) {
+      _pbSetState(pbAutoNextSkipRecent, !!_ps.autoNextSkipRecent);
+      pbAutoNextSkipRecent.addEventListener('click', () => {
+        const next = pbAutoNextSkipRecent.getAttribute('data-state') !== 'checked';
+        _pbSetState(pbAutoNextSkipRecent, next);
+        _pbPersist({ autoNextSkipRecent: next });
+      });
+    }
 
     // プレイリスト中はループ・次へ自動を無効表示
     if (listParam) {
@@ -1446,8 +1484,14 @@ async function initWatch(videoId) {
         if (_homeVideoQueue && _homeVideoQueueIdx >= 0 && _homeVideoQueueIdx < _homeVideoQueue.length - 1) {
           window.location.href = `/watch?v=${encodeURIComponent(_homeVideoQueue[_homeVideoQueueIdx + 1])}`;
         } else if (_related.length > 0) {
-          sessionStorage.removeItem('chHomeVideoQueue');
-          window.location.href = `/watch?v=${_related[0].videoId}`;
+          // v2.02: 長さ上限・直近3件除外を適用（既定では従来どおり先頭）
+          const _recentIds = (typeof getHistory === 'function')
+            ? getHistory().map(h => h && h.videoId).filter(Boolean) : [];
+          const _next = pickAutoNext(_related, _currentSettings, _recentIds, videoId);
+          if (_next) {
+            sessionStorage.removeItem('chHomeVideoQueue');
+            window.location.href = `/watch?v=${encodeURIComponent(_next.videoId)}`;
+          }
         }
       });
     }

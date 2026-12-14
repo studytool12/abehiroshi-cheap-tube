@@ -45,6 +45,38 @@
   }
   /* 操作パネル：角を丸めてプレイヤーとそろえる（従来は角0） */
   body.page-watch .player-controls { border-radius: var(--radius-card); }
+  /* v2.02 字幕オーバーレイ（siatubeのアイデアを自前実装） */
+  body.page-watch .caption-overlay {
+    position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%);
+    max-width: 88%; z-index: 6; pointer-events: none; text-align: center;
+  }
+  body.page-watch .caption-overlay span {
+    display: inline-block; background: rgba(0,0,0,0.72); color: #fff;
+    font-size: clamp(14px, 2.4vw, 22px); line-height: 1.45; font-weight: 600;
+    padding: 0.18em 0.55em; border-radius: 6px; white-space: pre-wrap;
+  }
+  body.page-watch .caption-overlay[hidden] { display: none; }
+  body.page-watch .vctrls-btn.vc-cc-on { color: var(--accent-bright, #2dd4bf); box-shadow: inset 0 -2px 0 currentColor; }
+  /* v2.02 チャプター（FreeTube/Invidiousのアイデアを自前実装） */
+  body.page-watch .chapter-section { margin-top: 0.75rem; }
+  body.page-watch .chapter-list { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.45rem; }
+  body.page-watch .chapter-btn {
+    border: 1px solid var(--border, rgba(255,255,255,0.18)); background: var(--surface, rgba(255,255,255,0.06));
+    color: inherit; border-radius: var(--radius-pill, 999px); padding: 0.3rem 0.7rem;
+    font-size: 0.82rem; cursor: pointer; max-width: 100%;
+  }
+  body.page-watch .chapter-btn:hover { border-color: var(--accent); }
+  body.page-watch .chapter-btn .chapter-ts { color: var(--accent-bright, #2dd4bf); font-weight: 700; margin-right: 0.35rem; }
+  body.page-watch .vctrls-seek-track { position: relative; }
+  body.page-watch .chapter-marker {
+    position: absolute; top: 50%; width: 3px; height: 10px; transform: translate(-50%,-50%);
+    background: rgba(255,255,255,0.85); border-radius: 2px; pointer-events: none; z-index: 2;
+  }
+  body.page-watch .auto-next-filter-row { display: flex; flex-wrap: wrap; gap: 0.6rem 1.2rem; align-items: center; margin-top: 0.5rem; }
+  body.page-watch .auto-next-filter-row select {
+    background: var(--surface, rgba(255,255,255,0.06)); color: inherit;
+    border: 1px solid var(--border, rgba(255,255,255,0.18)); border-radius: 8px; padding: 0.25rem 0.4rem;
+  }
 </style>
 {% endblock %}
 {% block content %}
@@ -61,6 +93,9 @@
                Piped の確認オーバーレイは削除した。再生はストリーム／
                高画質・高音質モードのみ。 -->
 
+          <!-- v2.02 字幕オーバーレイ -->
+          <div class="caption-overlay" id="captionOverlay" hidden><span id="captionText"></span></div>
+
           <!-- Center play overlay -->
           <div class="vctrls-center-play" id="vcCenterPlay">
             <div class="vctrls-center-icon" id="vcCenterIcon"></div>
@@ -71,7 +106,7 @@
             <div class="vctrls-gradient">
               <div class="vctrls-progress-wrap" id="vctrlsProgressWrap">
                 <div class="vctrls-seek-track">
-                  <div class="vctrls-seek-buf" id="vcBuf"></div>
+                  <div class="vctrls-seek-buf" id="vcBuf"></div><div id="chapterMarkers"></div>
                   <input type="range" class="vctrls-seek" id="vcSeek" min="0" max="1000" step="1" value="0">
                 </div>
               </div>
@@ -139,6 +174,9 @@
                   </div>
                   <button class="vctrls-btn vctrls-kb-btn" id="vcKbBtn" title="キーボードショートカット (?)">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M8 16h8"/></svg>
+                  </button>
+                  <button class="vctrls-btn" id="vcCc" title="字幕 ON/OFF" hidden>
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M10 10.5a2.2 2.2 0 1 0 0 3M17.5 10.5a2.2 2.2 0 1 0 0 3"/></svg>
                   </button>
                   <button class="vctrls-btn" id="vcPip" title="ピクチャーインピクチャー (P)">
                     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><rect x="2" y="4" width="20" height="14" rx="2"/><rect x="12" y="12" width="6" height="4" rx="1" fill="currentColor" stroke="none"/></svg>
@@ -342,6 +380,25 @@
               </label>
             </div>
             <p class="pb-hint">位置保存はストリームモードのみ有効。ループON時は自動送り無効。</p>
+            <!-- v2.02 自動送りフィルタ（siatubeのアイデアを自前実装、既定は無効） -->
+            <div class="auto-next-filter-row">
+              <label class="pb-toggle-label" for="pbAutoNextMaxMin">⏭ 自動送りの長さ上限
+                <select id="pbAutoNextMaxMin">
+                  <option value="0">無制限</option>
+                  <option value="5">5分以下</option>
+                  <option value="10">10分以下</option>
+                  <option value="20">20分以下</option>
+                  <option value="30">30分以下</option>
+                  <option value="60">60分以下</option>
+                </select>
+              </label>
+              <label class="switch-label-row">
+                <button type="button" role="switch" class="switch-btn" id="pbAutoNextSkipRecentToggle" aria-checked="false" data-state="unchecked">
+                  <span class="switch-thumb" data-state="unchecked"></span>
+                </button>
+                <span class="pb-toggle-label">直近再生3件を飛ばす</span>
+              </label>
+            </div>
 
             <!-- スリープタイマー -->
             <div class="sleep-row" id="sleepRow">
@@ -438,6 +495,12 @@
             <div class="description-text" id="descriptionText"></div>
             <button class="desc-toggle" id="descToggle" hidden>もっと見る</button>
           </div>
+        </div>
+
+        <!-- v2.02 チャプター（説明文のタイムスタンプから抽出） -->
+        <div class="chapter-section" id="chapterSection" hidden>
+          <h3 class="transcript-title">チャプター</h3>
+          <div class="chapter-list" id="chapterList"></div>
         </div>
 
         <!-- Transcript section -->

@@ -162,7 +162,7 @@ async def self_chain_cases():
     try:
         calls = {"n": 0}
 
-        async def slow_once(video_id, route, deadline):
+        async def slow_once(video_id, route, deadline, *args, **kwargs):  # v2.02: v2.01で引数が増えたため追随
             calls["n"] += 1
             await asyncio.sleep(0.2)
             return {"formatStreams": [{"url": "u"}], "adaptiveFormats": []}
@@ -328,7 +328,7 @@ def main_cases():
 async def amain():
     check("version sync",
           json.loads((ROOT / "version.json").read_text())["ver"]
-          == core.APP_VERSION == CURRENT_VERSION == "2.00")
+          == core.APP_VERSION == CURRENT_VERSION)
     check("links 186",
           sum("http" in line for line in
               (ROOT / "routers/links_data.py").read_text().splitlines()) == 186)

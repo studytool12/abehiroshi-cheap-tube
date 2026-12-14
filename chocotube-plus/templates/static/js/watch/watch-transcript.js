@@ -15,6 +15,98 @@ function formatTs(secs) {
   return `${m}:${String(s).padStart(2,'0')}`;
 }
 
+/* ===== v2.02 字幕オーバーレイ（siatubeのアイデアを自前実装） =====
+   既存トランスクリプト基盤（/api/transcript-data）をそのまま使い、
+   映像上に現在行だけを表示する。ON/OFFと言語は端末に記憶する。
+   トランスクリプト欄で言語を選ぶと字幕側も同じ言語に切り替わる。 */
+const CAPTION_ON_KEY = 'chocotube_caption_on';
+const CAPTION_LANG_KEY = 'chocotube_caption_lang';
+let _captionLines = [];
+let _captionVideoId = null;
+let _captionTracks = [];
+let _captionOn = (() => { try { return localStorage.getItem(CAPTION_ON_KEY) === '1'; } catch (_e) { return false; } })();
+
+function setCaptionLines(lines) {
+  _captionLines = (lines || []).map((line, i) => {
+    const start = tsToSeconds(line.start);
+    const next = lines[i + 1];
+    const end = next ? tsToSeconds(next.start) : start + tsToSeconds(line.duration || 5);
+    return { start, end: Math.max(end, start + 0.1), text: String(line.text || '').trim() };
+  }).filter(l => l.text);
+  const player = document.getElementById('videoPlayer');
+  if (player) {
+    // トランスクリプト欄を開かなくても字幕が進むよう、ここでも束ねる
+    if (!player.dataset.transcriptBound) {
+      player.dataset.transcriptBound = '1';
+      player.addEventListener('timeupdate', () => { highlightTranscriptLine(player); updateCaptionOverlay(player); });
+    }
+    updateCaptionOverlay(player);
+  }
+}
+
+function updateCaptionOverlay(player) {
+  const overlay = document.getElementById('captionOverlay');
+  const textEl = document.getElementById('captionText');
+  if (!overlay || !textEl) return;
+  if (!_captionOn || !_captionLines.length) { overlay.hidden = true; return; }
+  const t = player.currentTime || 0;
+  // 二分探索で現在行を引く（行数が多くても timeupdate で重くならない）
+  let lo = 0, hi = _captionLines.length - 1, cur = null;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (t < _captionLines[mid].start) hi = mid - 1;
+    else if (t >= _captionLines[mid].end) lo = mid + 1;
+    else { cur = _captionLines[mid]; break; }
+  }
+  if (!cur) { overlay.hidden = true; return; }
+  if (textEl.textContent !== cur.text) textEl.textContent = cur.text;
+  overlay.hidden = false;
+}
+
+function _captionSyncBtn() {
+  const btn = document.getElementById('vcCc');
+  if (!btn) return;
+  btn.classList.toggle('vc-cc-on', _captionOn);
+  btn.setAttribute('aria-pressed', _captionOn ? 'true' : 'false');
+}
+
+function _captionPreferredTrack() {
+  if (!_captionTracks.length) return null;
+  let saved = '';
+  try { saved = localStorage.getItem(CAPTION_LANG_KEY) || ''; } catch (_e) {}
+  return _captionTracks.find(t => (t.language_code || t.languageCode) === saved)
+    || _captionTracks.find(t => String(t.language_code || t.languageCode || '').startsWith('ja'))
+    || _captionTracks[0];
+}
+
+async function loadCaptionLines(videoId, track) {
+  if (!track) return;
+  const lang = track.language_code || track.languageCode || '';
+  const source = track.source || 'auto';
+  try {
+    const res = await fetch(`/api/transcript-data/${encodeURIComponent(videoId)}?lang=${encodeURIComponent(lang)}&source=${encodeURIComponent(source)}`);
+    const data = await res.json();
+    if (_captionVideoId !== videoId) return; // 動画が切り替わっていたら捨てる
+    const lines = Array.isArray(data) ? data : (data.transcript || data.captions || []);
+    if (lines.length) {
+      try { localStorage.setItem(CAPTION_LANG_KEY, lang); } catch (_e) {}
+      setCaptionLines(lines);
+    }
+  } catch (_e) { /* 字幕が取れなくても再生は止めない */ }
+}
+
+function toggleCaption() {
+  _captionOn = !_captionOn;
+  try { localStorage.setItem(CAPTION_ON_KEY, _captionOn ? '1' : '0'); } catch (_e) {}
+  _captionSyncBtn();
+  const player = document.getElementById('videoPlayer');
+  if (_captionOn && !_captionLines.length && _captionVideoId) {
+    loadCaptionLines(_captionVideoId, _captionPreferredTrack());
+  } else if (player) {
+    updateCaptionOverlay(player);
+  }
+}
+
 function highlightTranscriptLine(player) {
   if (!transcriptTracks.length) return;
   const time = player.currentTime;
@@ -40,6 +132,7 @@ function highlightTranscriptLine(player) {
 }
 
 function renderTranscriptLines(content, lines) {
+  setCaptionLines(lines); // v2.02: 字幕オーバーレイにも同じ行を渡す
   content.innerHTML = '';
   lines.forEach((line, i) => {
     const startSec = tsToSeconds(line.start);
@@ -68,7 +161,7 @@ function renderTranscriptLines(content, lines) {
   const player = document.getElementById('videoPlayer');
   if (player && !player.dataset.transcriptBound) {
     player.dataset.transcriptBound = '1';
-    player.addEventListener('timeupdate', () => highlightTranscriptLine(player));
+    player.addEventListener('timeupdate', () => { highlightTranscriptLine(player); updateCaptionOverlay(player); });
   }
 }
 
@@ -78,6 +171,7 @@ async function loadTranscript(videoId, lang, langBtns) {
 
   langBtns.forEach(btn => btn.classList.toggle('active', btn.dataset.lang === lang));
   currentLang = lang;
+  try { localStorage.setItem(CAPTION_LANG_KEY, lang); } catch (_e) {} // v2.02 字幕言語の記憶
   activeTranscriptLine = null;
 
   const activeBtn = langBtns.find(b => b.dataset.lang === lang);
@@ -118,6 +212,14 @@ async function initTranscript(videoId) {
   _transcriptAbort = new AbortController();
   const signal = _transcriptAbort.signal;
 
+  // v2.02: 前動画の字幕を残さない。CCボタンはトラック確認後に表示
+  _captionLines = [];
+  _captionTracks = [];
+  _captionVideoId = videoId;
+  const _ccBtn0 = document.getElementById('vcCc');
+  if (_ccBtn0) _ccBtn0.hidden = true;
+  const _ov0 = document.getElementById('captionOverlay');
+  if (_ov0) _ov0.hidden = true;
   section.setAttribute('hidden', '');
   body.setAttribute('hidden', '');
   if (chevron) chevron.classList.remove('open');
@@ -137,6 +239,15 @@ async function initTranscript(videoId) {
 
     transcriptTracks = tracks;
     section.removeAttribute('hidden');
+    // v2.02 字幕オーバーレイ: CCボタン表示＋前回ONなら記憶した言語で自動取得
+    _captionTracks = tracks;
+    const ccBtn = document.getElementById('vcCc');
+    if (ccBtn) {
+      ccBtn.hidden = false;
+      _captionSyncBtn();
+      ccBtn.addEventListener('click', toggleCaption, { signal });
+    }
+    if (_captionOn) loadCaptionLines(videoId, _captionPreferredTrack());
 
     const langBtns = [];
     const hasTranslatable = tracks.some(t => t.is_translatable);
