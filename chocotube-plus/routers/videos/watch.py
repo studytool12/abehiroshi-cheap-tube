@@ -902,6 +902,127 @@ async def _fetch_worker_videoinfo(video_id: str) -> dict | None:
     return None
 
 
+# ── SponsorBlock 区間取得 (v2.03) ────────────────────────────────────────────
+# 区間データは SponsorBlock (https://sponsor.ajay.app) の公開APIから取得する
+# （データは CC BY-NC-SA 4.0、About と再生設定に帰属表示）。
+# 動画IDそのものは送らず SHA256 の先頭4文字で照会し、該当動画の区間だけを
+# 返す（プライバシー＋帯域対策）。上流が落ちても空区間を返して再生を
+# 止めない（fail-open）。結果はメモリキャッシュ＋single-flight で共有する。
+_SB_CATEGORIES = ("sponsor", "selfpromo", "interaction", "intro", "outro",
+                  "preview", "music_offtopic", "filler", "poi_highlight")
+_SB_ACTION_TYPES = ("skip", "mute", "full", "poi")
+_SB_QUERY = (
+    "categories=" + quote('["sponsor","selfpromo","interaction","intro",'
+                           '"outro","preview","music_offtopic","filler",'
+                           '"poi_highlight"]')
+    + "&actionTypes=" + quote('["skip","mute","full","poi"]')
+)
+_SB_CACHE: dict = {}       # video_id -> (expires_at, segments)
+_SB_INFLIGHT: dict = {}    # video_id -> asyncio.Task
+_SB_TTL = 6 * 3600         # 区間あり
+_SB_TTL_EMPTY = 1800       # 区間なし（新規投稿を拾えるよう短め）
+_SB_TTL_ERROR = 120        # 上流エラー時のネガティブキャッシュ
+_SB_CACHE_MAX = 500
+_SB_MAX_SEGMENTS = 100
+
+
+def _sb_normalize(payload, video_id: str) -> list:
+    """SponsorBlock のハッシュ照会応答から対象動画の区間だけを正規化する。
+    上流の応答を信用せず、カテゴリ・時刻・件数をすべて検証する。"""
+    if not isinstance(payload, list):
+        return []
+    entry = None
+    for item in payload:
+        if isinstance(item, dict) and item.get("videoID") == video_id:
+            entry = item
+            break
+    if not entry or not isinstance(entry.get("segments"), list):
+        return []
+    out = []
+    for seg in entry["segments"]:
+        if not isinstance(seg, dict):
+            continue
+        category = seg.get("category")
+        action = seg.get("actionType") or "skip"
+        span = seg.get("segment")
+        if category not in _SB_CATEGORIES or action not in _SB_ACTION_TYPES:
+            continue
+        if not (isinstance(span, list) and len(span) == 2):
+            continue
+        start, end = span
+        if isinstance(start, bool) or isinstance(end, bool):
+            continue
+        if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+            continue
+        start, end = float(start), float(end)
+        # poi（ハイライト地点）は start == end の点区間を許す
+        if start < 0 or end > 86400 or end < start:
+            continue
+        if action in ("skip", "mute") and end <= start:
+            continue
+        uuid = seg.get("UUID")
+        out.append({
+            "start": round(start, 3),
+            "end": round(end, 3),
+            "category": category,
+            "actionType": action,
+            "uuid": uuid[:128] if isinstance(uuid, str) else "",
+        })
+    out.sort(key=lambda s: (s["start"], s["end"]))
+    return out[:_SB_MAX_SEGMENTS]
+
+
+async def _sb_fetch_and_store(video_id: str) -> list:
+    segments: list = []
+    ttl = _SB_TTL_ERROR
+    try:
+        prefix = _hl.sha256(video_id.encode()).hexdigest()[:4]
+        client = await get_client()
+        r = await client.get(
+            f"https://sponsor.ajay.app/api/skipSegments/{prefix}?{_SB_QUERY}",
+            timeout=httpx.Timeout(connect=3.0, read=5.0, write=3.0, pool=3.0),
+            headers={"User-Agent": "abehiroshi-cheap (SponsorBlock client)"},
+        )
+        if r.status_code == 404:
+            ttl = _SB_TTL_EMPTY  # 区間なしは正常応答
+        else:
+            r.raise_for_status()
+            segments = _sb_normalize(r.json(), video_id)
+            ttl = _SB_TTL if segments else _SB_TTL_EMPTY
+    except Exception:
+        segments = []
+        ttl = _SB_TTL_ERROR
+    if len(_SB_CACHE) >= _SB_CACHE_MAX:
+        now = time.time()
+        for k in [k for k, (exp, _s) in _SB_CACHE.items() if exp <= now]:
+            _SB_CACHE.pop(k, None)
+        while len(_SB_CACHE) >= _SB_CACHE_MAX:
+            _SB_CACHE.pop(min(_SB_CACHE, key=lambda k: _SB_CACHE[k][0]), None)
+    _SB_CACHE[video_id] = (time.time() + ttl, segments)
+    return segments
+
+
+@router.get("/api/sponsorblock/{video_id}")
+async def sponsorblock_segments(video_id: str):
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    cached = _SB_CACHE.get(video_id)
+    if cached and cached[0] > time.time():
+        return JSONResponse({"videoId": video_id, "segments": cached[1]})
+    task = _SB_INFLIGHT.get(video_id)
+    if task is None or task.done():
+        task = asyncio.ensure_future(_sb_fetch_and_store(video_id))
+        _SB_INFLIGHT[video_id] = task
+    try:
+        segments = await asyncio.shield(task)
+    except Exception:
+        segments = []
+    finally:
+        if task.done() and _SB_INFLIGHT.get(video_id) is task:
+            _SB_INFLIGHT.pop(video_id, None)
+    return JSONResponse({"videoId": video_id, "segments": segments})
+
+
 _VIDEOINFO_CACHE: dict = {}
 # v1.94: videoinfo 全体の待ち予算。フロントの取得上限は20秒、Worker の
 # オリジン取得（KV補充）の上限は10秒で、従来は Invidious レジストリ候補を

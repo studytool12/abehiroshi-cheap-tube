@@ -9,9 +9,9 @@ def check(name, cond):
     print(("PASS " if cond else "FAIL ") + name)
     if not cond: failures.append(name)
 
-check("version sync 2.02",
+check("version sync",
       json.loads((ROOT / "version.json").read_text())["ver"]
-      == core.APP_VERSION == CURRENT_VERSION == "2.02")
+      == core.APP_VERSION == CURRENT_VERSION)
 spec = importlib.util.spec_from_file_location("ld", ROOT / "routers/links_data.py")
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 check("links 186", len(m.DISTRIBUTION_LINKS) == 186)
@@ -36,7 +36,7 @@ check("chapters", "extractChapters" in wi and 'id="chapterSection"' in wh
       and 'id="chapterMarkers"' in wh)
 check("about changelog + credit", "v2.02" in about and "siatube" in about
       and "FreeTube" in about)
-check("readme badge", "version-2.02" in readme)
+check("readme badge", f"version-{core.APP_VERSION}" in readme)
 check("no websocket added", "new WebSocket" not in wt + wc + wi + ps)
 
 if failures:
