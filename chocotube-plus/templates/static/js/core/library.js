@@ -279,6 +279,8 @@ function getSettings() {
     sponsorBlockCats: { sponsor: true, selfpromo: true, interaction: false,
       intro: false, outro: false, preview: false, music_offtopic: false,
       filler: false, poi_highlight: false },
+    /* v2.05 アンビエントライト（既定OFF）／コーデック優先（auto=端末対応で判定） */
+    ambientLight: false, codecPref: 'auto',
     searchRegion: 'JP', searchSort: 'relevance', searchDate: '', searchDuration: '',
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,

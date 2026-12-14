@@ -107,6 +107,19 @@
   }
   body.page-watch .sb-attribution { font-size: 0.75rem; opacity: 0.75; margin-top: 0.5rem; }
   body.page-watch .sb-attribution a { color: inherit; text-decoration: underline; }
+  /* v2.05 アンビエントライト（プレイヤー周囲のぼかし光） */
+  body.page-watch .ambient-holder { position: relative; }
+  body.page-watch .ambient-canvas {
+    position: absolute; inset: -6% -4%; width: 108%; height: 112%;
+    z-index: -1; pointer-events: none; opacity: 0;
+    filter: blur(60px) saturate(1.5); transition: opacity 0.6s ease;
+  }
+  body.page-watch .ambient-canvas.ambient-on { opacity: 0.55; }
+  body.page-watch .codec-pref-select {
+    background: var(--surface, rgba(255,255,255,0.06)); color: inherit;
+    border: 1px solid var(--border, rgba(255,255,255,0.18));
+    border-radius: 8px; padding: 0.25rem 0.4rem;
+  }
 </style>
 {% endblock %}
 {% block content %}
@@ -755,6 +768,25 @@
             <label class="sb-cat-item"><input type="checkbox" class="sb-cat-check" data-cat="filler"><span class="sb-cat-dot" style="background:#7300ff"></span>本題と無関係</label>
           </div>
           <p class="sb-attribution">区間データ: <a href="https://sponsor.ajay.app" target="_blank" rel="noopener noreferrer">SponsorBlock</a>（CC BY-NC-SA 4.0）。シークバーの色付き部分が対象区間です。</p>
+        </div>
+        <!-- v2.05 アンビエントライト＋コーデック優先 -->
+        <div class="pbset-section">
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">アンビエントライト（周囲に光らせる）</span>
+            <button type="button" role="switch" class="switch-btn" id="ambientToggle" aria-checked="false" data-state="unchecked">
+              <span class="switch-thumb" data-state="unchecked"></span>
+            </button>
+          </div>
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">コーデック優先</span>
+            <select class="codec-pref-select" id="codecPrefSelect">
+              <option value="auto">自動（端末に合わせる）</option>
+              <option value="av1">AV1優先</option>
+              <option value="vp9">VP9優先</option>
+              <option value="h264">H.264優先</option>
+            </select>
+          </div>
+          <p class="sb-attribution">自動では、この端末が確実に再生できる範囲で通信量の少ないコーデック（AV1 → VP9 → H.264）を同じ画質で優先します。変更は次に高画質ストリームを読み込むときから効きます。</p>
         </div>
       </div>
     </div>

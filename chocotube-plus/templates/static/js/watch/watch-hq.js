@@ -163,7 +163,13 @@ function initHQMode(streamData) {
     return enc || f.container || '?';
   }
 
-  const CODEC_PREF = { 'H.264': 0, 'VP9': 1, 'AV1': 2 };
+  /* v2.05 コーデック適応選択: 端末が確実に再生できる範囲で圧縮効率の
+     良い順に優先する（設定で固定も可）。判定が使えない環境は従来順。 */
+  const CODEC_PREF = (typeof abeCodecOrder === 'function')
+    ? abeCodecOrder(
+        (typeof getSettings === 'function') ? getSettings().codecPref : 'auto',
+        (typeof abeCodecSupport === 'function') ? abeCodecSupport() : {})
+    : { 'H.264': 0, 'VP9': 1, 'AV1': 2 };
 
   const videoFormats = adaptiveFormats
     .filter(f => f && f.url && f.type && f.type.startsWith('video/'))
