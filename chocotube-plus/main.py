@@ -19,7 +19,10 @@ from routers.tool import programing as tool_programing
 AUTH_COOKIE_NAME = "choco_auth"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
+# /api/chat/introspect は Worker が proof2 の有効性を照会する入口で、
+# 未認証公開（答えるのはハッシュの有効可否だけ。IP単位レート制限つき）。
 _PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy", "/api/feedback", "/robots.txt", "/favicon.ico",
+                 "/api/chat/introspect",
                  "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}
 # B10修正: /proxy/ を公開リストから外した（未認証で Invidious プロキシを
 # 使えてしまい、無料枠の帯域を消費される恐れがあった）。前端は同一オリジン
@@ -50,6 +53,10 @@ _ACCESS_ALLOW_EXACT = {
     "/login", "/api/login", "/logout", "/settings",
     "/api/vip/upgrade", "/api/vip/status", "/api/owner/status",
     "/api/site-settings", "/version",
+    # Worker の proof2 照会。非公開中・IPブロック中でも止まると
+    # チャット認証が全滅するため videoinfo と同じく許可する
+    # （サイト内容は出ず、有効可否だけを答える）。
+    "/api/chat/introspect",
     "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy",
     "/robots.txt", "/favicon.ico",
     "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png",

@@ -6,6 +6,7 @@
  * - 401 のときは資格を取り直して再試行する（古い資格で止まり続けない）
  * - 失敗理由の表示と手動再試行ボタンがあり、自動再試行も継続する
  * - 投稿も中継経由に対応し、直接送信失敗直後の中継再送はしない（二重投稿防止）
+ * - proof2 を優先送信し、送信401時は一度だけ資格を取り直して再送する
  */
 import assert from "node:assert";
 import fs from "node:fs";
@@ -39,5 +40,11 @@ check("bootstrap失敗でも再試行ボタンでやり直せる",
   html.includes("async function init()") && html.includes("init();"));
 check("非表示タブのポーリング停止と再開がある",
   html.includes("document.hidden") && html.includes("visibilitychange"));
+check("proof2を優先送信する（無ければ旧proof）",
+  html.includes("creds.proof2 = data.proof2 || ''")
+  && /function currentProof\(\) \{ return creds\.proof2 \|\| creds\.proof; \}/.test(html)
+  && html.includes("proof: currentProof()"));
+check("送信401時は一度だけ資格を取り直して再送する",
+  /if \(res\.status === 401 && await refreshCreds\(\)\) \{\s*\n\s*res = await postMessage\(\);/.test(html));
 
 console.log(`\n${passed} passed, 0 failed`);

@@ -5,6 +5,8 @@
   （渡さないと Worker 側で FREE バッジに落ちる）
 - bootstrap はトークン保持者にも proof を併せて返す
   （トークン失効時に Worker が free として受け付けられる）
+- proof2（ランダム短寿命トークン）発行と introspect 照会
+  （有効／期限切れ／改ざん／未知ハッシュ／世代不一致／レート制限）
 - chatroom_store の名前・本文整形、文字数境界、連投制限
 - wait_since が「after 先行」の待機で空回りせず期限まで待つ
 
@@ -14,6 +16,7 @@
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import sys
@@ -91,11 +94,13 @@ from routers.chatroom_store import ChatError, ChatRoomStore, clean_name, clean_t
 
 
 class FakeRequest:
-    def __init__(self, cookies, query_params=None, headers=None, json_body=None):
+    def __init__(self, cookies, query_params=None, headers=None, json_body=None,
+                 client_ip="203.0.113.1"):
         self.cookies = cookies
         self.query_params = query_params or {}
         self.headers = headers or {}
         self._json_body = json_body
+        self.client = types.SimpleNamespace(host=client_ip)
 
     async def json(self):
         if isinstance(self._json_body, Exception):
@@ -144,6 +149,9 @@ async def main():
     # 一般：トークンなし・proof のみ
     data = await bootstrap(None, None, dict(session))
     check("一般はproofのみ", data["token"] == "" and bool(data["proof"]) and data["role"] == "free")
+    check("bootstrapはproof2も併記する（旧proof併存）",
+          data["proof2"].startswith("chat2.") and len(data["proof2"]) == 49
+          and bool(data["proof"]))
 
     # ── 中継フォールバック（/api/chat/relay）──────────────────────
     # Worker 呼び出しを差し替えて、資格の組み立てと中継内容を検証する。
@@ -169,6 +177,8 @@ async def main():
           resp.status_code == 200 and method == "GET"
           and params.get("token") == "owner-token" and bool(params.get("proof"))
           and params.get("after") == "123:abc" and body is None)
+    check("中継GETはproof欄にproof2を優先して渡す",
+          params.get("proof", "").startswith("chat2."))
 
     # 不正な after は中継しない
     resp = await chat.chat_relay_list(FakeRequest(
@@ -187,6 +197,8 @@ async def main():
           resp.status_code == 200 and method == "POST" and params == {}
           and body["name"] == "n" and body["text"] == "hello"
           and body["token"] == "owner-token" and "role" not in body)
+    check("中継POSTもproof欄にproof2を優先して渡す",
+          body["proof"].startswith("chat2."))
 
     # Worker に届かなければ 502 JSON（素の500にしない）
     async def failing_relay(method, params, body):
@@ -201,6 +213,74 @@ async def main():
     resp = await chat.chat_relay_post(FakeRequest(
         dict(session), json_body=ValueError("bad json")))
     check("中継POSTの壊れたJSONは400", resp.status_code == 400)
+
+    # ── proof2 と introspect（/api/chat/introspect）──────────────────
+    # 現在世代の取得は Worker への問い合わせになるためスタブ化する
+    # （セッション世代0と一致する状態から始める）。
+    async def generation_zero():
+        return 0
+
+    _core.get_session_generation = generation_zero
+
+    async def introspect(proof_hash, ip="203.0.113.9"):
+        resp = await chat.chat_introspect(FakeRequest(
+            {}, json_body={"proof_hash": proof_hash}, client_ip=ip))
+        return resp.status_code, json.loads(resp.body)
+
+    data = await bootstrap(None, None, dict(session))
+    proof2 = data["proof2"]
+    proof2_hash = hashlib.sha256(proof2.encode()).hexdigest()
+    check("生トークンは保存しない（ハッシュだけ保持）",
+          proof2 not in chat._PROOF2_TOKENS
+          and proof2_hash in chat._PROOF2_TOKENS)
+    status, result = await introspect(proof2_hash)
+    check("introspectで有効（世代と期限を返す）",
+          status == 200 and result["ok"] is True
+          and result["generation"] == 0
+          and result["exp"] > time.time())
+
+    # 改ざん（末尾1文字違い）と未知ハッシュは無効
+    tampered = proof2[:-1] + ("A" if proof2[-1] != "A" else "B")
+    _status, result = await introspect(
+        hashlib.sha256(tampered.encode()).hexdigest())
+    check("改ざんしたproof2は無効", result == {"ok": False})
+    _status, result = await introspect(
+        hashlib.sha256(b"chat2.unknown").hexdigest())
+    check("未知ハッシュは無効", result == {"ok": False})
+    _status, result = await introspect("not-a-hash")
+    check("形式不正なハッシュは無効", result == {"ok": False})
+
+    # 世代不一致（owner一括ログアウト後）は無効
+    async def generation_bumped():
+        return 1
+
+    _core.get_session_generation = generation_bumped
+    _status, result = await introspect(proof2_hash)
+    check("世代不一致は無効", result == {"ok": False})
+    _core.get_session_generation = generation_zero
+
+    # 期限切れは無効で、保持からも消える
+    exp, gen = chat._PROOF2_TOKENS[proof2_hash]
+    chat._PROOF2_TOKENS[proof2_hash] = (time.time() - 1, gen)
+    _status, result = await introspect(proof2_hash)
+    check("期限切れproof2は無効",
+          result == {"ok": False} and proof2_hash not in chat._PROOF2_TOKENS)
+
+    # 発行時に期限切れが掃除される
+    stale_hash = hashlib.sha256(b"chat2.stale").hexdigest()
+    chat._PROOF2_TOKENS[stale_hash] = (time.time() - 1, 0)
+    chat._issue_proof2(0)
+    check("発行時に期限切れを掃除する", stale_hash not in chat._PROOF2_TOKENS)
+
+    # レート制限（IP単位・ウィンドウ内は上限超過で制限、過ぎれば解除）
+    now = time.time()
+    limited = [chat._introspect_rate_limited("198.51.100.1", now=now)
+               for _ in range(chat._INTROSPECT_RATE_MAX + 1)]
+    check("introspectレート制限は上限超過で効く",
+          not any(limited[:-1]) and limited[-1])
+    check("introspectレート制限はウィンドウ後に解除",
+          not chat._introspect_rate_limited(
+              "198.51.100.1", now=now + chat._INTROSPECT_RATE_WINDOW + 1))
 
     # ── chatroom_store ────────────────────────────────────────────────
     check("名前の改行・制御文字除去", clean_name("a\nb\x07c") == "abc")

@@ -316,7 +316,7 @@
   var countEl = document.getElementById('char-count');
   var MAX_SHOWN = 300;
 
-  var creds = { token: '', proof: '' };
+  var creds = { token: '', proof: '', proof2: '' };
   var lastId = '';
   var knownIds = {};
   var started = false;
@@ -407,10 +407,14 @@
     return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
   }
 
+  // proof 欄には proof2（ランダム短寿命トークン）を優先して入れ、
+  // 無ければ旧 proof を使う（移行第1段階の互換）。
+  function currentProof() { return creds.proof2 || creds.proof; }
+
   function authParams() {
     var p = new URLSearchParams();
     if (creds.token) p.set('token', creds.token);
-    if (creds.proof) p.set('proof', creds.proof);
+    if (currentProof()) p.set('proof', currentProof());
     return p;
   }
 
@@ -478,7 +482,7 @@
     return added;
   }
 
-  // bootstrap で資格（token / proof）を取り直す。成功したら true。
+  // bootstrap で資格（token / proof / proof2）を取り直す。成功したら true。
   async function refreshCreds() {
     try {
       var res = await fetchWithTimeout('/api/chat/bootstrap', { credentials: 'same-origin' });
@@ -488,6 +492,7 @@
       if (!data || !data.ok) return false;
       creds.token = data.token || '';
       creds.proof = data.proof || '';
+      creds.proof2 = data.proof2 || '';
       roleEl.textContent = roleLabel(data.role || 'free');
       roleEl.className = 'role-badge ' + (data.role || 'free');
       return true;
@@ -590,25 +595,34 @@
     var name = nameEl.value.trim();
     try { localStorage.setItem('chat_name', name); } catch (e) {}
     sendBtn.disabled = true;
-    try {
-      // 取得が中継経由になっている環境では投稿も中継する。
-      // 直接送信が失敗した直後の中継再送は、実は届いていた場合に
-      // 二重投稿になるためしない（次のポーリングで中継に切り替わり、
-      // 入力内容が残っているので送り直せる）。
-      var res = useRelay
-        ? await fetchWithTimeout('/api/chat/relay', {
+    // 取得が中継経由になっている環境では投稿も中継する。
+    // 直接送信が失敗した直後の中継再送は、実は届いていた場合に
+    // 二重投稿になるためしない（次のポーリングで中継に切り替わり、
+    // 入力内容が残っているので送り直せる）。
+    async function postMessage() {
+      return useRelay
+        ? fetchWithTimeout('/api/chat/relay', {
             method: 'POST',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: name, text: text }),
           })
-        : await fetchWithTimeout(WORKER_BASE + '/api/chat', {
+        : fetchWithTimeout(WORKER_BASE + '/api/chat', {
             method: 'POST',
             mode: 'cors',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name, text: text, token: creds.token, proof: creds.proof }),
+            body: JSON.stringify({ name: name, text: text, token: creds.token, proof: currentProof() }),
           });
+    }
+    try {
+      var res = await postMessage();
       var data = await res.json().catch(function () { return {}; });
+      // 401 は未投稿が確定している（資格が古い／proof2 の期限切れ等）。
+      // 一度だけ資格を取り直して再送する。二重投稿にはならない。
+      if (res.status === 401 && await refreshCreds()) {
+        res = await postMessage();
+        data = await res.json().catch(function () { return {}; });
+      }
       if (res.status === 429) {
         setStatus('連投制限中です。少し待ってから送ってください（入力内容は残っています）。', true);
         return;

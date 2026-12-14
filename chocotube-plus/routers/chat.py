@@ -22,14 +22,23 @@ bootstrap の役割は「ログイン済みであること」と「ロール」�
   個人ユーザー（レベル1以上）は個人トークンを渡し、Worker の
   個人トークン照合で VIP バッジになる（渡さないと proof だけに
   なって FREE 扱いに落ちてしまう）。
-- proof：セッション Cookie 値そのものは渡さず、
-  sha256("chatproof:" + Cookie値) を返す。Worker は KV の
-  セッション世代番号から同じ値を計算して照合する。
-  owner の一括強制ログアウトで世代が上がると proof は無効になる。
-  トークン保持者にも proof を併せて返す。トークンが期限切れ等で
-  無効でも、ログイン済みなら Worker が proof で free として受け
-  付けるため、チャットだけ 401 で使えなくなることがない。
-新しい認証は作らず、既存の Cookie とロール判定をそのまま使う。
+- proof2：ランダムな短寿命トークン（"chat2." + token_urlsafe(32)、
+  有効期限1時間）。ここが発行し、sha256(proof2) → {有効期限, 世代}
+  だけをプロセス内メモリに保持する（生トークンは保存しない）。
+  Worker は proof2 のハッシュを /api/chat/introspect へ照会して
+  有効性を確認し、世代が KV の session_generation と一致するかも
+  毎回見る。owner の一括強制ログアウトで世代が上がると無効になる。
+  再起動で発行済みトークンは失効するが、フロントが 401 で
+  bootstrap を取り直すので自己回復する。
+- proof（旧）：sha256("chatproof:choco_session_ok:<世代>")。世代が
+  小さい整数で推測可能なため proof2 へ移行中。第1段階では移行互換
+  として併記発行し、Worker も両形式を受理する。第2段階（本番確認後、
+  遅くとも 2026-12-21 週1チェックまで）で旧 proof の発行・受理を
+  削除する。
+トークン保持者にも proof / proof2 を併せて返す。トークンが期限切れ
+等で無効でも、ログイン済みなら Worker が proof2 で free として受け
+付けるため、チャットだけ 401 で使えなくなることがない。
+新しい共有秘密は作らず、既存の Cookie とロール判定をそのまま使う。
 中継も同じ資格をサーバー側で組み立てて Worker へ渡すだけで、
 ブラウザから受け取ったトークン類は一切信用しない。
 """
@@ -37,6 +46,8 @@ bootstrap の役割は「ログイン済みであること」と「ロール」�
 import hashlib
 import os
 import re
+import secrets
+import time
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -58,9 +69,55 @@ _AFTER_RE = re.compile(r"^[A-Za-z0-9:_-]{1,64}$")
 # 本文500字＋名前20字の JSON としては十分な上限。
 _RELAY_BODY_LIMIT = 16384
 
+# proof2（ランダム短寿命トークン）の保持。有効期限1時間・上限1万件。
+# キーは sha256(proof2) の16進文字列で、生トークンは保存しない。
+# 値は (有効期限のUNIX秒, セッション世代)。
+_PROOF2_TTL_SECONDS = 3600
+_PROOF2_MAX_TOKENS = 10000
+_PROOF2_TOKENS: dict[str, tuple[float, int]] = {}
+# introspect の入力は {"proof_hash": "<64桁16進>"} だけなので小さい上限でよい。
+_INTROSPECT_BODY_LIMIT = 1024
+_PROOF_HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+# introspect は未認証公開（Worker が叩く）なので IP 単位で制限する。
+# videoinfo（100回/60秒）と同じ方式だが、Worker 経由では全ユーザー分が
+# Cloudflare の送信元IPに集約されるため、少し緩めの 300回/60秒にする。
+# 答えるのは「そのハッシュのトークンが有効か」だけで、トークン自体は
+# 256bit ランダムで推測できない。
+_INTROSPECT_RATE: dict = {}
+_INTROSPECT_RATE_MAX = 300
+_INTROSPECT_RATE_WINDOW = 60
 
-async def _chat_creds(request: Request) -> tuple[str, str, str]:
-    """(role, token, proof) を返す。bootstrap と中継で共通。"""
+
+def _issue_proof2(generation: int, now: float | None = None) -> str:
+    """proof2 を発行し、ハッシュだけを保持する。発行時に期限切れを掃除。"""
+    now = time.time() if now is None else now
+    for key in [k for k, (exp, _gen) in _PROOF2_TOKENS.items() if exp <= now]:
+        del _PROOF2_TOKENS[key]
+    # 上限を超える分は古い順（dict の挿入順）に落とす。
+    while len(_PROOF2_TOKENS) >= _PROOF2_MAX_TOKENS:
+        _PROOF2_TOKENS.pop(next(iter(_PROOF2_TOKENS)), None)
+    proof2 = "chat2." + secrets.token_urlsafe(32)
+    digest = hashlib.sha256(proof2.encode("utf-8")).hexdigest()
+    _PROOF2_TOKENS[digest] = (now + _PROOF2_TTL_SECONDS, generation)
+    return proof2
+
+
+def _introspect_rate_limited(ip: str, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    first_at, count = _INTROSPECT_RATE.get(ip, (now, 0))
+    if now - first_at >= _INTROSPECT_RATE_WINDOW:
+        first_at, count = now, 0
+    count += 1
+    if len(_INTROSPECT_RATE) > 10000:
+        for k in [k for k, (t, _c) in _INTROSPECT_RATE.items()
+                  if now - t >= _INTROSPECT_RATE_WINDOW]:
+            _INTROSPECT_RATE.pop(k, None)
+    _INTROSPECT_RATE[ip] = (first_at, count)
+    return count > _INTROSPECT_RATE_MAX
+
+
+async def _chat_creds(request: Request) -> tuple[str, str, str, str]:
+    """(role, token, proof, proof2) を返す。bootstrap と中継で共通。"""
     role = await _role_of(request) or "free"
     token = ""
     if role == "owner":
@@ -75,9 +132,11 @@ async def _chat_creds(request: Request) -> tuple[str, str, str]:
         if not token:
             token = request.cookies.get(VIP_COOKIE_NAME, "")
     proof = ""
-    # v1.71: Cookie は署名付きになったが、Worker 側の照合式は従来の
+    proof2 = ""
+    # v1.71: Cookie は署名付きになったが、旧 proof の照合式は従来の
     # "choco_session_ok:<世代>" 前提のため、世代だけ取り出して同じ
-    # proof を作る（チャットを壊さないための互換維持）。
+    # proof を作る（第1段階の移行互換。第2段階で削除する）。
+    # proof2 は同じ世代に紐づけてランダム発行する。
     import core
 
     parsed = core.parse_session_cookie(request.cookies.get(AUTH_COOKIE_NAME, ""))
@@ -85,16 +144,78 @@ async def _chat_creds(request: Request) -> tuple[str, str, str]:
         proof = hashlib.sha256(
             f"chatproof:choco_session_ok:{parsed[0]}".encode("utf-8")
         ).hexdigest()
-    return role, token, proof
+        proof2 = _issue_proof2(parsed[0])
+    return role, token, proof, proof2
 
 
 @router.get("/api/chat/bootstrap")
 async def chat_bootstrap(request: Request):
     # AuthMiddleware を通っている時点でログイン済み（未ログインは
     # /login へ飛ばされる）。ここではロールと Worker 用の資格だけ返す。
-    role, token, proof = await _chat_creds(request)
+    role, token, proof, proof2 = await _chat_creds(request)
     return JSONResponse(
-        {"ok": True, "role": role, "token": token, "proof": proof},
+        {"ok": True, "role": role, "token": token,
+         "proof": proof, "proof2": proof2},
+        headers=_NO_STORE,
+    )
+
+
+@router.post("/api/chat/introspect")
+async def chat_introspect(request: Request):
+    """Worker からの proof2 照会に答える（未認証公開）。
+
+    入力は {"proof_hash": sha256(proof2) の16進文字列}。ハッシュで
+    受けるので、照会経路やログから漏れても proof としては使えない
+    （Worker 側で再度ハッシュ化され一致しない）。答えるのは有効か
+    どうかと、発行時の世代・有効期限だけ。
+    世代の最終判定は Worker が KV の session_generation と照合して
+    行う。ここでも現在の世代が分かる場合は不一致を無効にする
+    （多層防御）。世代が取得できないときは無効にせず Worker 判定に
+    任せる（取得障害でチャットを止めないため）。
+    """
+    import core
+
+    if _introspect_rate_limited(core.client_ip_from(request)):
+        return JSONResponse(
+            {"ok": False, "error": "rate_limited"},
+            status_code=429,
+            headers={**_NO_STORE, "Retry-After": str(_INTROSPECT_RATE_WINDOW)},
+        )
+    try:
+        if int(request.headers.get("content-length") or 0) > _INTROSPECT_BODY_LIMIT:
+            return JSONResponse({"ok": False}, headers=_NO_STORE)
+    except ValueError:
+        pass
+    try:
+        raw_body = await request.body()
+    except Exception:
+        raw_body = b""
+    if len(raw_body) > _INTROSPECT_BODY_LIMIT:
+        return JSONResponse({"ok": False}, headers=_NO_STORE)
+    try:
+        import json as _json
+
+        data = _json.loads(raw_body) if raw_body else None
+    except Exception:
+        data = None
+    proof_hash = data.get("proof_hash") if isinstance(data, dict) else None
+    if not isinstance(proof_hash, str) or not _PROOF_HASH_RE.match(proof_hash):
+        return JSONResponse({"ok": False}, headers=_NO_STORE)
+    entry = _PROOF2_TOKENS.get(proof_hash.lower())
+    now = time.time()
+    if entry is None or entry[0] <= now:
+        if entry is not None:
+            _PROOF2_TOKENS.pop(proof_hash.lower(), None)
+        return JSONResponse({"ok": False}, headers=_NO_STORE)
+    exp, generation = entry
+    try:
+        current = await core.get_session_generation()
+    except Exception:
+        current = None
+    if current is not None and current != generation:
+        return JSONResponse({"ok": False}, headers=_NO_STORE)
+    return JSONResponse(
+        {"ok": True, "generation": generation, "exp": int(exp)},
         headers=_NO_STORE,
     )
 
@@ -138,12 +259,14 @@ def _relay_failed() -> JSONResponse:
 @router.get("/api/chat/relay")
 async def chat_relay_list(request: Request):
     """直接通信が届かない環境向けの取得中継（差分だけ運ぶ）。"""
-    _role, token, proof = await _chat_creds(request)
+    _role, token, proof, proof2 = await _chat_creds(request)
     params = {}
     if token:
         params["token"] = token
-    if proof:
-        params["proof"] = proof
+    # proof パラメータには proof2 を優先して入れる（Worker が形式で
+    # 判別する）。proof2 が無いときだけ旧 proof を渡す。
+    if proof2 or proof:
+        params["proof"] = proof2 or proof
     after = request.query_params.get("after", "")
     if after and _AFTER_RE.match(after):
         params["after"] = after
@@ -191,12 +314,13 @@ async def chat_relay_post(request: Request):
         return JSONResponse(
             {"ok": False, "error": "invalid_request"},
             status_code=400, headers=_NO_STORE)
-    _role, token, proof = await _chat_creds(request)
+    _role, token, proof, proof2 = await _chat_creds(request)
     body = {
         "name": data.get("name") if isinstance(data.get("name"), str) else "",
         "text": data.get("text") if isinstance(data.get("text"), str) else "",
         "token": token,
-        "proof": proof,
+        # GET 中継と同じく proof 欄に proof2 を優先して入れる。
+        "proof": proof2 or proof,
     }
     try:
         status, result = await _relay_worker("POST", {}, body)

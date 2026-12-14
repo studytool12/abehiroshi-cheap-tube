@@ -1584,6 +1584,16 @@ const CHAT_MAX_NAME_LENGTH = 20;
 const CHAT_KEEP_MESSAGES = 200;
 const CHAT_RATE_INTERVAL_SECONDS = 3;
 const CHAT_MESSAGES_KEY = "chat:messages";
+// proof2（Render 発行のランダム短寿命トークン "chat2." + 43文字）の
+// introspect 結果キャッシュ。isolate 内メモリのみで、キーは
+// sha256(proof2)、値は { exp（UNIX秒）, generation }。
+// generation が null のエントリは無効応答の短時間キャッシュ
+// （不正トークンの連打で Render への照会を増やさないため）。
+// 世代チェックはキャッシュ済みでも毎回行うので、owner の一括
+// ログアウト（世代上げ）で即時失効する。
+const CHAT_PROOF2_CACHE_MAX = 5000;
+const CHAT_PROOF2_NEGATIVE_CACHE_SECONDS = 60;
+const chatProof2Cache = new Map();
 
 /** チャット用の CORS ヘッダー（ブラウザから直接読み書きするため GET も許可）。 */
 function chatCorsHeaders() {
@@ -1607,16 +1617,69 @@ function chatJsonResponse(obj, status = 200) {
 }
 
 /**
+ * proof2（"chat2." 形式）を照合する。有効で世代も一致すれば "free"。
+ * sha256(proof2) をキーに isolate 内キャッシュを見て、無ければ
+ * Render の POST /api/chat/introspect へ { proof_hash } を照会する。
+ * ハッシュを送る形なので、照会経路やログから漏れても proof としては
+ * 使えない。世代はキャッシュ済みでも毎回 KV の現在世代と照合する。
+ */
+async function chatProof2Role(proof, gen) {
+  // Render の発行形式は "chat2." + token_urlsafe(32)（43文字）だけ。
+  if (!/^chat2\.[A-Za-z0-9_-]{43}$/.test(proof)) return null;
+  const hash = await sha256Hex(proof);
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  let entry = chatProof2Cache.get(hash);
+  if (entry && entry.exp <= nowSeconds) {
+    chatProof2Cache.delete(hash);
+    entry = undefined;
+  }
+  if (!entry) {
+    entry = { exp: nowSeconds + CHAT_PROOF2_NEGATIVE_CACHE_SECONDS, generation: null };
+    try {
+      const resp = await fetch(`${RENDER_ORIGIN}/api/chat/introspect`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proof_hash: hash }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (resp.ok) {
+        const data = await resp.json().catch(() => null);
+        if (data && data.ok === true
+            && Number.isInteger(data.generation) && data.generation >= 0
+            && Number.isFinite(data.exp) && data.exp > nowSeconds) {
+          entry = { exp: data.exp, generation: data.generation };
+        }
+      }
+    } catch (_e) {
+      // Render に届かないときは無効扱い（401）。フロントが bootstrap を
+      // 取り直して新しい proof2 で再試行する。無効応答として短時間
+      // キャッシュし、障害時に照会を連打しない。
+    }
+    if (chatProof2Cache.size >= CHAT_PROOF2_CACHE_MAX) {
+      for (const [key, value] of chatProof2Cache) {
+        if (value.exp <= nowSeconds) chatProof2Cache.delete(key);
+      }
+      while (chatProof2Cache.size >= CHAT_PROOF2_CACHE_MAX) {
+        chatProof2Cache.delete(chatProof2Cache.keys().next().value);
+      }
+    }
+    chatProof2Cache.set(hash, entry);
+  }
+  if (entry.generation === null || entry.generation !== gen) return null;
+  return "free";
+}
+
+/**
  * チャットの認証を行う。戻り値は role（"owner" / "vip" / "free"）か null。
  * - token があれば既存の VIP／owner トークンとして KV で照合する。
- * - token が無ければ proof を見る。proof はアプリ（Render）の
- *   /api/chat/bootstrap が、ログイン済みブラウザにだけ返す
- *   sha256("chatproof:" + セッション Cookie 値) の16進文字列。
- *   Cookie 値は公開の静的マーカー＋世代番号で、ここでは KV の現在の
- *   世代番号をつけた値からだけ照合する（世代なしのマーカー単体は
- *   誰でも proof を計算できるため受理しない。owner の一括ログアウトで
- *   世代が上がると、古い proof は自動的に無効になる）。
- *   これはサイト本体のログイン判定と同等の強さで、新しい認証は作らない。
+ * - token が無ければ proof を見る。proof 欄にはアプリ（Render）の
+ *   /api/chat/bootstrap がログイン済みブラウザにだけ返す資格が入る。
+ *   "chat2." 形式は proof2（ランダム短寿命トークン）で、上の
+ *   chatProof2Role が introspect で照合する。
+ * - 旧 proof（sha256("chatproof:choco_session_ok:<世代>")）は世代が
+ *   小さい整数で推測可能なため移行中。第1段階では移行互換として
+ *   従来通り受理し、第2段階（本番確認後、遅くとも 2026-12-21
+ *   週1チェックまで）でこの受理を削除する。
  */
 async function chatAuthRole(env, creds) {
   if (creds && typeof creds.token === "string" && creds.token) {
@@ -1640,7 +1703,8 @@ async function chatAuthRole(env, creds) {
     // バッジは下がるが、チャット自体が 401 で使えなくはならない。
   }
   const proof = creds && typeof creds.proof === "string" ? creds.proof : "";
-  if (!proof) return null;
+  // 正規の形式（proof2=49文字／旧proof=64文字）より長いものは見ない。
+  if (!proof || proof.length > 128) return null;
   let gen = 0;
   try {
     const raw = await env.ABE_CONFIG.get("session_generation");
@@ -1649,8 +1713,10 @@ async function chatAuthRole(env, creds) {
   } catch (_e) {
     gen = 0;
   }
-  // 照合候補は「世代つき」の値だけにする。世代なしの公開マーカー
-  // （RENDER_AUTH_COOKIE_VALUE そのもの）は、公開情報から誰でも
+  if (proof.startsWith("chat2.")) return chatProof2Role(proof, gen);
+  // 旧 proof（第1段階の移行互換）。照合候補は「世代つき」の値だけに
+  // する。世代なしの公開マーカー（RENDER_AUTH_COOKIE_VALUE そのもの）
+  // は、公開情報から誰でも
   // proof を計算できてしまうため受理しない。アプリ側のログインも
   // Cookie 値を必ず「マーカー:世代」で発行するので、正規の free
   // ユーザーが締め出されることはない。

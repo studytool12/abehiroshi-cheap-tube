@@ -10,6 +10,9 @@
  * - 名前の改行・制御文字除去と20文字切り捨て（絵文字を割らない）
  * - 本文500文字は可・501文字は400、制御文字除去
  * - 連投制限（同一IP 3秒未満は429）と KV TTL が60秒以上
+ * - proof2（chat2.トークン）の introspect 照合：有効なら free 投稿・取得可、
+ *   無効応答は401、結果はキャッシュされ、世代が上がるとキャッシュ済みでも401
+ * - 旧 proof は第1段階では移行互換として受理する
  */
 import worker from "../cloudflare-worker/src/index.js";
 
@@ -182,6 +185,77 @@ const nextIp = () => `203.0.113.${ipSeq++}`;
   check("after=未来idでも新規投稿が取れる",
     after.status === 200 && after.data.messages.length === 1
     && after.data.messages[0].text === "new");
+}
+
+// proof2（chat2.トークン）の introspect 照合（fetch スタブ）
+{
+  const realFetch = globalThis.fetch;
+  const introspectCalls = [];
+  // ハッシュごとに introspect 応答を切り替えるスタブ。
+  const validHash = await sha256Hex("chat2." + "A".repeat(43));
+  const expiredHash = await sha256Hex("chat2." + "C".repeat(43));
+  globalThis.fetch = async (url, init) => {
+    introspectCalls.push({ url: String(url), init });
+    const body = JSON.parse(init.body);
+    if (body.proof_hash === validHash) {
+      return Response.json({
+        ok: true, generation: 0,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      });
+    }
+    if (body.proof_hash === expiredHash) {
+      return Response.json({
+        ok: true, generation: 0,
+        exp: Math.floor(Date.now() / 1000) - 10,
+      });
+    }
+    return Response.json({ ok: false });
+  };
+  try {
+    const proof2 = "chat2." + "A".repeat(43);
+    const post = await call(env, "POST", "/api/chat",
+      { name: "p2", text: "via proof2", proof: proof2 }, nextIp());
+    check("chat2.トークンでfree投稿できる",
+      post.status === 200 && post.data.message.role === "free");
+    const list = await call(env, "GET", `/api/chat?proof=${proof2}`);
+    check("chat2.トークンで取得できる",
+      list.status === 200 && list.data.role === "free");
+    check("introspectはハッシュだけをRenderへ送り結果をキャッシュする",
+      introspectCalls.length === 1
+      && introspectCalls[0].url.endsWith("/api/chat/introspect")
+      && introspectCalls[0].init.method === "POST"
+      && JSON.parse(introspectCalls[0].init.body).proof_hash === validHash);
+
+    // introspect 無効応答なら 401
+    const invalid = await call(env, "GET",
+      `/api/chat?proof=${"chat2." + "B".repeat(43)}`);
+    check("introspect無効応答は401", invalid.status === 401);
+    // 期限切れ exp の応答も 401
+    const expired = await call(env, "GET",
+      `/api/chat?proof=${"chat2." + "C".repeat(43)}`);
+    check("introspect期限切れ応答は401", expired.status === 401);
+    // 形式不正な chat2. は照会せず 401
+    const callsBefore = introspectCalls.length;
+    const malformed = await call(env, "GET", "/api/chat?proof=chat2.short");
+    check("形式不正なchat2.は照会せず401",
+      malformed.status === 401 && introspectCalls.length === callsBefore);
+
+    // 旧 proof は第1段階では移行互換として受理する
+    const legacy = await call(env, "GET", `/api/chat?proof=${proof}`);
+    check("旧proofも第1段階では受理（移行互換）", legacy.status === 200);
+
+    // 世代が上がると、キャッシュ済み proof2 でも 401（再照会もしない）
+    await env.ABE_CONFIG.put("session_generation", "1");
+    const bumped = await call(env, "GET", `/api/chat?proof=${proof2}`);
+    check("世代が上がるとキャッシュ済みでも401",
+      bumped.status === 401 && introspectCalls.length === callsBefore);
+    const bumpedPost = await call(env, "POST", "/api/chat",
+      { name: "p2", text: "after bump", proof: proof2 }, nextIp());
+    check("世代上げ後はproof2投稿も401", bumpedPost.status === 401);
+    env.ABE_CONFIG.map.delete("session_generation");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 }
 
 console.log(`\n${passed} passed, ${failed} failed`);
