@@ -3284,12 +3284,14 @@ const YT_PLAYER_HOSTS = [
 ];
 
 // v1.24 自作APIの高速化：プレイヤー取得と検索結果を KV（ABE_CACHE）にキャッシュする。
-// ストリームURLの有効期限は約6時間なので、プレイヤーは新鮮さ2時間・保存6時間。
+// ストリームURLの有効期限は約6時間なので、プレイヤーは保存6時間。
+// 新鮮さは v1.89 で2時間→3時間に延ばした（URL期限まで3時間の余裕が
+// あり、未キャッシュ取得の bot 判定失敗に当たる頻度を下げるため）。
 // 検索結果の保存期間は2時間（新鮮とみなす時間は v1.30 から owner の設定
 // site_config.ttl.search_hours、既定1時間。保存期間は新鮮さの2倍以上になる）。
 // 同じ動画・同じ検索語の2回目以降は YouTube へ行かず即返す。1回あたりの
 // タイムアウトは 8秒→5秒に短縮し、遅いホストを早く見切る。
-const YT_PLAYER_FRESH_SECONDS = 2 * 60 * 60;
+const YT_PLAYER_FRESH_SECONDS = 3 * 60 * 60;
 const YT_PLAYER_STORE_SECONDS = 6 * 60 * 60;
 const YT_SEARCH_STORE_SECONDS = 2 * 60 * 60;
 const YT_UPSTREAM_TIMEOUT_MS = 5000;
@@ -3303,13 +3305,13 @@ const YT_UPSTREAM_TIMEOUT_MS = 5000;
  * 再試行の最悪時間は 5秒+3秒=8秒で、アプリ側のタイムアウト
  * （player 12秒・検索 15秒）には収まる。2回目は短めに切る。
  */
-async function raceYtHosts(hosts, body, validate, timeoutMs, plan) {
+async function raceYtHosts(hosts, body, validate, timeoutMs, plan, clientHeaders) {
   const runRace = (timeoutOverride) =>
     Promise.any(
       hosts.map((host) =>
         fetch(`${host}?key=${YT_SEARCH_KEY}`, {
           method: "POST",
-          headers: {
+          headers: clientHeaders || {
             "Content-Type": "application/json",
             "User-Agent": YT_SEARCH_UA,
             "X-YouTube-Client-Name": "3",
@@ -3425,13 +3427,17 @@ async function handleYtPlayer(request, env, videoId, ctx) {
   } catch (_e) {
     envelope = null;
   }
-  if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < YT_PLAYER_FRESH_SECONDS) {
+  // v1.89：IOS フォールバックで取れた応答は鮮度を短く保存する
+  // （形式の種類が ANDROID より少ないため、ANDROID が復旧したら
+  // 早めに取り直す）。envelope.freshSeconds があればそれを使う。
+  const freshSeconds = (envelope && envelope.freshSeconds) || YT_PLAYER_FRESH_SECONDS;
+  if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < freshSeconds) {
     envelope.data._cache = "HIT";
     if (ctx && Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "player", "hit"));
     return jsonResponse(envelope.data, 200, { "X-Cache": "HIT", "Cache-Control": "public, max-age=300, s-maxage=3600", ...workerMsHeaders(t0) });
   }
 
-  const body = {
+  const androidBody = {
     context: {
       client: {
         clientName: "ANDROID",
@@ -3445,42 +3451,96 @@ async function handleYtPlayer(request, env, videoId, ctx) {
     contentCheckOk: true,
     racyCheckOk: true,
   };
-  // 安定化：両ホスト失敗時は再試行する（raceYtHosts 内）。
-  // v1.46 リトライ強化：未キャッシュ取得では YouTube 側の bot 判定の
-  // 揺れで no_streaming_data の 502 が間欠的に発生し、時間を置いた
-  // 再試行で成功する実績がある（2026-12-11 実測）。player 専用に
-  // 3ラウンド（4秒 → 1.5秒待ち → 3秒 → 3秒待ち → 3秒、最悪約14.5秒）
-  // まで直列で粘る。アプリ側のタイムアウトは 16秒に合わせてある。
+  // v1.89 Innertube安定化：未キャッシュ取得は Cloudflare 出口 IP の
+  // bot 判定の揺れで no_streaming_data が間欠的に返る（2026-12-14
+  // 実測：未キャッシュ3本中2本が502、同じ動画は別経路では取得可）。
+  // 同じ ANDROID クライアントの再試行だけでは抜けられないことが
+  // あるため、ANDROID で取れなければ IOS クライアントでも試す
+  // （IOS は形式の種類が少し少ないが URL 入りで返る。見れることが
+  // 最優先）。あわせて成功判定を「URL入りの形式かマニフェストが
+  // あること」まで厳しくし、劣化応答を成功としてキャッシュしない。
+  // 最悪時間は ANDROID 3.5+1.2+2.5秒、IOS 0.8+2.5+1.5+2.5秒で
+  // 合計約14.5秒（従来の3ラウンドと同じ上限、アプリ側16秒以内）。
   // v1.59 (n2): 存在しない動画は 502 ではなく 404 を返す。YouTube は
   // 存在しない動画に playabilityStatus=ERROR かつ videoDetails 空
   // （タイトルなし）を返す。LOGIN_REQUIRED / UNPLAYABLE は実在する
   // 動画なので 404 にしない（あくまで ERROR＋タイトルなしのときだけ）。
   let notFoundSeen = false;
-  const { data, retried, error: lastError } = await raceYtHosts(YT_PLAYER_HOSTS, body, (d) => {
-    if (!d || !d.streamingData) {
-      const ps = (d && d.playabilityStatus) || {};
-      const title = ((d && d.videoDetails) || {}).title || "";
-      if (ps.status === "ERROR" && !title) {
-        notFoundSeen = true;
-        const e = new Error("fatal_not_found");
-        e.fatalNotFound = true;
-        throw e;
-      }
-      throw new Error("no_streaming_data");
+  const validatePlayer = (d) => {
+    const sd = (d && d.streamingData) || {};
+    const fmts = [...(sd.formats || []), ...(sd.adaptiveFormats || [])];
+    if (fmts.some((f) => f && f.url) || sd.hlsManifestUrl) return;
+    const ps = (d && d.playabilityStatus) || {};
+    const title = ((d && d.videoDetails) || {}).title || "";
+    if (ps.status === "ERROR" && !title) {
+      notFoundSeen = true;
+      const e = new Error("fatal_not_found");
+      e.fatalNotFound = true;
+      throw e;
     }
-  }, undefined, [
-    { timeout: 4000, wait: 0 },
-    { timeout: 3000, wait: 1500 },
-    { timeout: 3000, wait: 3000 },
+    throw new Error(sd.formats || sd.adaptiveFormats ? "no_stream_url" : "no_streaming_data");
+  };
+  let attempt = await raceYtHosts(YT_PLAYER_HOSTS, androidBody, validatePlayer, undefined, [
+    { timeout: 3500, wait: 0 },
+    { timeout: 2500, wait: 1200 },
   ]);
+  let source = "self-worker";
+  let retried = attempt.retried;
+  if (!attempt.data && !notFoundSeen) {
+    const iosBody = {
+      context: {
+        client: {
+          clientName: "IOS",
+          clientVersion: "20.10.4",
+          deviceModel: "iPhone16,2",
+          hl: "ja",
+          gl: "JP",
+        },
+      },
+      videoId,
+      contentCheckOk: true,
+      racyCheckOk: true,
+    };
+    const iosAttempt = await raceYtHosts(YT_PLAYER_HOSTS, iosBody, validatePlayer, undefined, [
+      { timeout: 2500, wait: 800 },
+      { timeout: 2500, wait: 1500 },
+    ], {
+      "Content-Type": "application/json",
+      "User-Agent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      "X-YouTube-Client-Name": "5",
+      "X-YouTube-Client-Version": "20.10.4",
+    });
+    if (iosAttempt.data) {
+      attempt = iosAttempt;
+      source = "self-worker-ios";
+      retried = true;
+    }
+  }
+  const { data, error: lastError } = attempt;
   if (!data) {
     if (notFoundSeen) {
       return jsonResponse({ ok: false, error: "not_found" }, 404, workerMsHeaders(t0));
     }
+    // v1.89：再取得に失敗しても、KV に残っている前回の応答の
+    // ストリームURLがまだ有効ならそれを返す（stale-on-error）。
+    // 新鮮さ（3時間）を過ぎただけの応答を捨てて502にするより、
+    // URL期限（約6時間）内は再生できる方が安定する。劣化応答が
+    // 旧判定でキャッシュされていた場合に備え、URLの有無も確かめる。
+    if (envelope && envelope.data) {
+      const age = nowSeconds - (envelope.cachedAt || 0);
+      const sd = envelope.data.streamingData || {};
+      const fmts = [...(sd.formats || []), ...(sd.adaptiveFormats || [])];
+      const usable = fmts.some((f) => f && f.url) || sd.hlsManifestUrl;
+      const urlLife = (sd.expiresInSeconds || YT_PLAYER_STORE_SECONDS) - 600;
+      if (usable && age < Math.min(YT_PLAYER_STORE_SECONDS, urlLife)) {
+        envelope.data._cache = "STALE";
+        return jsonResponse(envelope.data, 200, { "X-Cache": "STALE", "Cache-Control": "public, max-age=60, s-maxage=300", ...workerMsHeaders(t0) });
+      }
+    }
     return jsonResponse({ ok: false, error: "upstream_failed", detail: lastError }, 502, workerMsHeaders(t0));
   }
   const slim = trimPlayerData(data);
-  slim._source = "self-worker";
+  slim._source = source;
   slim._cache = "MISS";
   if (ctx && Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "player", "miss"));
   // v1.24：取得した結果を KV に保存する。保存を await せず裏側に回し、
@@ -3494,7 +3554,12 @@ async function handleYtPlayer(request, env, videoId, ctx) {
       ctx.waitUntil(
         env.ABE_CACHE.put(
           cacheKey,
-          JSON.stringify({ data: slim, cachedAt: nowSeconds }),
+          JSON.stringify({
+            data: slim,
+            cachedAt: nowSeconds,
+            // v1.89：IOS 経由は鮮度30分（ANDROID 復旧後に取り直す）。
+            ...(source === "self-worker-ios" ? { freshSeconds: 30 * 60 } : {}),
+          }),
           { expirationTtl: YT_PLAYER_STORE_SECONDS },
         ).catch(() => {}),
       );
