@@ -527,6 +527,19 @@ async def api_owner_meta_stats(request: Request):
             "emergency": bool(settings.get("emergency")),
             "bandwidth_mode": settings.get("bandwidth_mode"),
         },
+        # v1.85: 休眠設計（Orange Pi移行準備）の有効化状態と、旧形式Cookie
+        # 移行期限までの残りを owner 診断で確認できるようにする。
+        # 出すのは設定の有無（真偽）と期限だけで、値そのものは出さない。
+        "dormant": {
+            "gateway_configured": bool((os.environ.get("PROXY_TARGET_URL") or "").strip()),
+            "storage_configured": bool((os.environ.get("STORAGE_DIR") or "").strip()),
+            "web_proxy_configured": bool((os.environ.get("WEB_PROXY_SERVICE_URL") or "").strip())
+            and bool((os.environ.get("WEB_PROXY_TOKEN_SECRET") or "").strip()),
+        },
+        "legacy_cookie": {
+            "until_epoch": core._legacy_cookie_until(),
+            "days_left": max(0, int((core._legacy_cookie_until() - time.time()) // 86400)),
+        },
     }
 
 
