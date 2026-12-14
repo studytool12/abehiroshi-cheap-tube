@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.98"
+APP_VERSION = "1.99"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1189,6 +1189,50 @@ async def _try_instance(base: str, invidious_path: str) -> dict:
             raise
 
 
+# v1.99 安定化: インスタンス健全性記録と自動回避。
+# 従来は失敗したインスタンスの記録が無く、直列フェイルオーバーが
+# 毎回一覧の先頭から死んだインスタンスを踏み直していた（1件あたり
+# 最大8秒級の待ちが検索・動画情報・チャンネルのたびに再発する）。
+# 失敗したインスタンスは一定時間だけ後回しにし、成功したら即復帰
+# させる。全件が回避中でも試行自体は止めない（回避期限の早い順に
+# 並べ替えるだけ）ので、候補が1件しか無い経路も壊れない。
+_INSTANCE_HEALTH: dict = {}
+_INSTANCE_COOLDOWN_BASE = 60.0
+_INSTANCE_COOLDOWN_MAX = 600.0
+
+
+def _instance_record_failure(base: str, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    entry = _INSTANCE_HEALTH.get(base) or {"fails": 0, "until": 0.0}
+    entry["fails"] = int(entry.get("fails") or 0) + 1
+    cooldown = min(
+        _INSTANCE_COOLDOWN_BASE * (2 ** (entry["fails"] - 1)),
+        _INSTANCE_COOLDOWN_MAX,
+    )
+    entry["until"] = now + cooldown
+    _INSTANCE_HEALTH[base] = entry
+    if len(_INSTANCE_HEALTH) > 500:
+        for k in [k for k, v in _INSTANCE_HEALTH.items() if v.get("until", 0) <= now]:
+            _INSTANCE_HEALTH.pop(k, None)
+
+
+def _instance_record_success(base: str) -> None:
+    _INSTANCE_HEALTH.pop(base, None)
+
+
+def _order_instances_by_health(instances: list, now: float | None = None) -> list:
+    now = time.time() if now is None else now
+    healthy, cooling = [], []
+    for base in instances:
+        entry = _INSTANCE_HEALTH.get(base)
+        if entry and entry.get("until", 0) > now:
+            cooling.append(base)
+        else:
+            healthy.append(base)
+    cooling.sort(key=lambda b: _INSTANCE_HEALTH[b].get("until", 0))
+    return healthy + cooling
+
+
 def _has_valid_videos(data) -> bool:
     """Return True if response contains at least one non-parse-error video item."""
     items = data if isinstance(data, list) else data.get("videos", [])
@@ -1459,13 +1503,17 @@ async def proxy_parallel(
         errors = []
         winner = None
         fallback = None
-        for base in instances:
+        # v1.99: 直近で失敗したインスタンスは後回しにする（全件回避中
+        # でも期限の早い順に試すので、試行自体は止まらない）。
+        for base in _order_instances_by_health(instances):
             try:
                 result = await _try_instance(base, invidious_path)
             except Exception as exc:
+                _instance_record_failure(base)
                 msg = str(exc) or type(exc).__name__
                 errors.append(f"{base}:{msg}")
                 continue
+            _instance_record_success(base)
             if prefer_valid_videos:
                 if _has_valid_videos(result["data"]):
                     winner = result
