@@ -1438,11 +1438,16 @@ def _self_innertube_disabled() -> bool:
 
 
 def _self_cache_put(cache_key: str, out: dict) -> None:
-    """自前 Innertube の結果キャッシュへ保存する（上限超過時は最古を削除）。"""
-    if len(_SELF_CACHE) >= _SELF_CACHE_MAX:
+    """自前 Innertube の結果キャッシュへ保存する（上限超過時は最古を削除）。
+
+    v2.08: 劣化結果（360p のみ・音声なし等）は短 TTL でだけ保持し、
+    成功キャッシュ（30分）に固定しない。エントリは (保存時刻, 結果, TTL)。
+    """
+    if len(_SELF_CACHE) >= _SELF_CACHE_MAX and cache_key not in _SELF_CACHE:
         _oldest = min(_SELF_CACHE, key=lambda k: _SELF_CACHE[k][0])
         _SELF_CACHE.pop(_oldest, None)
-    _SELF_CACHE[cache_key] = (time.time(), out)
+    ttl = _DEGRADED_TTL if _is_degraded_stream(out) else _SELF_TTL
+    _SELF_CACHE[cache_key] = (time.time(), out, ttl)
 
 
 def _has_stream_url(out: dict | None) -> bool:
@@ -1457,6 +1462,117 @@ def _has_stream_url(out: dict | None) -> bool:
         return False
     formats = (out.get("formatStreams") or []) + (out.get("adaptiveFormats") or [])
     return any((f or {}).get("url") for f in formats)
+
+
+# ── 劣化応答判定＋形式マージ（v2.08） ─────────────────────────────────────
+# 形式が返っても中身が薄い応答がある：itag 18（360p統合）だけ、360p以下の
+# 統合形式だけで adaptive（分離）形式が無い、映像だけで音声形式が無い等。
+# 従来は「URL 入りの形式が1本でもあれば成功」でチェーンが止まり、他経路
+# なら高画質・音声付きが取れたはずの動画が 360p 固定や無音になっていた。
+# v2.08 では劣化応答を即確定せず次の経路も試し、形式を統合（マージ）して
+# 返す。統合で劣化が解消すれば通常成功、全経路が劣化／失敗なら最良の
+# 劣化結果を最後の砦として返す（見れないより 360p）。
+# 判定はレベル制限（_limit_formats_for_role、応答時に適用）より前の
+# 生結果に対して行うため、一般 144p 等の意図的な制限を劣化扱いして
+# 余計な経路試行をすることはない。劣化結果のキャッシュは薄い
+# videoinfo（_VIDEOINFO_THIN_TTL）と同じ短 TTL にし、成功キャッシュに
+# 長時間固定しない。単一経路指定（SVIP の単一選択）時は他経路へ逃げない
+# 既存仕様を維持する（劣化でもその経路の結果をそのまま返す）。
+_DEGRADED_TTL = 60  # 劣化結果の短 TTL（薄い videoinfo と同じ）
+
+
+def _fmt_is_audio(fmt: dict) -> bool:
+    """adaptive 形式が音声のみか。type 優先、無ければ encoding で見る。"""
+    if not isinstance(fmt, dict):
+        return False
+    t = (fmt.get("type") or "").lower()
+    if t.startswith("audio/"):
+        return True
+    if t.startswith("video/"):
+        return False
+    return (fmt.get("encoding") or "").lower() in ("aac", "opus", "mp4a")
+
+
+def _fmt_is_video(fmt: dict) -> bool:
+    """adaptive 形式が映像のみか。type 優先、無ければ高さの有無で見る。"""
+    if not isinstance(fmt, dict):
+        return False
+    t = (fmt.get("type") or "").lower()
+    if t.startswith("video/"):
+        return True
+    if t.startswith("audio/"):
+        return False
+    return not _fmt_is_audio(fmt) and _fmt_height(fmt) > 0
+
+
+def _stream_degraded_reason(out: dict | None) -> str | None:
+    """取得結果が「劣化」（再生はできるが画質・音声が不足）なら理由を返す。
+
+    劣化でない（通常成功）・空（失敗として別扱い）・ライブ（マニフェスト
+    内で画質が変わる）なら None。高さが判定できない統合形式は低画質と
+    断定できないため劣化扱いしない（誤判定で経路を余計に叩かない）。
+    """
+    if not out or not isinstance(out, dict) or out.get("isLive"):
+        return None
+    fs = [f for f in (out.get("formatStreams") or [])
+          if isinstance(f, dict) and f.get("url")]
+    af = [f for f in (out.get("adaptiveFormats") or [])
+          if isinstance(f, dict) and f.get("url")]
+    if not fs and not af:
+        return None  # 空は失敗。劣化として保持しない
+    if any(_is_hls_format(f) for f in fs + af):
+        return None  # ライブ／HLS はラダー内蔵のため劣化扱いしない
+    has_audio = bool(fs) or any(_fmt_is_audio(f) for f in af)
+    has_video = bool(fs) or any(_fmt_is_video(f) for f in af)
+    if not has_audio:
+        return "no_audio"  # 映像のみで音が出ない
+    if not has_video:
+        return "no_video"  # 音声のみで映像が無い
+    if all(str(f.get("itag") or "") == "18" for f in fs + af):
+        return "itag18_only"  # 360p 統合だけ
+    if fs and not af:
+        heights = [_fmt_height(f) for f in fs]
+        if all(h > 0 for h in heights) and max(heights) <= 360:
+            return "low_quality_muxed_only"  # 360p 以下統合のみ・adaptive 無し
+    return None
+
+
+def _is_degraded_stream(out: dict | None) -> bool:
+    return _stream_degraded_reason(out) is not None
+
+
+def _merge_stream_results(base: dict, extra: dict) -> dict:
+    """2経路の形式一覧を統合する（v2.08 形式マージ）。
+
+    base を土台に、extra の URL 入り形式のうち重複（同じ URL、または
+    同じ itag＋URL）でないものを追加する。応答形式（formatStreams /
+    adaptiveFormats の dict 形）は変えず、title は欠けていれば補う。
+    _source は base のまま（フロントの取得元失敗記憶のキーと揃える）。
+    """
+    merged = copy.deepcopy(base)
+    for key in ("formatStreams", "adaptiveFormats"):
+        existing = [f for f in (merged.get(key) or []) if isinstance(f, dict)]
+        seen_urls = {f.get("url") for f in existing if f.get("url")}
+        seen_pairs = {(str(f.get("itag") or ""), f.get("url"))
+                      for f in existing if f.get("url")}
+        for f in (extra.get(key) or []):
+            if not isinstance(f, dict) or not f.get("url"):
+                continue
+            pair = (str(f.get("itag") or ""), f.get("url"))
+            if f.get("url") in seen_urls or pair in seen_pairs:
+                continue
+            existing.append(copy.deepcopy(f))
+            seen_urls.add(f.get("url"))
+            seen_pairs.add(pair)
+        merged[key] = existing
+    if not merged.get("title") and extra.get("title"):
+        merged["title"] = extra["title"]
+    sources = list(merged.get("_merged_sources") or [merged.get("_source")])
+    extra_source = extra.get("_source")
+    if extra_source and extra_source not in sources:
+        sources.append(extra_source)
+    merged["_merged_sources"] = sources
+    return merged
 
 
 def _manifest_entry(sd: dict) -> dict | None:
@@ -1724,8 +1840,10 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     now = time.time()
     cache_key = video_id if route == "auto" else f"{video_id}|{route}"
     hit = _SELF_CACHE.get(cache_key)
-    if hit and now - hit[0] < _SELF_TTL:
+    if hit and now - hit[0] < (hit[2] if len(hit) > 2 else _SELF_TTL):
         return hit[1]
+    # 単一経路指定時は劣化応答でも他経路へ逃げない（SVIP の単一選択仕様）。
+    # 劣化の短 TTL キャッシュだけが効き、期限切れ後に取り直す。
     if route == "cloudflare":
         return await _fetch_via_worker(video_id, cache_key, deadline)
     if route == "gas":
@@ -1751,12 +1869,31 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     if not active:
         active = [min(routes,
                       key=lambda r: _ROUTE_HEALTH.get(r[0], {}).get("until", 0))]
+    # v2.08: 劣化応答（itag 18 のみ・360p 以下統合のみ・音声なし等）は
+    # 即確定せず次の経路も試し、形式をマージする。全体デッドライン
+    # （既定45秒）は従来通りで、劣化で次を試す場合も予算内に収める
+    # （各経路のタイムアウトは残り予算で頭打ち）。全経路が劣化／失敗
+    # なら、統合済みの最良の劣化結果を最後の砦として返す。
+    best = None
     for _name, fn in active:
         if deadline is not None and deadline - time.monotonic() <= 0.2:
             break
         out = await fn(video_id, cache_key, deadline)
-        if out:
-            return out
+        if not out or not _has_stream_url(out):
+            continue
+        if best is None:
+            if not _is_degraded_stream(out):
+                return out
+            best = out
+            continue
+        best = _merge_stream_results(best, out)
+        if not _is_degraded_stream(best):
+            _self_cache_put(cache_key, best)
+            return best
+    if best is not None:
+        # 劣化のまま確定。短 TTL でだけキャッシュし、次回取り直せるようにする。
+        _self_cache_put(cache_key, best)
+        return best
     return None
 
 
@@ -2026,30 +2163,53 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto", f
     now = time.time()
     alt_key = video_id if route == "auto" else f"{video_id}|{route}"
     hit = _ALT_CACHE.get(alt_key)
-    if hit and now - hit[0] < _ALT_TTL:
+    # v2.08: 劣化結果のエントリは短 TTL（4要素目）でだけ保持する。
+    if hit and now - hit[0] < (hit[3] if len(hit) > 3 else _ALT_TTL):
         return JSONResponse(_limit_formats_for_role(hit[1], tier, emergency=await is_emergency()), headers={"X-Instance-Used": hit[2]})
+
+    def _alt_cache_put(out, label):
+        if len(_ALT_CACHE) >= _ALT_CACHE_MAX and alt_key not in _ALT_CACHE:
+            _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
+            _ALT_CACHE.pop(_oldest, None)
+        _ttl = _DEGRADED_TTL if _is_degraded_stream(out) else _ALT_TTL
+        _ALT_CACHE[alt_key] = (time.time(), out, label, _ttl)
+
     # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
     self_out = await _fetch_self_innertube(video_id, route=route, deadline=deadline)
+    _escaped_to_auto = False
     if not self_out and route != "auto":
         # v1.92 緊急修理: 単一経路（既定 cloudflare）が動画単位で
         # 失敗したら、再生不能で終わらせず auto チェーンへ逃がす。
         # 経路選択は「優先する経路」として扱い、失敗時のみ次へ進む。
+        # v2.08: 劣化応答（再生可能）では逃げない。単一選択の結果を返す。
         self_out = await _fetch_self_innertube(video_id, route="auto", deadline=deadline, exclude=route)
-    if self_out:
-        if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
-            _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
-            _ALT_CACHE.pop(_oldest, None)
+        _escaped_to_auto = True
+    if self_out and not _is_degraded_stream(self_out):
         _self_label = self_out.get("_source") or "innertube-self"
-        _ALT_CACHE[alt_key] = (now, self_out, _self_label)
+        _alt_cache_put(self_out, _self_label)
         return JSONResponse(_limit_formats_for_role(self_out, tier, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
-    # 1) Invidious（chocolatemoo53）を試す（インスタンスは内部で自動切替）
+    if self_out and route != "auto" and not _escaped_to_auto:
+        # 単一経路指定で劣化応答。SVIP の単一選択仕様として他経路へ
+        # 逃げず、そのまま返す（キャッシュは短 TTL）。
+        _self_label = self_out.get("_source") or "innertube-self"
+        _alt_cache_put(self_out, _self_label)
+        return JSONResponse(_limit_formats_for_role(self_out, tier, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
+    # 1) Invidious（chocolatemoo53）を試す（インスタンスは内部で自動切替）。
+    # v2.08: 自前チェーンが劣化応答のときもここまで進み、形式をマージ
+    # して画質・音声を補う。取れなければ劣化結果を最後の砦として返す。
     out, used = await _fetch_alt_invidious(video_id, deadline=deadline)
+    if out and self_out:
+        merged = _merge_stream_results(self_out, out)
+        _self_label = merged.get("_source") or "innertube-self"
+        _alt_cache_put(merged, _self_label)
+        return JSONResponse(_limit_formats_for_role(merged, tier, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
     if out:
-        if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
-            _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])
-            _ALT_CACHE.pop(_oldest, None)
-        _ALT_CACHE[alt_key] = (now, out, used)
+        _alt_cache_put(out, used)
         return JSONResponse(_limit_formats_for_role(out, tier, emergency=await is_emergency()), headers={"X-Instance-Used": used})
+    if self_out:
+        _self_label = self_out.get("_source") or "innertube-self"
+        _alt_cache_put(self_out, _self_label)
+        return JSONResponse(_limit_formats_for_role(self_out, tier, emergency=await is_emergency()), headers={"X-Instance-Used": _self_label})
     return JSONResponse({"error": "no alternative stream source available"}, status_code=502)
 
 
