@@ -3496,6 +3496,34 @@ function trimPlayerData(d) {
   };
 }
 
+
+// v1.98：visitorData の取得（KVに1時間キャッシュ）。失敗したら空文字を
+// 返し、呼び出し側は通常の502／STALE 経路に進む（劣化させない）。
+async function fetchYtVisitorData(env) {
+  const cached = await env.ABE_CACHE.get("yt_visitor_data").catch(() => null);
+  if (cached) return cached;
+  const resp = await fetch(`https://www.youtube.com/youtubei/v1/visitor_id?key=${YT_SEARCH_KEY}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "User-Agent": "Mozilla/5.0",
+      "X-YouTube-Client-Name": "1",
+      "X-YouTube-Client-Version": "2.20240726.00.00",
+    },
+    body: JSON.stringify({
+      context: { client: { clientName: "WEB", clientVersion: "2.20240726.00.00", hl: "ja", gl: "JP" } },
+    }),
+    signal: AbortSignal.timeout(1200),
+  });
+  if (!resp.ok) return "";
+  const d = await resp.json().catch(() => null);
+  const vd = (d && d.responseContext && d.responseContext.visitorData) || "";
+  if (vd) {
+    await env.ABE_CACHE.put("yt_visitor_data", vd, { expirationTtl: 3600 }).catch(() => {});
+  }
+  return vd;
+}
+
 async function handleYtPlayer(request, env, videoId, ctx) {
   const t0 = Date.now();
   const clientIp = getClientIp(request);
@@ -3577,7 +3605,7 @@ async function handleYtPlayer(request, env, videoId, ctx) {
     throw new Error(sd.formats || sd.adaptiveFormats ? "no_stream_url" : "no_streaming_data");
   };
   let attempt = await raceYtHosts(YT_PLAYER_HOSTS, androidBody, validatePlayer, undefined, [
-    { timeout: 3500, wait: 0 },
+    { timeout: 3000, wait: 0 },
     { timeout: 2500, wait: 1200 },
   ]);
   let source = "self-worker";
@@ -3598,8 +3626,8 @@ async function handleYtPlayer(request, env, videoId, ctx) {
       racyCheckOk: true,
     };
     const iosAttempt = await raceYtHosts(YT_PLAYER_HOSTS, iosBody, validatePlayer, undefined, [
-      { timeout: 2500, wait: 800 },
-      { timeout: 2500, wait: 1500 },
+      { timeout: 2000, wait: 500 },
+      { timeout: 2000, wait: 1000 },
     ], {
       "Content-Type": "application/json",
       "User-Agent": "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
@@ -3610,6 +3638,52 @@ async function handleYtPlayer(request, env, videoId, ctx) {
       attempt = iosAttempt;
       source = "self-worker-ios";
       retried = true;
+    }
+  }
+  // v1.98 Innertube安定化その2（項目86）：ANDROID・IOS とも取れない
+  // ときは visitorData を付けて ANDROID をもう1回だけ試す。出口IPの
+  // bot判定は「素性の分からない新規クライアント」に対して厳しく
+  // なることがあり、visitor_id で発行された識別子を付けると通る
+  // 場合がある（2026-12-14 実測：visitor_id 取得可、付与しても
+  // ANDROID 応答は通常通り URL 入り30形式）。第3クライアント
+  // （ANDROID_VR／WEB_EMBEDDED_PLAYER／TVHTML5系／MUSIC系）は
+  // 同日実測で全て LOGIN_REQUIRED／UNPLAYABLE／ERROR のため不採用。
+  // visitorData は KV に1時間キャッシュし、失敗経路でしか使わない
+  // ので通常時の遅さ・帯域には影響しない。最悪時間は
+  // ANDROID 3+1.2+2.5、IOS 0.5+2+1+2、visitor取得1.2+再試行2.5で
+  // 合計約15.9秒（アプリ側16秒以内）。
+  if (!attempt.data && !notFoundSeen) {
+    const visitorData = await fetchYtVisitorData(env).catch(() => "");
+    if (visitorData) {
+      const visitorBody = {
+        context: {
+          client: {
+            clientName: "ANDROID",
+            clientVersion: "20.10.38",
+            androidSdkVersion: 30,
+            hl: "ja",
+            gl: "JP",
+            visitorData,
+          },
+        },
+        videoId,
+        contentCheckOk: true,
+        racyCheckOk: true,
+      };
+      const visitorAttempt = await raceYtHosts(YT_PLAYER_HOSTS, visitorBody, validatePlayer, undefined, [
+        { timeout: 2500, wait: 0 },
+      ], {
+        "Content-Type": "application/json",
+        "User-Agent": YT_SEARCH_UA,
+        "X-YouTube-Client-Name": "3",
+        "X-YouTube-Client-Version": "20.10.38",
+        "X-Goog-Visitor-Id": visitorData,
+      });
+      if (visitorAttempt.data) {
+        attempt = visitorAttempt;
+        source = "self-worker-visitor";
+        retried = true;
+      }
     }
   }
   const { data, error: lastError } = attempt;
@@ -3654,7 +3728,7 @@ async function handleYtPlayer(request, env, videoId, ctx) {
             data: slim,
             cachedAt: nowSeconds,
             // v1.89：IOS 経由は鮮度30分（ANDROID 復旧後に取り直す）。
-            ...(source === "self-worker-ios" ? { freshSeconds: 30 * 60 } : {}),
+            ...(source === "self-worker-ios" || source === "self-worker-visitor" ? { freshSeconds: 30 * 60 } : {}),
           }),
           { expirationTtl: YT_PLAYER_STORE_SECONDS },
         ).catch(() => {}),
