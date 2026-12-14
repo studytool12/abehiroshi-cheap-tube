@@ -920,6 +920,66 @@ def _videoinfo_rate_limited(ip: str, now: float | None = None) -> bool:
     return count > _VIDEOINFO_RATE_MAX
 
 
+async def _fetch_player_metadata(video_id: str) -> dict | None:
+    """v1.92 緊急修理: Invidious が全滅しても動画メタデータを返すための
+    最終フォールバック。自作プレイヤーAPI（Cloudflare → Vercel）の
+    videoDetails から Invidious 互換のメタデータだけを組み立てる。
+    ストリームURLは含めない（公開メタデータのため）。Worker の
+    キャッシュ補充（x-abe-origin: worker）から呼ばれても、ここは
+    キャッシュ経路ではなくプレイヤーAPI直叩きなので循環しない。"""
+    bases = []
+    try:
+        from routers.vip import WORKER_BASE_URL
+
+        bases.append(WORKER_BASE_URL)
+    except Exception:
+        pass
+    vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
+    if vercel_base:
+        bases.append(vercel_base)
+    cl = await get_client()
+    for base in bases:
+        try:
+            r = await cl.get(f"{base}/api/yt/player/{video_id}", timeout=httpx.Timeout(12.0))
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            vd = data.get("videoDetails") or {}
+            if not vd.get("title"):
+                continue
+            thumbs = [
+                {"quality": "", "url": t.get("url"), "width": t.get("width") or 0,
+                 "height": t.get("height") or 0}
+                for t in ((vd.get("thumbnail") or {}).get("thumbnails") or [])
+                if t.get("url")
+            ]
+            try:
+                view_count = int(vd.get("viewCount") or 0)
+            except Exception:
+                view_count = 0
+            try:
+                length = int(vd.get("lengthSeconds") or 0)
+            except Exception:
+                length = 0
+            return {
+                "type": "video",
+                "title": vd.get("title") or "",
+                "videoId": video_id,
+                "author": vd.get("author") or "",
+                "authorId": vd.get("channelId") or "",
+                "viewCount": view_count,
+                "lengthSeconds": length,
+                "publishedText": "",
+                "description": vd.get("shortDescription") or "",
+                "videoThumbnails": thumbs,
+                "recommendedVideos": [],
+                "_source": "player-metadata",
+            }
+        except Exception:
+            continue
+    return None
+
+
 @router.get("/api/videoinfo/{video_id}")
 async def api_video_info(video_id: str, request: Request = None, nocache: bool = False):
     if not _YDL_ID_RE.match(video_id or ""):
@@ -968,6 +1028,13 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             # v1.82: Worker からの補充取得では Worker へ戻さない
             # （Worker→Render→Worker の循環で10秒級の待ち合いになるため）。
             result = await _fetch_worker_videoinfo(video_id)
+
+        if result is None or (isinstance(result, dict) and result.get("error")):
+            # v1.92 緊急修理: Invidious 全滅時でもメタデータを返す。
+            # Worker 補充経由でもプレイヤーAPI直叩きは循環しない。
+            meta = await _fetch_player_metadata(video_id)
+            if meta is not None:
+                result = meta
 
         if result is not None:
             is_error = isinstance(result, dict) and result.get("error")
@@ -1521,6 +1588,11 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
         return JSONResponse(_limit_formats_for_role(hit[1], tier, emergency=await is_emergency()), headers={"X-Instance-Used": hit[2]})
     # 0) 自前 Innertube（v1.7・最優先。公開インスタンスに依存しない）
     self_out = await _fetch_self_innertube(video_id, route=route)
+    if not self_out and route != "auto":
+        # v1.92 緊急修理: 単一経路（既定 cloudflare）が動画単位で
+        # 失敗したら、再生不能で終わらせず auto チェーンへ逃がす。
+        # 経路選択は「優先する経路」として扱い、失敗時のみ次へ進む。
+        self_out = await _fetch_self_innertube(video_id, route="auto")
     if self_out:
         if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])

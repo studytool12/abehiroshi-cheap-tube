@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.92"
+APP_VERSION = "1.93"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1113,7 +1113,14 @@ async def _fetch_registry_instances() -> list:
         out = []
         for item in data if isinstance(data, list) else []:
             if isinstance(item, list) and item and isinstance(item[0], str):
-                out.append("https://" + item[0].strip().rstrip("/"))
+                host = item[0].strip().rstrip("/")
+                # v1.92 緊急修理: レジストリには .onion / .i2p / .ygg 等、
+                # 通常の HTTPS では到達できないホストが混ざる。直列
+                # フェイルオーバーでこれらを踏むと接続待ちだけで
+                # 動画情報取得が数十秒級に膨らみ、全体が失敗していた。
+                if host.endswith((".onion", ".i2p", ".ygg")) or "." not in host:
+                    continue
+                out.append("https://" + host)
         return out
     except Exception:
         return []
@@ -1134,7 +1141,10 @@ async def _fetch_invidious_list() -> list:
     # インスタンスは入れ替わりが激しいため、複数ソースを束ねて母数を確保し、
     # 一覧の取得失敗・空振りでも探索系（trending/search 等）が全滅しないようにする
     registry = await _fetch_registry_instances()
-    merged = list(dict.fromkeys([*instances, *registry, *FALLBACK_INSTANCES]))
+    # v1.92 緊急修理: 動作確認済みフォールバックを先頭に置く。直列
+    # フェイルオーバーでは順序がそのまま待ち時間になるため、未確認の
+    # レジストリ候補（403 や無応答が多い）を先に踏まない。
+    merged = list(dict.fromkeys([*FALLBACK_INSTANCES, *instances, *registry]))
     if not merged:
         if cached:
             return cached["instances"]
@@ -1160,7 +1170,13 @@ async def _try_instance(base: str, invidious_path: str) -> dict:
     client = await get_client()
     for attempt in range(2):
         try:
-            resp = await client.get(base + invidious_path)
+            # v1.92 緊急修理: 1インスタンスあたりの待ちを上限8秒に切る。
+            # 共有クライアント既定（read 18秒）のままだと、無応答の
+            # インスタンスを数件踏むだけで動画情報取得が全体失敗した。
+            resp = await client.get(
+                base + invidious_path,
+                timeout=httpx.Timeout(connect=3.0, read=6.0, write=3.0, pool=3.0),
+            )
             resp.raise_for_status()
             return {"data": resp.json(), "used_instance": base}
         except _RETRYABLE:

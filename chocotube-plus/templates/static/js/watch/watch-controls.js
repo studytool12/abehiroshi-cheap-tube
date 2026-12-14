@@ -99,16 +99,16 @@ async function fetchBestStream(videoId, excludeParam) {
   // （POトークン）を通したストリームを返す。PCが落ちている等で失敗
   // したら、並列レース（auto）に自動でフォールバックする。
   if (src === 'companion') return fetchCompanionStream(videoId).catch(() => fetchAutoRace(videoId, invPath));
-  if (src === 'invidious') return fetchStream(invPath).then(_requirePlayable).catch(() => fetchCompanionStream(videoId)).catch(() => fetchYtdlpStream(videoId));
+  // v1.92 緊急修理: 単一取得元（Sia / RapidAPI / Zernio / Invidious）を
+  // 選んでいても、その取得元が死んでいたら自動経路（auto レース）へ
+  // フォールバックする。従来は単一取得元の失敗がそのまま終端エラーに
+  // なり、取得元設定が残っている端末では全動画が再生できなかった。
+  if (src === 'invidious') return fetchStream(invPath).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   // 単一取得元でも「再生できる形」か検証する（レベル制限で形式が
   // 全て外れた場合などに、空のまま終端エラーで止まらず自動
   // リカバリの次段へ進めるため）。
-  // v1.92: 単一取得元（RapidAPI／Zernio／Sia）が失敗・空のときは、
-  // そのまま終端エラーにせず自動レース（他の取得元）へフォールバック
-  // する。保存設定が停止中の取得元（Sia等）を指したままだと全動画が
-  // 即エラーになっていたため。成功時は選んだ取得元だけを使う従来通り。
   if (src === 'rapidapi')  return fetchRapidStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
-  if (src === 'zernio')    return fetchZernioStreamData(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'zernio')    return fetchZernioStreamData(videoId).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'sia')       return fetchSiaStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   return fetchAutoRace(videoId, invPath);
 }
