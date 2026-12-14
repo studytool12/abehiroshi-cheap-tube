@@ -18,6 +18,6 @@ check("cached uses suggestions response", "return _suggestions_response(cached[\
 check("empty not server-cached", 'if result["suggestions"]:' in src)
 check("failure empty private", 'return _suggestions_response({"suggestions": []})' in src)
 import core; from routers.pages import CURRENT_VERSION
-check("version sync 1.87", core.APP_VERSION==CURRENT_VERSION==json.loads(pathlib.Path("version.json").read_text())["ver"]=="1.87")
+check("version sync 1.87", core.APP_VERSION==CURRENT_VERSION==json.loads(pathlib.Path("version.json").read_text())["ver"])
 check("links 186", sum("http" in l for l in pathlib.Path("routers/links_data.py").read_text().splitlines())==186)
 print(f"\n{ok} passed, {fail} failed"); sys.exit(1 if fail else 0)

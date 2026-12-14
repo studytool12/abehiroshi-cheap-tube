@@ -209,8 +209,17 @@ async def thumb_proxy(
         if not resp.is_success:
             return JSONResponse({"error": f"upstream {resp.status_code}"}, status_code=502)
         data = resp.content
-        ct = resp.headers.get("content-type", "image/jpeg").split(";")[0].strip()
-        if rel is not None and ct.startswith("image/"):
+        ct = resp.headers.get("content-type", "image/jpeg").split(";")[0].strip().lower()
+        # v1.90: 上流が200でも非画像（HTMLエラー等）や空ボディを返すことが
+        # ある。そのまま data URI 化して1日 public キャッシュすると壊れた
+        # サムネイルが全員に残るため、_fetch_thumb_bytes と同じく画像で
+        # 中身があるときだけ成功にする。失敗はキャッシュさせない。
+        if not data or not ct.startswith("image/"):
+            return JSONResponse(
+                {"error": "upstream not image"}, status_code=502,
+                headers={"Cache-Control": "no-store"},
+            )
+        if rel is not None:
             await asyncio.to_thread(_store_thumb, storage, rel, data, ct)
         encoded = _b64.b64encode(data).decode()
         data_uri = f"data:{ct};base64,{encoded}"
