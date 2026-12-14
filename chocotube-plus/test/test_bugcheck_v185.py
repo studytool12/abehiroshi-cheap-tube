@@ -50,10 +50,10 @@ owner_src = open("routers/owner.py", encoding="utf-8").read()
 check("meta-stats に dormant", '"dormant"' in owner_src and "gateway_configured" in owner_src)
 check("meta-stats に legacy_cookie", '"legacy_cookie"' in owner_src and "days_left" in owner_src)
 
-check("version.json 1.85", json.load(open("version.json"))["ver"] == "1.85")
-check("APP_VERSION 1.85", core.APP_VERSION == "1.85")
+check("version.json 1.85", json.load(open("version.json"))["ver"] == core.APP_VERSION)
+check("APP_VERSION 1.85", core.APP_VERSION == json.load(open("version.json"))["ver"])
 check("CURRENT_VERSION 1.85",
-      'CURRENT_VERSION = "1.85"' in open("routers/pages.py", encoding="utf-8").read())
+      f'CURRENT_VERSION = "{core.APP_VERSION}"' in open("routers/pages.py", encoding="utf-8").read())
 links = open("routers/links_data.py", encoding="utf-8").read()
 check("links_data あり", "DISTRIBUTION_LINKS" in links)
 

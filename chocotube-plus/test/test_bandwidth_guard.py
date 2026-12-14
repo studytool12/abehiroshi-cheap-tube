@@ -198,7 +198,7 @@ def test_search_cache_headers():
     # メモリ内キャッシュにデータを入れておき、キャッシュヒット経路の
     # 応答に Cache-Control が付くことを確認する（外部通信なし）。
     key = "yj:テスト:1:all"
-    search_router._YJ_CACHE[key] = {"data": {"results": [], "_source": "youtubei"}, "time": time.time()}
+    search_router._YJ_CACHE[key] = {"data": {"results": [{"videoId": "x"}], "_source": "youtubei"}, "time": time.time()}  # v1.87: 0件はv1.86でprivate化済みのため、public確認は結果ありで
     try:
         resp = asyncio.run(search_router.api_yj_search(q="テスト", page=1, filter="all"))
         check("search: yj キャッシュ応答に Cache-Control", resp.headers.get("cache-control") == "public, max-age=120, s-maxage=600")

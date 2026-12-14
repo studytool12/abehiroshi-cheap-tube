@@ -30,6 +30,15 @@ def _search_response(data: dict) -> JSONResponse:
     return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
 
 
+def _suggestions_response(data: dict) -> JSONResponse:
+    # v1.87: 候補は results/nextpage を持たないため _search_response を
+    # 使うと「0件」扱いで nextpage:null が混ざり共有キャッシュも外れる。
+    # 候補専用に分け、空のときだけ共有キャッシュに残さない。
+    if not data.get("suggestions"):
+        return JSONResponse(data, headers=_EMPTY_SEARCH_HEADERS)
+    return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
+
+
 # v1.4 (#5): 検索バックエンドの有効・無効を前端へ知らせる軽量エンドポイント。
 # ytapi / Worker API は環境変数がないと毎回 503 を返すだけなので、
 # 前端はこれを1回だけ確認し、未設定のものは最初から試さない。
@@ -657,7 +666,7 @@ async def api_suggestions(q: str = Query(...)):
     now = time.time()
     cached = _SUGGEST_CACHE.get(q)
     if cached and now - cached["time"] < _SUGGEST_TTL:
-        return _search_response(cached["data"])
+        return _suggestions_response(cached["data"])
 
     try:
         client = await get_client()
@@ -670,11 +679,14 @@ async def api_suggestions(q: str = Query(...)):
             raw = resp.json()
             if isinstance(raw, list) and len(raw) > 1 and isinstance(raw[1], list):
                 result = {"suggestions": [str(s) for s in raw[1]]}
-                if len(_SUGGEST_CACHE) >= _SUGGEST_MAX:
-                    oldest = min(_SUGGEST_CACHE, key=lambda k: _SUGGEST_CACHE[k]["time"])
-                    _SUGGEST_CACHE.pop(oldest, None)
-                _SUGGEST_CACHE[q] = {"data": result, "time": time.time()}
-                return JSONResponse(result, headers=_SEARCH_CACHE_HEADERS)
+                # v1.87: 空の候補は一時的な失敗の可能性もあるため
+                # サーバー側にも残さない（次回すぐ取り直せる）。
+                if result["suggestions"]:
+                    if len(_SUGGEST_CACHE) >= _SUGGEST_MAX:
+                        oldest = min(_SUGGEST_CACHE, key=lambda k: _SUGGEST_CACHE[k]["time"])
+                        _SUGGEST_CACHE.pop(oldest, None)
+                    _SUGGEST_CACHE[q] = {"data": result, "time": time.time()}
+                return _suggestions_response(result)
     except Exception:
         pass
-    return JSONResponse({"suggestions": []})
+    return _suggestions_response({"suggestions": []})
