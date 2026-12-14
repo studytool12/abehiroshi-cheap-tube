@@ -69,7 +69,8 @@ async function fetchAltStream(videoId, extraSignal) {
   const _selfRoute = !_routeAllowed
     ? 'auto'
     : (['cloudflare', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
-  const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}`, {
+  const _fresh = (typeof window !== 'undefined' && window._streamFreshOnce) ? '&fresh=1' : '';
+  const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}${_fresh}`, {
     signal: combineAbortSignals(extraSignal, 50000)
   });
   if (!res.ok) throw new Error(`AltStream HTTP ${res.status}`);
@@ -148,6 +149,40 @@ const _autoRaceInflight = new Map(); // key -> Promise
 const AUTO_RACE_CACHE_MS = 10 * 60 * 1000;
 const AUTO_RACE_HEDGE_MS = 600; // 下位ティア（altstream）の起動ヘッジ
 
+// v2.07: 取得元の失敗記憶（この端末のみ、サーバーへ送らない）。
+// 失敗した取得元は90秒→倍々（上限10分）レースから外し、死んだ取得元を
+// 毎回踏んで待たされるのを防ぐ。成功で即復帰。全取得元が休止中なら
+// 全て試す（再生不能にはしない）。勝者決定による中断（AbortError）は
+// 失敗に数えない。
+const SOURCE_HEALTH_KEY = 'abe_source_health_v1';
+function _sourceHealthLoad() {
+  try {
+    const o = JSON.parse(localStorage.getItem(SOURCE_HEALTH_KEY) || '{}');
+    return (o && typeof o === 'object') ? o : {};
+  } catch { return {}; }
+}
+function _sourceHealthSave(h) {
+  try { localStorage.setItem(SOURCE_HEALTH_KEY, JSON.stringify(h)); } catch {}
+}
+function recordSourceFailure(name, now = Date.now()) {
+  if (!name) return;
+  const h = _sourceHealthLoad();
+  const fails = Math.min(((h[name] || {}).fails || 0) + 1, 5);
+  const cool = Math.min(90000 * Math.pow(2, fails - 1), 600000);
+  h[name] = { fails, until: now + cool };
+  _sourceHealthSave(h);
+}
+function recordSourceSuccess(name) {
+  if (!name) return;
+  const h = _sourceHealthLoad();
+  if (h[name]) { delete h[name]; _sourceHealthSave(h); }
+}
+function pickRaceSources(names, now = Date.now()) {
+  const h = _sourceHealthLoad();
+  const active = names.filter(n => !(h[n] && h[n].until > now));
+  return active.length ? active : names.slice();
+}
+
 async function fetchAutoRace(videoId, invPath) {
   const key = `${videoId}|${invPath || ''}`;
   const cached = _autoRaceCache.get(key);
@@ -180,16 +215,27 @@ async function _runAutoRace(videoId, invPath) {
     return fn(c.signal);
   };
 
-  const invPromise    = start('inv',    sig => fetchStream(invPath, sig));
-  const rapidPromise  = start('rapid',  sig => fetchRapidStream(videoId, sig));
-  const zernioPromise = start('zernio', sig => fetchZernioStreamData(videoId, sig));
-  const siaPromise    = start('sia',    sig => fetchSiaStream(videoId, sig));
-  const ydlPromise    = start('ydl',    sig => fetchYtdlpStream(videoId, sig));
-  const compPromise   = start('comp',   sig => fetchCompanionStream(videoId, sig));
+  // v2.07: 失敗記憶で休止中の取得元はレースから外す（全滅時は全て試す）。
+  const _entries = [
+    ['inv',    sig => fetchStream(invPath, sig)],
+    ['rapid',  sig => fetchRapidStream(videoId, sig)],
+    ['zernio', sig => fetchZernioStreamData(videoId, sig)],
+    ['sia',    sig => fetchSiaStream(videoId, sig)],
+    ['ydl',    sig => fetchYtdlpStream(videoId, sig)],
+    ['comp',   sig => fetchCompanionStream(videoId, sig)],
+  ];
+  const _chosen = new Set(pickRaceSources([..._entries.map(e => e[0]), 'alt']));
+  const _promises = {};
+  for (const [name, fn] of _entries) {
+    if (_chosen.has(name)) _promises[name] = start(name, fn);
+  }
+  const invPromise = _promises.inv;
+  const rapidPromise = _promises.rapid;
 
   let settled = false;
   let altTimer = null;
   const altPromise = new Promise((resolve, reject) => {
+    if (!_chosen.has('alt')) { reject(new Error('alt cooling')); return; }
     altTimer = setTimeout(() => {
       if (settled) return; // 勝者が決まっていたら起動しない
       start('alt', sig => fetchAltStream(videoId, sig)).then(resolve, reject);
@@ -199,8 +245,13 @@ async function _runAutoRace(videoId, invPath) {
   // v1.48: レースの勝者は「再生できる形」の結果だけにする。URL の
   // 無い形式だけを返した取得元が先に解決しても勝者にはせず、残りの
   // 取得元（経路レベルのフェイルオーバーを含む altstream）を待つ。
-  const playable = (p) => p.then(_requirePlayable);
-  const winner = await Promise.any([playable(zernioPromise), playable(siaPromise), playable(invPromise), playable(rapidPromise), playable(ydlPromise), playable(compPromise), playable(altPromise)])
+  // v2.07: 成否を失敗記憶へ記録する（中断は失敗に数えない）。
+  const playable = (name, p) => p.then(_requirePlayable).then(
+    r => { recordSourceSuccess(name); return r; },
+    e => { if (!e || e.name !== 'AbortError') recordSourceFailure(name); throw e; });
+  const _race = Object.entries(_promises).map(([name, p]) => playable(name, p));
+  _race.push(playable('alt', altPromise));
+  const winner = await Promise.any(_race)
     .catch(() => fetchStream(invPath));
 
   // 勝者が決まったら負けた経路を即中断する（帯域節約）。
@@ -223,7 +274,7 @@ async function _runAutoRace(videoId, invPath) {
   if (winner.instanceUrl === 'zernio') {
     if (typeof setPendingHQMode === 'function') setPendingHQMode();
     const capturedGen = _reloadGen;
-    Promise.any([invPromise, rapidPromise]).then(bgResult => {
+    Promise.any([invPromise, rapidPromise].filter(Boolean)).then(bgResult => {
       if (capturedGen !== _reloadGen) return; // 世代が変わっていたら破棄
       // HQモードをInv/Rapidデータで更新
       if (typeof initHQMode === 'function') initHQMode(bgResult.data);
@@ -291,6 +342,8 @@ function _invalidateAutoRaceCache(videoId) {
 
 async function doStreamAlt(videoId, restoreTime = 0) {
   _invalidateAutoRaceCache(videoId);
+  // v2.07: リカバリ時はサーバー側の成功キャッシュも迂回して取り直す。
+  if (typeof window !== 'undefined') window._streamFreshOnce = true;
   const btn = document.getElementById('streamAltBtn');
   const status = document.getElementById('streamAltStatus');
   const shouldShowStatus = () => isStreamModeActive();
@@ -307,6 +360,7 @@ async function doStreamAlt(videoId, restoreTime = 0) {
       ? '?exclude=' + encodeURIComponent(streamExcludeList.join(','))
       : '';
     const result = await fetchBestStream(videoId, excludeParam);
+    if (typeof window !== 'undefined') window._streamFreshOnce = false;
 
     const { data: newStreamData, instanceUrl: newInstanceUrl } = result;
 

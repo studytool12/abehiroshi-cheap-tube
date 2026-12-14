@@ -172,6 +172,10 @@ async function reloadAll(videoId) {
   if (reloadAllBtn) reloadAllBtn.disabled = true;
 
   streamExcludeList = [];
+  // v2.07: 全体リロード時は死んだURLの成功キャッシュを掴み直さない。
+  // フロントのレースキャッシュを捨て、サーバー側も fresh で取り直す。
+  if (typeof _invalidateAutoRaceCache === 'function') _invalidateAutoRaceCache(videoId);
+  if (typeof window !== 'undefined') window._streamFreshOnce = true;
   streamAltBarReady = false;
   lastStreamSrc = '';
   lastNormalStreamSrc = '';
@@ -260,6 +264,7 @@ async function reloadAll(videoId) {
   // ストリーム取得：成功したらすぐ再生開始
   try {
     const streamResult = await withRetryOrReload(videoId, () => fetchBestStream(videoId), { maxAttemptsBeforeReload: 2, maxAutoReloads: 0 });
+    if (typeof window !== 'undefined') window._streamFreshOnce = false;
     if (!_genOk()) return;
 
     const { data: streamData, instanceUrl } = streamResult;

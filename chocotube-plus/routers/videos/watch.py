@@ -1977,8 +1977,34 @@ async def _fetch_alt_invidious(video_id: str, deadline: float | None = None) -> 
     return None, None
 
 
+_FRESH_LAST: dict = {}
+_FRESH_COOLDOWN = 20.0  # fresh 迂回の連打で上流を叩き続けないための下限間隔
+
+
+def _evict_stream_caches(video_id: str) -> int:
+    """v2.07: 再生リカバリ時に成功キャッシュ（死んだURL含む）を捨てる。
+
+    alt（5分）と自前Innertube（30分）の両方から対象動画分を削除し、
+    削除件数を返す。fresh 連打は動画あたり20秒に1回まで（それ未満は
+    0を返して通常キャッシュ経路に倒す）。
+    """
+    now = time.time()
+    if now - _FRESH_LAST.get(video_id, 0) < _FRESH_COOLDOWN:
+        return 0
+    _FRESH_LAST[video_id] = now
+    if len(_FRESH_LAST) > 500:
+        for k in sorted(_FRESH_LAST, key=_FRESH_LAST.get)[:100]:
+            _FRESH_LAST.pop(k, None)
+    removed = 0
+    for cache in (_ALT_CACHE, _SELF_CACHE):
+        for key in [k for k in cache if k == video_id or k.startswith(video_id + "|")]:
+            cache.pop(key, None)
+            removed += 1
+    return removed
+
+
 @router.get("/api/altstream/{video_id}")
-async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
+async def api_alt_stream(video_id: str, request: Request, route: str = "auto", fresh: int = 0):
     """自前 Innertube → Invidious の順で試す代替ストリーム取得。
     既存の取得元が失敗したときのフォールバック専用（前端の auto レース
     から呼ぶ）。v1.7 で自前 Innertube を最優先に追加。
@@ -1993,6 +2019,8 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
     from routers.vip import _tier_of
 
     tier = await _tier_of(request)
+    if fresh:
+        _evict_stream_caches(video_id)
     deadline = time.monotonic() + _ALTSTREAM_BUDGET
     await _free_stream_delay(tier)
     now = time.time()
