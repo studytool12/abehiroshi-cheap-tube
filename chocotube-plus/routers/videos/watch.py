@@ -1106,6 +1106,129 @@ async def ryd_votes(video_id: str):
     return JSONResponse({"videoId": video_id, "available": True, **result})
 
 
+
+# ── DeArrow タイトル案 (v2.12) ─────────────────────────────────────────────
+# タイトル案は DeArrow (https://dearrow.ajay.app、SponsorBlock と同じ運営)
+# の公開APIから取得する（データは CC BY-NC-SA 4.0、About と再生設定に
+# 帰属表示）。動画IDそのものは送らず SHA256 先頭4文字で照会する。
+# 上流が落ちても available:false を返して元のタイトル表示を止めない。
+_DEARROW_CACHE: dict = {}
+_DEARROW_INFLIGHT: dict = {}
+_DEARROW_TTL = 6 * 3600
+_DEARROW_TTL_EMPTY = 1800
+_DEARROW_TTL_ERROR = 120
+_DEARROW_CACHE_MAX = 500
+
+
+def _dearrow_pick(items, key):
+    """候補から採用する1件を選ぶ。locked（確定）を最優先し、無ければ
+    票数が元の候補より多く、かつ2票以上のものだけ採用する（荒らし・
+    1票だけの案でタイトルを差し替えない）。"""
+    if not isinstance(items, list):
+        return None
+    cands, original_votes = [], 0
+    for it in items[:50]:
+        if not isinstance(it, dict):
+            continue
+        votes = it.get("votes")
+        if isinstance(votes, bool) or not isinstance(votes, (int, float)):
+            continue
+        votes = int(votes)
+        if it.get("original"):
+            original_votes = max(original_votes, votes)
+            continue
+        value = it.get(key)
+        if key == "title":
+            if not isinstance(value, str) or not value.strip() or len(value) > 300:
+                continue
+            value = value.strip()
+        else:  # timestamp
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            value = float(value)
+            if value < 0 or value > 86400:
+                continue
+        cands.append((bool(it.get("locked")), votes, value))
+    if not cands:
+        return None
+    locked = [c for c in cands if c[0]]
+    if locked:
+        return max(locked, key=lambda c: c[1])[2]
+    best = max(cands, key=lambda c: c[1])
+    if best[1] >= 2 and best[1] > original_votes:
+        return best[2]
+    return None
+
+
+def _dearrow_normalize(payload, video_id: str) -> dict | None:
+    """ハッシュ照会応答（videoID をキーにした辞書）から対象動画分だけ
+    正規化する。案が無ければ None（元のタイトル表示）。"""
+    if not isinstance(payload, dict):
+        return None
+    entry = payload.get(video_id)
+    if not isinstance(entry, dict):
+        return None
+    title = _dearrow_pick(entry.get("titles"), "title")
+    thumb_time = _dearrow_pick(entry.get("thumbnails"), "timestamp")
+    if title is None and thumb_time is None:
+        return None
+    return {"title": title, "thumbnailTime": thumb_time}
+
+
+async def _dearrow_fetch_and_store(video_id: str) -> dict | None:
+    result = None
+    ttl = _DEARROW_TTL_ERROR
+    try:
+        prefix = _hl.sha256(video_id.encode()).hexdigest()[:4]
+        client = await get_client()
+        r = await client.get(
+            f"https://sponsor.ajay.app/api/branding/{prefix}",
+            timeout=httpx.Timeout(connect=3.0, read=5.0, write=3.0, pool=3.0),
+            headers={"User-Agent": "abehiroshi-cheap (DeArrow client)"},
+        )
+        if r.status_code == 404:
+            ttl = _DEARROW_TTL_EMPTY
+        else:
+            r.raise_for_status()
+            result = _dearrow_normalize(r.json(), video_id)
+            ttl = _DEARROW_TTL if result else _DEARROW_TTL_EMPTY
+    except Exception:
+        result = None
+        ttl = _DEARROW_TTL_ERROR
+    if len(_DEARROW_CACHE) >= _DEARROW_CACHE_MAX:
+        now = time.time()
+        for k in [k for k, (exp, _v) in _DEARROW_CACHE.items() if exp <= now]:
+            _DEARROW_CACHE.pop(k, None)
+        while len(_DEARROW_CACHE) >= _DEARROW_CACHE_MAX:
+            _DEARROW_CACHE.pop(min(_DEARROW_CACHE, key=lambda k: _DEARROW_CACHE[k][0]), None)
+    _DEARROW_CACHE[video_id] = (time.time() + ttl, result)
+    return result
+
+
+@router.get("/api/dearrow/{video_id}")
+async def dearrow_branding(video_id: str):
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    cached = _DEARROW_CACHE.get(video_id)
+    if cached and cached[0] > time.time():
+        result = cached[1]
+    else:
+        task = _DEARROW_INFLIGHT.get(video_id)
+        if task is None or task.done():
+            task = asyncio.ensure_future(_dearrow_fetch_and_store(video_id))
+            _DEARROW_INFLIGHT[video_id] = task
+        try:
+            result = await asyncio.shield(task)
+        except Exception:
+            result = None
+        finally:
+            if task.done() and _DEARROW_INFLIGHT.get(video_id) is task:
+                _DEARROW_INFLIGHT.pop(video_id, None)
+    if not result:
+        return JSONResponse({"videoId": video_id, "available": False})
+    return JSONResponse({"videoId": video_id, "available": True, **result})
+
+
 _VIDEOINFO_CACHE: dict = {}
 # v1.94: videoinfo 全体の待ち予算。フロントの取得上限は20秒、Worker の
 # オリジン取得（KV補充）の上限は10秒で、従来は Invidious レジストリ候補を

@@ -474,6 +474,8 @@ function getSettings() {
     localRecommend: true, hoverPrefetch: true,
     /* v2.11 低評価数表示（既定ON、Return YouTube Dislike） */
     showDislikes: true,
+    /* v2.12 DeArrow（既定ON）／テレビモード（既定OFF） */
+    dearrow: true, tvMode: false,
     searchRegion: 'JP', searchSort: 'relevance', searchDate: '', searchDuration: '',
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,
