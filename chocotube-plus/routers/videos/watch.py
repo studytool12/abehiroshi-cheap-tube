@@ -13,6 +13,7 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from youtube_transcript_api import YouTubeTranscriptApi as _YTA_Class
 
+import core
 from core import get_client, is_emergency, proxy_parallel, APP_NAME as _APP_NAME
 
 router = APIRouter()
@@ -897,8 +898,30 @@ def _public_videoinfo(data):
     return out
 
 
+# v1.82: 公開化に伴う Render 帯域保護。キャッシュヒットは安いので数えず、
+# 未認証のミス（＝Invidious 取得を起こす）だけ IP 単位 100回/60秒に制限する。
+# ログイン済みは対象外（学校NATの共有IPで正規利用を巻き込まないため）。
+_VIDEOINFO_RATE: dict = {}
+_VIDEOINFO_RATE_MAX = 100
+_VIDEOINFO_RATE_WINDOW = 60
+
+
+def _videoinfo_rate_limited(ip: str, now: float | None = None) -> bool:
+    now = time.time() if now is None else now
+    first_at, count = _VIDEOINFO_RATE.get(ip, (now, 0))
+    if now - first_at >= _VIDEOINFO_RATE_WINDOW:
+        first_at, count = now, 0
+    count += 1
+    if len(_VIDEOINFO_RATE) > 10000:
+        for k in [k for k, (t, _c) in _VIDEOINFO_RATE.items()
+                  if now - t >= _VIDEOINFO_RATE_WINDOW]:
+            _VIDEOINFO_RATE.pop(k, None)
+    _VIDEOINFO_RATE[ip] = (first_at, count)
+    return count > _VIDEOINFO_RATE_MAX
+
+
 @router.get("/api/videoinfo/{video_id}")
-async def api_video_info(video_id: str, nocache: bool = False):
+async def api_video_info(video_id: str, request: Request = None, nocache: bool = False):
     if not _YDL_ID_RE.match(video_id or ""):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     now = time.time()
@@ -914,6 +937,13 @@ async def api_video_info(video_id: str, nocache: bool = False):
                 return JSONResponse(_public_videoinfo(data))
             except Exception:
                 pass
+
+    # 未認証ミスのレート制限（Worker 経由の補充もここを通る）。
+    if request is not None and core.parse_session_cookie(
+            request.cookies.get("choco_auth")) is None:
+        if _videoinfo_rate_limited(core.client_ip_from(request)):
+            return JSONResponse({"error": "rate_limited"}, status_code=429,
+                                headers={"Retry-After": "60"})
 
     loop = asyncio.get_event_loop()
     fut: asyncio.Future = loop.create_future()
@@ -933,8 +963,10 @@ async def api_video_info(video_id: str, nocache: bool = False):
         # Worker API、の直列フェイルオーバーにした。
         result = await _inv()
 
-        if result is None:
-            # Invidious が失敗した場合のみ Worker API を試す
+        if result is None and not (request is not None and request.headers.get("x-abe-origin") == "worker"):
+            # Invidious が失敗した場合のみ Worker API を試す。
+            # v1.82: Worker からの補充取得では Worker へ戻さない
+            # （Worker→Render→Worker の循環で10秒級の待ち合いになるため）。
             result = await _fetch_worker_videoinfo(video_id)
 
         if result is not None:

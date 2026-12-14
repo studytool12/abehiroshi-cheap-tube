@@ -17,7 +17,6 @@ from routers.tool import game as tool_game
 from routers.tool import programing as tool_programing
 
 AUTH_COOKIE_NAME = "choco_auth"
-AUTH_COOKIE_VALUE = "choco_session_ok"
 
 # パスを完全一致 or prefix で許可するリスト（ログイン不要）
 _PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy", "/api/feedback", "/robots.txt", "/favicon.ico",
@@ -27,6 +26,16 @@ _PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settin
 # fetch で Cookie を送るため影響なし。/thumb/ も実在するルートがなく、
 # 未認証で Wista ページが漏れる抜け道になっていたため外した。
 _PUBLIC_PREFIX = ("/static/", "/photo/")
+# v1.82: /api/videoinfo/{id} は公開メタデータとして認証対象から外す。
+# 応答は _public_videoinfo で形式URL除去済み・public キャッシュ済みで、
+# Worker 経由では既に無認証公開のため露出は増えない。従来 Worker が
+# 旧・無署名Cookieで問い合わせていたが、2026-12-17 の移行期限後は
+# 拒否され KV キャッシュ補充が止まるため、依存自体を切る。
+# Render 帯域保護のレート制限は routers/videos/watch.py 側（未認証ミスのみ）。
+# IPブロック／非公開（AccessControlMiddleware）は従来どおり効く。
+import re as _re
+
+_PUBLIC_VIDEOINFO_RE = _re.compile(r"^/api/videoinfo/[A-Za-z0-9_-]{6,20}$")
 
 
 # ── アクセス制限（v1.51：IPブロック＋公開／非公開） ─────────────────────────
@@ -290,7 +299,8 @@ def _unauthenticated_response(request):
 class AuthMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         path = request.url.path
-        if path in _PUBLIC_EXACT or path.startswith(_PUBLIC_PREFIX):
+        if path in _PUBLIC_EXACT or path.startswith(_PUBLIC_PREFIX) \
+                or _PUBLIC_VIDEOINFO_RE.match(path):
             return await call_next(request)
         token = request.cookies.get(AUTH_COOKIE_NAME)
         # v1.71: 署名付き Cookie だけを正とする。旧・無署名形式は移行期限内

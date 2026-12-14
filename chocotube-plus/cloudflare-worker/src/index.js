@@ -1899,20 +1899,14 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
   }
 
   // ミス／期限切れ：Render の /api/videoinfo へ問い合わせる。
-  // ログイン Cookie にはセッション世代番号が埋め込まれているため、
-  // KV の現在の世代番号をつけて送る（世代が上がった後の古い値では弾かれる）。
+  // v1.82: このエンドポイントは公開メタデータ（形式URL除去済み）なので
+  // Cookie は送らない。旧・無署名Cookieは移行期限（2026-12-17）後に
+  // 拒否されるため依存を切った。X-Abe-Origin で Render 側の
+  // Worker フォールバック（循環）も止める。
   let freshData = null;
-  let authCookieValue = RENDER_AUTH_COOKIE_VALUE;
-  try {
-    const genRaw = await env.ABE_CONFIG.get("session_generation");
-    const gen = genRaw === null ? 0 : Number(genRaw);
-    if (Number.isFinite(gen)) authCookieValue = `${RENDER_AUTH_COOKIE_VALUE}:${gen}`;
-  } catch (_e) {
-    authCookieValue = RENDER_AUTH_COOKIE_VALUE;
-  }
   try {
     const resp = await fetch(`${RENDER_ORIGIN}/api/videoinfo/${encodeURIComponent(videoId)}`, {
-      headers: { Cookie: `choco_auth=${authCookieValue}` },
+      headers: { "X-Abe-Origin": "worker" },
       signal: AbortSignal.timeout(10000), // アプリ側の見切り（10秒）に合わせ、Render を20秒も待たない
     });
     if (resp.ok) freshData = publicVideoinfo(await resp.json());

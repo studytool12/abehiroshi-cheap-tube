@@ -16,7 +16,6 @@ from routers.links_data import CATEGORIES, DISTRIBUTION_LINKS, LINKS_CHECKED_DAT
 from routers.vip import extract_youtube_video_id
 
 AUTH_COOKIE_NAME = "choco_auth"
-AUTH_COOKIE_VALUE = "choco_session_ok"
 
 
 def _login_client_ip(request: Request) -> str:
@@ -113,7 +112,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "1.81"
+CURRENT_VERSION = "1.82"
 
 router = APIRouter()
 
