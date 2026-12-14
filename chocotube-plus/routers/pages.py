@@ -112,7 +112,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "2.09"
+CURRENT_VERSION = "2.10"
 
 router = APIRouter()
 

@@ -150,6 +150,7 @@ function createRelatedCard(video) {
         }
       </div>
       ${views ? `<div class="related-views">${views}</div>` : ''}
+      ${video._recReason ? `<div class="related-reason">${escapeHtml(video._recReason)}</div>` : ''}
     </div>
   `;
 
@@ -205,7 +206,14 @@ function renderRelated(videos) {
     list.innerHTML = '<p style="color:var(--muted);font-size:.85rem;">関連動画がありません</p>';
     return;
   }
-  const slice = videos.slice(0, 20);
+  let ranked = videos;
+  try {
+    if (typeof abeRecommendEnabled === 'function' && abeRecommendEnabled()
+        && typeof abeRankRelated === 'function') {
+      ranked = abeRankRelated(videos, abeLocalAffinity());
+    }
+  } catch (_e) { ranked = videos; }
+  const slice = ranked.slice(0, 20);
   const cards = slice.map(v => {
     const card = createRelatedCard(v);
     list.appendChild(card);

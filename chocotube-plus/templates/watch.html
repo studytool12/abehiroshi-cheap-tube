@@ -109,6 +109,7 @@
   body.page-watch .sb-attribution a { color: inherit; text-decoration: underline; }
   /* v2.05 アンビエントライト（プレイヤー周囲のぼかし光） */
   body.page-watch .ambient-holder { position: relative; }
+  .related-reason { color: var(--accent-bright, var(--accent)); font-size: .72rem; margin-top: 2px; }
   body.page-watch .ambient-canvas {
     position: absolute; inset: -6% -4%; width: 108%; height: 112%;
     z-index: -1; pointer-events: none; opacity: 0;
@@ -787,6 +788,22 @@
             </select>
           </div>
           <p class="sb-attribution">自動では、この端末が確実に再生できる範囲で通信量の少ないコーデック（AV1 → VP9 → H.264）を同じ画質で優先します。変更は次に高画質ストリームを読み込むときから効きます。</p>
+        </div>
+        <!-- v2.10 ローカル推薦＋ホバー先読み -->
+        <div class="pbset-section">
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">関連動画を好みに合わせて並び替え（端末内のみ）</span>
+            <button type="button" role="switch" class="switch-btn" id="recToggleWatch" aria-checked="true" data-state="checked">
+              <span class="switch-thumb" data-state="checked"></span>
+            </button>
+          </div>
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">カードに乗せた動画を先読み</span>
+            <button type="button" role="switch" class="switch-btn" id="prefetchToggle" aria-checked="true" data-state="checked">
+              <span class="switch-thumb" data-state="checked"></span>
+            </button>
+          </div>
+          <p class="sb-attribution">並び替えの材料はこの端末の履歴・登録・お気に入り・検索履歴だけで、サーバーには送りません。使われている材料はライブラリで確認できます。先読みは省データ設定・低速回線では行いません。</p>
         </div>
       </div>
     </div>

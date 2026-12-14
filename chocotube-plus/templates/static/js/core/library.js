@@ -470,6 +470,8 @@ function getSettings() {
       filler: false, poi_highlight: false },
     /* v2.05 アンビエントライト（既定OFF）／コーデック優先（auto=端末対応で判定） */
     ambientLight: false, codecPref: 'auto',
+    /* v2.10 ローカル推薦（既定ON・端末内のみ）／ホバー先読み（既定ON） */
+    localRecommend: true, hoverPrefetch: true,
     searchRegion: 'JP', searchSort: 'relevance', searchDate: '', searchDuration: '',
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,
