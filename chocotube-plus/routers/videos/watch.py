@@ -1001,59 +1001,55 @@ async def _fetch_player_metadata(video_id: str) -> dict | None:
     if vercel_base:
         bases.append(vercel_base)
     cl = await get_client()
-    thin_fallback = None
-    for base in bases:
+
+    async def _one(base):
+        # v2.01: 経路を直列に踏むと最悪6+6秒積み上がり videoinfo 全体が
+        # 12秒級になっていたため並列に聞く（充実した結果を優先して返す）。
         try:
-            # v1.94: 全体予算（10秒未満）に収めるため1経路6秒で切る。
             r = await cl.get(f"{base}/api/yt/player/{video_id}", timeout=httpx.Timeout(6.0))
             if r.status_code != 200:
-                continue
-            data = r.json()
-            vd = data.get("videoDetails") or {}
+                return None
+            vd = (r.json().get("videoDetails") or {})
             if not vd.get("title"):
-                continue
+                return None
             thumbs = [
                 {"quality": "", "url": t.get("url"), "width": t.get("width") or 0,
                  "height": t.get("height") or 0}
                 for t in ((vd.get("thumbnail") or {}).get("thumbnails") or [])
                 if t.get("url")
-            ]
-            try:
-                view_count = int(vd.get("viewCount") or 0)
-            except Exception:
-                view_count = 0
-            try:
-                length = int(vd.get("lengthSeconds") or 0)
-            except Exception:
-                length = 0
-            if not thumbs:
-                # サムネだけは動画IDから決まる標準URLで補える。
-                thumbs = [{"quality": "high",
-                           "url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
-                           "width": 480, "height": 360}]
-            meta = {
+            ] or [{"quality": "high",
+                   "url": f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+                   "width": 480, "height": 360}]
+            def _int(v):
+                try:
+                    return int(v or 0)
+                except Exception:
+                    return 0
+            return {
                 "type": "video",
                 "title": vd.get("title") or "",
                 "videoId": video_id,
                 "author": vd.get("author") or "",
                 "authorId": vd.get("channelId") or "",
-                "viewCount": view_count,
-                "lengthSeconds": length,
+                "viewCount": _int(vd.get("viewCount")),
+                "lengthSeconds": _int(vd.get("lengthSeconds")),
                 "publishedText": "",
                 "description": vd.get("shortDescription") or "",
                 "videoThumbnails": thumbs,
                 "recommendedVideos": [],
                 "_source": "player-metadata",
             }
-            if not _is_thin_videoinfo(meta):
-                return meta
-            # v1.95: 薄い結果で即確定せず、次の経路（Vercel等）に
-            # 充実したメタデータが無いか試す。全滅時のみ薄い結果を使う。
-            if thin_fallback is None:
-                thin_fallback = meta
         except Exception:
-            continue
-    return thin_fallback
+            return None
+
+    results = await asyncio.gather(*[_one(b) for b in bases]) if bases else []
+    for meta in results:
+        if meta is not None and not _is_thin_videoinfo(meta):
+            return meta
+    for meta in results:
+        if meta is not None:
+            return meta
+    return None
 
 
 @router.get("/api/videoinfo/{video_id}")
@@ -1472,7 +1468,7 @@ async def _fetch_via_vercel(video_id: str, cache_key: str, deadline: float | Non
         return None
     try:
         cl = await get_client()
-        _timeout = _budget_timeout(deadline, 16.0)
+        _timeout = _budget_timeout(deadline, 8.0)  # v2.01: 16→8秒（失敗時の待ち短縮）
         if _timeout is None:
             _SELF_LAST_REASON = "budget_exceeded"
             return None
@@ -1522,7 +1518,8 @@ _SELF_INFLIGHT: dict = {}
 
 
 async def _fetch_self_innertube(video_id: str, route: str = "auto",
-                                deadline: float | None = None) -> dict | None:
+                                deadline: float | None = None,
+                                exclude: str = "") -> dict | None:
     """自前 Innertube（ANDROID）でストリーム情報を取得する。v1.8で複数
     クライアント＋実機 UA ヘッダ＋失敗理由の記録を追加。
 
@@ -1556,7 +1553,7 @@ async def _fetch_self_innertube(video_id: str, route: str = "auto",
     Render 出口IP共有で全員分消費するのを防ぐ）。"""
     if deadline is None:
         deadline = time.monotonic() + _ALTSTREAM_BUDGET
-    key = (video_id, route)
+    key = (video_id, route, exclude)
     inflight = _SELF_INFLIGHT.get(key)
     if inflight is not None:
         try:
@@ -1569,14 +1566,14 @@ async def _fetch_self_innertube(video_id: str, route: str = "auto",
     fut: asyncio.Future = loop.create_future()
     _SELF_INFLIGHT[key] = fut
     try:
-        out = await _fetch_self_innertube_once(video_id, route, deadline)
+        out = await _fetch_self_innertube_once(video_id, route, deadline, exclude)
         if not out:
             remain = deadline - time.monotonic()
             if remain > 2.5:
                 # 再試行の待ちも予算内。残りが少ないときは待ちを縮め、
                 # 2周目に最低2秒は残す。
                 await asyncio.sleep(min(3.0, remain - 2.0))
-                out = await _fetch_self_innertube_once(video_id, route, deadline)
+                out = await _fetch_self_innertube_once(video_id, route, deadline, exclude)
         if not fut.done():
             fut.set_result(out)
         return out
@@ -1600,7 +1597,8 @@ async def _fetch_self_innertube(video_id: str, route: str = "auto",
 
 
 async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
-                                     deadline: float | None = None) -> dict | None:
+                                     deadline: float | None = None,
+                                     exclude: str = "") -> dict | None:
     """_fetch_self_innertube の1回分。選んだ経路だけを使う。"""
     now = time.time()
     cache_key = video_id if route == "auto" else f"{video_id}|{route}"
@@ -1613,19 +1611,21 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         return await _fetch_via_gas(video_id, cache_key, deadline)
     if route == "self":
         return await _fetch_via_direct(video_id, cache_key, deadline)
-    # auto: 自前Innertube（直結） → Vercel → Cloudflare → GAS の
-    # 直列フェイルオーバー（v1.48 でユーザー指示により順序変更）。
-    # 輸送層で失敗した経路はクールダウン中だけ飛ばす（直結は従来の
-    # 休止フラグで判定）。全部クールダウン中なら、期限が一番早い
-    # 経路だけをプローブとして試す（試行自体は止めない）。
-    out = await _fetch_via_direct(video_id, cache_key, deadline)
-    if out:
-        return out
+    # v2.01: auto の順序を実測成功率順に変更（Cloudflare → GAS →
+    # Vercel → 直結）。従来は本番で接続層遮断が確定している直結と
+    # 成功率の低い Vercel を先に踏み、最も成功する Worker（実測8/10）
+    # と GAS が後段で予算切れになることがあった（「GASが開かない」
+    # 「遅い」の主因）。輸送層で失敗した経路はクールダウン中だけ
+    # 飛ばす。全部クールダウン中なら期限が一番早い経路だけを
+    # プローブとして試す。exclude は単一経路失敗時に altstream が
+    # auto へ逃がす際、失敗済み経路を再試行しないため。
     routes = [
-        ("vercel", _fetch_via_vercel),
         ("cloudflare", _fetch_via_worker),
         ("gas", _fetch_via_gas),
+        ("vercel", _fetch_via_vercel),
+        ("self", _fetch_via_direct),
     ]
+    routes = [(n, fn) for n, fn in routes if n != exclude]
     active = [(name, fn) for name, fn in routes if not _route_cooling(name)]
     if not active:
         active = [min(routes,
@@ -1885,7 +1885,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto"):
         # v1.92 緊急修理: 単一経路（既定 cloudflare）が動画単位で
         # 失敗したら、再生不能で終わらせず auto チェーンへ逃がす。
         # 経路選択は「優先する経路」として扱い、失敗時のみ次へ進む。
-        self_out = await _fetch_self_innertube(video_id, route="auto", deadline=deadline)
+        self_out = await _fetch_self_innertube(video_id, route="auto", deadline=deadline, exclude=route)
     if self_out:
         if len(_ALT_CACHE) >= _ALT_CACHE_MAX:
             _oldest = min(_ALT_CACHE, key=lambda k: _ALT_CACHE[k][0])

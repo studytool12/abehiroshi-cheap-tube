@@ -121,8 +121,8 @@ function initPlaybackSettingsPanel() {
   const _selfRouteRadios = document.querySelectorAll('input[name="pbsetSelfRoute"]');
   if (_selfRouteRadios.length) {
     const _savedSelfRoute = (typeof getSettings === 'function')
-      ? (getSettings().selfRoute || 'cloudflare') : 'cloudflare';
-    const _curSelfRoute = ['cloudflare', 'gas', 'self'].includes(_savedSelfRoute) ? _savedSelfRoute : 'cloudflare';
+      ? (getSettings().selfRoute || 'auto') : 'auto';
+    const _curSelfRoute = ['auto', 'cloudflare', 'gas', 'self'].includes(_savedSelfRoute) ? _savedSelfRoute : 'auto';
     _selfRouteRadios.forEach(r => { r.checked = (r.value === _curSelfRoute); });
     _selfRouteRadios.forEach(r => {
       r.addEventListener('change', () => {

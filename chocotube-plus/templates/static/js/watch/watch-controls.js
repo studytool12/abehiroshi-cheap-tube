@@ -38,14 +38,16 @@ async function fetchAltStream(videoId, extraSignal) {
   // 経路の単一選択はSVIP限定機能（v1.46）：一般・VIP は auto
   // （自前Innertube → Vercel → Cloudflare → GAS の自動フェイルオーバー。
   // v1.48 で順序変更）固定で、サーバー側でもそれ以外は auto に倒される。
-  // SVIP／owner で旧設定に無効な値が残っていたら既定の
-  // cloudflare に倒す。
+  // v2.01: 既定は auto（自動フェイルオーバー）。従来は未設定・無効値の
+  // SVIP／owner が cloudflare 単一経路に固定され、その経路が動画単位で
+  // 落ちると再生できなかった（ユーザー報告「ずっとCloudflareになる」）。
+  // 明示的に選んだ経路は従来どおり優先し、失敗時はサーバー側で auto へ逃がす。
   const _savedRoute = (typeof getSettings === 'function')
     ? (getSettings().selfRoute || '') : '';
   const _routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
   const _selfRoute = !_routeAllowed
     ? 'auto'
-    : (['cloudflare', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'cloudflare');
+    : (['cloudflare', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
   const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}`, {
     signal: combineAbortSignals(extraSignal, 50000)
   });
