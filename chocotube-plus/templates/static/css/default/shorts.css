@@ -714,6 +714,23 @@ body.page-shorts .comment-replies {
   font-weight: 600;
 }
 
+
+body.page-shorts .comment-text.comment-collapsed {
+  display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden;
+}
+body.page-shorts .comment-more-btn, body.page-shorts .comment-replies-btn {
+  background: none; border: none; padding: 0.15rem 0; cursor: pointer;
+  font: inherit; font-size: 0.75rem; font-weight: 600; color: var(--accent-bright);
+}
+body.page-shorts .comment-replies-btn:disabled { opacity: 0.6; cursor: wait; }
+body.page-shorts .comment-replies-box {
+  margin-top: 0.4rem; padding-left: 0.7rem;
+  border-left: 2px solid rgba(var(--accent2-rgb), 0.22);
+}
+body.page-shorts .comment-item.is-reply { padding: 0.5rem 0; border-bottom: none; }
+body.page-shorts .comment-item.is-reply .comment-avatar,
+body.page-shorts .comment-item.is-reply .comment-avatar-placeholder { width: 24px; height: 24px; }
+
 /* ===== SHORTS PAGE — COMMENT SKELETON ===== */
 body.page-shorts .comment-skeleton {
   display: flex;

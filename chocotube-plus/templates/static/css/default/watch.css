@@ -2744,6 +2744,23 @@ body.page-watch .comment-replies {
   font-weight: 600;
 }
 
+
+body.page-watch .comment-text.comment-collapsed {
+  display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden;
+}
+body.page-watch .comment-more-btn, body.page-watch .comment-replies-btn {
+  background: none; border: none; padding: 0.15rem 0; cursor: pointer;
+  font: inherit; font-size: 0.78rem; font-weight: 600; color: var(--accent-bright);
+}
+body.page-watch .comment-replies-btn:disabled { opacity: 0.6; cursor: wait; }
+body.page-watch .comment-replies-box {
+  margin-top: 0.4rem; padding-left: 0.8rem;
+  border-left: 2px solid rgba(var(--w-a2), 0.18);
+}
+body.page-watch .comment-item.is-reply { padding: 0.55rem 0; border-bottom: none; }
+body.page-watch .comment-item.is-reply .comment-avatar,
+body.page-watch .comment-item.is-reply .comment-avatar-placeholder { width: 26px; height: 26px; }
+
 /* ===== COMMENT SKELETON ===== */
 body.page-watch .comment-skeleton {
   display: flex;

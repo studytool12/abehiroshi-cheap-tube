@@ -250,7 +250,7 @@ function createCommentSkeleton() {
   return div;
 }
 
-function createCommentItem(c) {
+function createCommentItem(c, videoId) {
   const div = document.createElement('div');
   div.className = 'comment-item';
 
@@ -267,8 +267,9 @@ function createCommentItem(c) {
        </span>`
     : '';
 
-  const repliesHtml = c.replyCount
-    ? `<span class="comment-replies">返信 ${c.replyCount}</span>`
+  const _ri = commentReplyInfo(c);
+  const repliesHtml = _ri.count
+    ? `<span class="comment-replies">返信 ${_ri.count.toLocaleString()}</span>`
     : '';
 
   div.innerHTML = `
@@ -291,6 +292,7 @@ function createCommentItem(c) {
       <div class="comment-footer">${likesHtml}${repliesHtml}</div>
     </div>
   `;
+  attachCommentExtras(div, c, videoId);
   return div;
 }
 
@@ -324,7 +326,7 @@ async function loadComments(videoId, sortBy, continuation = null, append = false
     let url = `/api/comments/${videoId}?sort_by=${sortBy}`;
     if (continuation) url += `&continuation=${encodeURIComponent(continuation)}`;
 
-    const data = await withRetry(() => fetchMain(url), 10);
+    const data = await withRetry(() => fetchMain(url), 3);
     removeCommentSkeletons();
 
     if (!append && data.commentCount) {
@@ -336,7 +338,7 @@ async function loadComments(videoId, sortBy, continuation = null, append = false
     if (comments.length === 0 && !append) {
       list.innerHTML = '<p style="color:var(--muted);font-size:.85rem;padding:0.5rem 0;">コメントはありません。</p>';
     } else {
-      comments.forEach(c => list.appendChild(createCommentItem(c)));
+      comments.forEach(c => list.appendChild(createCommentItem(c, videoId)));
     }
 
     currentContinuation = data.continuation || null;
@@ -360,6 +362,13 @@ async function loadComments(videoId, sortBy, continuation = null, append = false
 
 function initComments(videoId) {
   const sortBtns = document.querySelectorAll('.sort-btn');
+  try {
+    const saved = localStorage.getItem('abeCommentSort');
+    if (saved === 'top' || saved === 'new') {
+      currentSortBy = saved;
+      sortBtns.forEach(b => b.classList.toggle('active', b.dataset.sort === saved));
+    }
+  } catch (e) {}
   const loadMoreBtn = document.getElementById('loadMoreBtn');
   const commentsList = document.getElementById('commentsList');
 
@@ -394,6 +403,7 @@ function initComments(videoId) {
       sortBtns.forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       currentSortBy = btn.dataset.sort;
+      try { localStorage.setItem('abeCommentSort', currentSortBy); } catch (e) {}
       currentContinuation = null;
       document.getElementById('commentCount').textContent = '';
       _commentsStarted = true;

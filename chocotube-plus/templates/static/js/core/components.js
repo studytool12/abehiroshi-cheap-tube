@@ -459,7 +459,77 @@ async function fetchMain(apiPath) {
   throw lastErr;
 }
 
-function createCommentItem(c) {
+// v2.06: コメント返信展開＋長文折りたたみ（watch/shorts共通）
+function commentReplyInfo(c) {
+  const r = (c && c.replies && typeof c.replies === 'object') ? c.replies : null;
+  const count = Number((r && r.replyCount) ?? (c && c.replyCount) ?? 0) || 0;
+  const continuation = (r && r.continuation) || (c && c.replyContinuation) || null;
+  return { count, continuation };
+}
+function isLongComment(text) {
+  const t = String(text || '');
+  return t.length > 500 || t.split('\n').length > 8;
+}
+function attachCommentExtras(div, c, videoId) {
+  const body = div.querySelector('.comment-body');
+  if (!body) return;
+  const textEl = body.querySelector('.comment-text');
+  if (textEl && isLongComment(c && c.content)) {
+    textEl.classList.add('comment-collapsed');
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'comment-more-btn'; btn.textContent = '続きを読む';
+    btn.addEventListener('click', () => {
+      const collapsed = textEl.classList.toggle('comment-collapsed');
+      btn.textContent = collapsed ? '続きを読む' : '折りたたむ';
+    });
+    textEl.after(btn);
+  }
+  const info = commentReplyInfo(c);
+  const span = body.querySelector('.comment-replies');
+  if (!info.count || !info.continuation || !videoId || !span) return;
+  const toggle = document.createElement('button');
+  toggle.type = 'button'; toggle.className = 'comment-replies-btn';
+  toggle.textContent = `返信 ${info.count.toLocaleString()}件を表示`;
+  span.replaceWith(toggle);
+  const box = document.createElement('div');
+  box.className = 'comment-replies-box'; box.hidden = true;
+  body.appendChild(box);
+  let loaded = false, loading = false, nextCont = info.continuation;
+  async function loadReplies() {
+    if (loading || !nextCont) return;
+    loading = true; toggle.disabled = true;
+    const prev = toggle.textContent; toggle.textContent = '返信を読み込み中…';
+    try {
+      const url = `/api/comments/${encodeURIComponent(videoId)}?continuation=${encodeURIComponent(nextCont)}`;
+      const data = await withRetry(() => fetchMain(url), 2);
+      (Array.isArray(data.comments) ? data.comments : []).forEach(r => {
+        const item = createCommentItem(r, null);
+        item.classList.add('is-reply');
+        box.appendChild(item);
+      });
+      nextCont = data.continuation || null;
+      loaded = true; box.hidden = false;
+      toggle.textContent = nextCont ? '返信をさらに表示' : '返信を隠す';
+      if (!box.children.length) toggle.textContent = '返信はありませんでした';
+    } catch (e) {
+      toggle.textContent = '返信の取得に失敗しました（タップで再試行）';
+      console.error('replies error:', e);
+    }
+    loading = false; toggle.disabled = false;
+  }
+  toggle.addEventListener('click', () => {
+    if (loaded && !nextCont) {
+      box.hidden = !box.hidden;
+      toggle.textContent = box.hidden ? `返信 ${info.count.toLocaleString()}件を表示` : '返信を隠す';
+      return;
+    }
+    if (loaded && nextCont && !box.hidden && toggle.dataset.more !== '1') {
+      // 「さらに表示」1回目はそのまま追加取得する
+    }
+    loadReplies();
+  });
+}
+function createCommentItem(c, videoId) {
   const div = document.createElement('div');
   div.className = 'comment-item';
 
@@ -476,8 +546,9 @@ function createCommentItem(c) {
        </span>`
     : '';
 
-  const repliesHtml = c.replyCount
-    ? `<span class="comment-replies">返信 ${c.replyCount}</span>`
+  const _ri = commentReplyInfo(c);
+  const repliesHtml = _ri.count
+    ? `<span class="comment-replies">返信 ${_ri.count.toLocaleString()}</span>`
     : '';
 
   div.innerHTML = `
@@ -500,6 +571,7 @@ function createCommentItem(c) {
       <div class="comment-footer">${likesHtml}${repliesHtml}</div>
     </div>
   `;
+  attachCommentExtras(div, c, videoId);
   return div;
 }
 

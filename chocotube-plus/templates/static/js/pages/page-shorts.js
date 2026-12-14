@@ -490,7 +490,7 @@
         if (list) {
           comments.forEach((c, idx) => {
             try {
-              list.appendChild(createCommentItem(c));
+              list.appendChild(createCommentItem(c, sfCommentsVideoId));
             } catch (itemErr) {
               console.error('createCommentItem[' + idx + '] error:', itemErr, c);
             }
@@ -509,6 +509,14 @@
   }
 
   function initSfComments() {
+    try {
+      const saved = localStorage.getItem('abeCommentSort');
+      if (saved === 'top' || saved === 'new') {
+        sfCommentsSortBy = saved;
+        document.querySelectorAll('.sf-cp-sort-btn').forEach(b =>
+          b.classList.toggle('active', b.dataset.sort === saved));
+      }
+    } catch (e) {}
     document.getElementById('sfCommentBtn')?.addEventListener('click', toggleSfComments);
     document.getElementById('sfCpClose')?.addEventListener('click', closeSfComments);
     document.getElementById('sfCpMoreBtn')?.addEventListener('click', () => loadSfComments(true));
@@ -518,6 +526,7 @@
         document.querySelectorAll('.sf-cp-sort-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         sfCommentsSortBy = btn.dataset.sort || 'top';
+        try { localStorage.setItem('abeCommentSort', sfCommentsSortBy); } catch (e) {}
         sfCommentsContinuation = null;
         loadSfComments(false);
       });
