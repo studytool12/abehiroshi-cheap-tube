@@ -8,7 +8,7 @@ const SEARCH_HIST_KEY = 'chocotube_search_history';
 const SEARCH_HIST_MAX = 20;
 
 function getSearchHistory() {
-  try { const v = JSON.parse(localStorage.getItem(SEARCH_HIST_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
+  try { const v = JSON.parse(localStorage.getItem(SEARCH_HIST_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => typeof x === 'string' && x.trim()) : []; } catch { return []; }
 }
 
 function addSearchHistory(q) {
@@ -89,9 +89,136 @@ function clearShortsHistory() {
   localStorage.removeItem(LIB_SHORTS_HIST_KEY);
 }
 
+
+/* ===== BACKUP v3 / OPML / 他アプリ取り込み (v2.09) =====
+   完全バックアップ: 設定・検索履歴・再生位置・ブロッカー・表示の好みも含める。
+   取り込みは既存データを消さず統合し、未知キー・型違い・巨大値は捨てる。
+   OPML（YouTube / FreeTube 等）と FreeTube / NewPipe の登録JSONも読める。 */
+const BACKUP_PREF_KEYS = ['ui-theme', 'abe_pref_density', 'abe_pref_accent',
+  'abe_pref_quality', 'abe_pref_speed', 'abeCommentSort'];
+const BACKUP_THEMES = ['pro', 'midnight', 'graphite', 'ember'];
+
+function _xmlEscape(s) {
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function _xmlUnescape(s) {
+  return String(s == null ? '' : s).replace(/&quot;/g, '"').replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&#(\d+);/g,
+      (m, n) => { const c = parseInt(n, 10); return c > 0 && c < 0x110000 ? String.fromCodePoint(c) : ''; })
+    .replace(/&amp;/g, '&');
+}
+function _channelIdFromUrl(url) {
+  const m = String(url || '').match(/(?:channel_id=|\/channel\/)(UC[A-Za-z0-9_-]{10,})/);
+  return m ? m[1] : '';
+}
+function buildOpmlSubscriptions(subs) {
+  const lines = (Array.isArray(subs) ? subs : [])
+    .filter(s => s && /^UC[A-Za-z0-9_-]{10,}$/.test(String(s.authorId || '')))
+    .map(s => {
+      const name = _xmlEscape(s.author || s.authorId);
+      const feed = 'https://www.youtube.com/feeds/videos.xml?channel_id=' + s.authorId;
+      return '    <outline text="' + name + '" title="' + name + '" type="rss" xmlUrl="'
+        + feed + '" htmlUrl="https://www.youtube.com/channel/' + s.authorId + '"/>';
+    });
+  return '<?xml version="1.0" encoding="UTF-8"?>\n<opml version="1.0">\n  <head>\n'
+    + '    <title>abehiroshi-cheap subscriptions</title>\n  </head>\n  <body>\n'
+    + '    <outline text="YouTube Subscriptions" title="YouTube Subscriptions">\n'
+    + lines.join('\n') + '\n    </outline>\n  </body>\n</opml>\n';
+}
+function parseOpmlSubscriptions(text) {
+  const out = []; const seen = new Set();
+  const tags = String(text || '').match(/<outline\b[^>]*>/gi) || [];
+  for (const tag of tags) {
+    const attr = (name) => {
+      const m = tag.match(new RegExp(name + '\\s*=\\s*"([^"]*)"', 'i'))
+        || tag.match(new RegExp(name + "\\s*=\\s*'([^']*)'", 'i'));
+      return m ? _xmlUnescape(m[1]) : '';
+    };
+    const id = _channelIdFromUrl(attr('xmlUrl')) || _channelIdFromUrl(attr('htmlUrl'));
+    if (!id || seen.has(id) || out.length >= 2000) continue;
+    seen.add(id);
+    out.push({ authorId: id, author: (attr('title') || attr('text') || id).slice(0, 120) });
+  }
+  return out;
+}
+/* 自前形式 / FreeTube {subscriptions:[{id,name}]} / NewPipe
+   {subscriptions:[{url,name}]} / 素の配列 を共通形へ。 */
+function normalizeImportedSubscriptions(data) {
+  const raw = Array.isArray(data) ? data
+    : (data && Array.isArray(data.subscriptions) ? data.subscriptions : []);
+  const out = []; const seen = new Set();
+  for (const x of raw) {
+    if (!x || typeof x !== 'object' || out.length >= 2000) continue;
+    const id = String(x.authorId || x.id || _channelIdFromUrl(x.url) || '').trim();
+    if (!/^UC[A-Za-z0-9_-]{10,}$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push({ ...x, authorId: id,
+      author: String(x.author || x.name || id).slice(0, 120) });
+  }
+  return out;
+}
+function sanitizeImportedSettings(raw, defaults) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const k of Object.keys(defaults || {})) {
+    if (!(k in raw)) continue;
+    const v = raw[k]; const d = defaults[k];
+    if (typeof d === 'boolean' && typeof v === 'boolean') out[k] = v;
+    else if (typeof d === 'number' && typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    else if (typeof d === 'string' && typeof v === 'string') out[k] = v.slice(0, 200);
+    else if (d && typeof d === 'object' && v && typeof v === 'object' && !Array.isArray(v)) {
+      const sub = {};
+      for (const sk of Object.keys(d)) {
+        if (typeof d[sk] === 'boolean' && typeof v[sk] === 'boolean') sub[sk] = v[sk];
+      }
+      out[k] = { ...d, ...sub };
+    }
+  }
+  return out;
+}
+function sanitizeImportedPrefs(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const k of BACKUP_PREF_KEYS) {
+    const v = raw[k];
+    if (typeof v !== 'string' || !v || v.length > 32 || !/^[A-Za-z0-9_.-]+$/.test(v)) continue;
+    if (k === 'ui-theme' && !BACKUP_THEMES.includes(v)) continue;
+    out[k] = v;
+  }
+  return out;
+}
+function _mergeSubscriptions(incoming) {
+  const existing = getSubscriptions();
+  const have = new Set(existing.map(s => s.authorId));
+  const added = incoming.filter(s => !have.has(s.authorId));
+  if (added.length) {
+    localStorage.setItem(LIB_SUBS_KEY, JSON.stringify([...added, ...existing]));
+    try { localStorage.removeItem('chocotube_subs_feed'); } catch {}
+    try { localStorage.removeItem('chocotube_subs_fresh'); } catch {}
+  }
+  return added.length;
+}
+function exportOpml() {
+  const blob = new Blob([buildOpmlSubscriptions(getSubscriptions())],
+    { type: 'text/x-opml' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `abehiroshi-cheap-subscriptions-${new Date().toISOString().slice(0,10)}.opml`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 function exportLibrary() {
+  let positions = {}; let blocker = null; const prefs = {};
+  try { positions = JSON.parse(localStorage.getItem(LIB_POSITIONS_KEY) || '{}') || {}; } catch {}
+  try { blocker = JSON.parse(localStorage.getItem('abe_blocker_v1') || 'null'); } catch {}
+  for (const k of BACKUP_PREF_KEYS) {
+    try { const v = localStorage.getItem(k); if (v != null) prefs[k] = v; } catch {}
+  }
   const payload = {
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     subscriptions: getSubscriptions(),
     history: getHistory(),
@@ -99,7 +226,12 @@ function exportLibrary() {
     playlists: getPlaylists(),
     favorites: getFavorites(),
     favPlaylists: getFavoritePlaylists(),
-    favMixes: getFavoriteMixes()
+    favMixes: getFavoriteMixes(),
+    settings: getSettings(),
+    searchHistory: getSearchHistory(),
+    positions: (positions && typeof positions === 'object' && !Array.isArray(positions)) ? positions : {},
+    blocker,
+    prefs
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -115,16 +247,73 @@ function importLibrary(file) {
     const reader = new FileReader();
     reader.onload = (e) => {
       try {
-        const data = JSON.parse(e.target.result);
-        if (data.subscriptions && Array.isArray(data.subscriptions)) {
-          const existing = getSubscriptions();
-          const merged = data.subscriptions.filter(x => x && typeof x === 'object' && x.authorId);
-          existing.forEach(s => { if (!merged.find(m => m.authorId === s.authorId)) merged.push(s); });
-          localStorage.setItem(LIB_SUBS_KEY, JSON.stringify(merged));
-          try { localStorage.removeItem('chocotube_subs_feed'); } catch {}
-          try { localStorage.removeItem('chocotube_subs_fresh'); } catch {}
+        const text = String(e.target.result || '');
+        if (text.trimStart().startsWith('<')) {
+          const subs = parseOpmlSubscriptions(text);
+          if (!subs.length) throw new Error('no subscriptions in OPML');
+          resolve({ subscriptions: _mergeSubscriptions(subs) });
+          return;
         }
-        if (data.history && Array.isArray(data.history)) {
+        const data = JSON.parse(text);
+        const summary = { subscriptions: _mergeSubscriptions(normalizeImportedSubscriptions(data)) };
+        if (data && !Array.isArray(data)) {
+          const settings = sanitizeImportedSettings(data.settings, getSettings());
+          if (Object.keys(settings).length) {
+            saveSettings({ ...getSettings(), ...settings });
+            summary.settings = Object.keys(settings).length;
+          }
+          const prefs = sanitizeImportedPrefs(data.prefs);
+          for (const k of Object.keys(prefs)) {
+            try { localStorage.setItem(k, prefs[k]); } catch {}
+          }
+          if (Object.keys(prefs).length) summary.prefs = Object.keys(prefs).length;
+          if (Array.isArray(data.searchHistory)) {
+            const merged = [...data.searchHistory.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 200)),
+              ...getSearchHistory()];
+            const dedup = [...new Set(merged)].slice(0, SEARCH_HIST_MAX);
+            localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(dedup));
+            summary.searchHistory = dedup.length;
+          }
+          if (data.positions && typeof data.positions === 'object' && !Array.isArray(data.positions)) {
+            let cur = {};
+            try { cur = JSON.parse(localStorage.getItem(LIB_POSITIONS_KEY) || '{}') || {}; } catch {}
+            if (!cur || typeof cur !== 'object' || Array.isArray(cur)) cur = {};
+            let n = 0;
+            for (const [vid, ent] of Object.entries(data.positions)) {
+              if (n >= 2000 || !/^[A-Za-z0-9_-]{6,20}$/.test(vid)) continue;
+              if (!ent || typeof ent !== 'object') continue;
+              const t = Number(ent.t); const ts = Number(ent.ts);
+              if (!Number.isFinite(t) || t <= 5 || !Number.isFinite(ts)) continue;
+              if (Date.now() - ts > POSITIONS_TTL) continue;
+              if (!cur[vid] || ts > (Number(cur[vid].ts) || 0)) { cur[vid] = { t: Math.floor(t), ts }; n++; }
+            }
+            if (n) localStorage.setItem(LIB_POSITIONS_KEY, JSON.stringify(cur));
+            summary.positions = n;
+          }
+          if (data.blocker && typeof data.blocker === 'object') {
+            let cur = { channels: [], keywords: [] };
+            try { cur = JSON.parse(localStorage.getItem('abe_blocker_v1') || 'null') || cur; } catch {}
+            const chans = Array.isArray(cur.channels) ? cur.channels : [];
+            const kws = Array.isArray(cur.keywords) ? cur.keywords : [];
+            for (const c of (Array.isArray(data.blocker.channels) ? data.blocker.channels : [])) {
+              if (!c || typeof c !== 'object' || chans.length >= 200) continue;
+              const id = String(c.id || '').trim().slice(0, 64);
+              const name = String(c.name || '').trim().slice(0, 120);
+              if ((!id && !name) || chans.some(x => (id && x.id === id)
+                  || (name && String(x.name || '').toLowerCase() === name.toLowerCase()))) continue;
+              chans.push({ id, name });
+            }
+            for (const k of (Array.isArray(data.blocker.keywords) ? data.blocker.keywords : [])) {
+              const kw = String(k || '').trim().slice(0, 80);
+              if (!kw || kws.length >= 200
+                  || kws.some(x => String(x).toLowerCase() === kw.toLowerCase())) continue;
+              kws.push(kw);
+            }
+            localStorage.setItem('abe_blocker_v1', JSON.stringify({ channels: chans, keywords: kws }));
+            summary.blocker = chans.length + kws.length;
+          }
+        }
+        if (data && !Array.isArray(data) && data.history && Array.isArray(data.history)) {
           const existing = getHistory();
           const ids = new Set(data.history.filter(x => x && typeof x === 'object').map(h => h.videoId));
           const merged = [...data.history.filter(x => x && typeof x === 'object'), ...existing.filter(h => !ids.has(h.videoId))];
@@ -132,31 +321,31 @@ function importLibrary(file) {
           if (merged.length > LIB_HIST_MAX) merged.length = LIB_HIST_MAX;
           localStorage.setItem(LIB_HIST_KEY, JSON.stringify(merged));
         }
-        if (data.playlists && Array.isArray(data.playlists)) {
+        if (data && !Array.isArray(data) && data.playlists && Array.isArray(data.playlists)) {
           const existing = getPlaylists();
           const ids = new Set(existing.map(p => p.id));
           const merged = [...existing, ...data.playlists.filter(x => x && typeof x === 'object').filter(p => !ids.has(p.id))];
           localStorage.setItem(LIB_PL_KEY, JSON.stringify(merged));
         }
-        if (data.favorites && Array.isArray(data.favorites)) {
+        if (data && !Array.isArray(data) && data.favorites && Array.isArray(data.favorites)) {
           const existing = getFavorites();
           const ids = new Set(existing.map(v => v.videoId));
           const merged = [...existing, ...data.favorites.filter(x => x && typeof x === 'object').filter(v => !ids.has(v.videoId))];
           localStorage.setItem(LIB_FAV_KEY, JSON.stringify(merged));
         }
-        if (data.favPlaylists && Array.isArray(data.favPlaylists)) {
+        if (data && !Array.isArray(data) && data.favPlaylists && Array.isArray(data.favPlaylists)) {
           const existing = getFavoritePlaylists();
           const ids = new Set(existing.map(p => p.playlistId));
           const merged = [...existing, ...data.favPlaylists.filter(x => x && typeof x === 'object').filter(p => !ids.has(p.playlistId))];
           localStorage.setItem(LIB_FAV_PL_KEY, JSON.stringify(merged));
         }
-        if (data.favMixes && Array.isArray(data.favMixes)) {
+        if (data && !Array.isArray(data) && data.favMixes && Array.isArray(data.favMixes)) {
           const existing = getFavoriteMixes();
           const ids = new Set(existing.map(m => m.mixId));
           const merged = [...existing, ...data.favMixes.filter(x => x && typeof x === 'object').filter(m => !ids.has(m.mixId))];
           localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(merged));
         }
-        if (data.shortsHistory && Array.isArray(data.shortsHistory)) {
+        if (data && !Array.isArray(data) && data.shortsHistory && Array.isArray(data.shortsHistory)) {
           const existing = getShortsHistory();
           const ids = new Set(data.shortsHistory.filter(x => x && typeof x === 'object').map(h => h.videoId));
           const merged = [...data.shortsHistory.filter(x => x && typeof x === 'object'), ...existing.filter(h => !ids.has(h.videoId))];
@@ -164,7 +353,7 @@ function importLibrary(file) {
           if (merged.length > LIB_SHORTS_HIST_MAX) merged.length = LIB_SHORTS_HIST_MAX;
           localStorage.setItem(LIB_SHORTS_HIST_KEY, JSON.stringify(merged));
         }
-        resolve();
+        resolve(summary);
       } catch (err) { reject(err); }
     };
     reader.onerror = reject;

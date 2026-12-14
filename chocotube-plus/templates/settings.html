@@ -280,7 +280,7 @@
         <div class="settings-row">
           <div class="settings-row-info">
             <div class="settings-row-label">履歴とお気に入りを書き出す</div>
-            <div class="settings-row-desc">視聴履歴・お気に入り・登録チャンネル・プレイリストをJSONファイルでダウンロードします</div>
+            <div class="settings-row-desc">視聴履歴・お気に入り・登録チャンネル・プレイリストに加え、設定・検索履歴・再生位置・ブロッカー・テーマもJSONファイルでダウンロードします</div>
           </div>
           <button class="settings-danger-btn" id="backupExportBtn">書き出す</button>
         </div>
@@ -288,13 +288,21 @@
         <div class="settings-row settings-row--col">
           <div class="settings-row-info">
             <div class="settings-row-label">バックアップから復元する</div>
-            <div class="settings-row-desc">書き出したJSONファイルを読み込んで復元します。今あるデータは消えず、足りない分だけ追加されます</div>
+            <div class="settings-row-desc">書き出したJSONのほか、OPMLやFreeTube／NewPipeの登録ファイルも読み込めます。今あるデータは消えず、足りない分だけ追加されます（設定は再読み込みで反映）</div>
           </div>
           <div class="wallpaper-custom-row">
-            <input type="file" id="backupImportInput" accept=".json,application/json" hidden />
+            <input type="file" id="backupImportInput" accept=".json,.opml,.xml,application/json,text/x-opml" hidden />
             <button class="settings-danger-btn wallpaper-apply-btn" id="backupImportBtn" type="button">ファイルを選ぶ</button>
             <span class="settings-row-desc" id="backupImportMsg"></span>
           </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">登録チャンネルをOPMLで書き出す</div>
+            <div class="settings-row-desc">YouTubeやFreeTubeなど他のアプリへ登録チャンネルを持っていけるOPMLファイルでダウンロードします</div>
+          </div>
+          <button class="settings-danger-btn" id="opmlExportBtn">書き出す</button>
         </div>
 
         <div class="settings-row">

@@ -16,15 +16,15 @@ def check(name, cond):
     print(("PASS " if cond else "FAIL ") + name)
     if not cond: failures.append(name)
 
-check("version sync 2.08",
+check("version sync",
       json.loads((ROOT / "version.json").read_text())["ver"]
-      == core.APP_VERSION == CURRENT_VERSION == "2.08")
+      == core.APP_VERSION == CURRENT_VERSION)
 spec = importlib.util.spec_from_file_location("ld", ROOT / "routers/links_data.py")
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 check("links 186", len(m.DISTRIBUTION_LINKS) == 186)
 about = (ROOT / "templates/about.html").read_text()
 check("about changelog", "v2.08" in about and "劣化応答" in about)
-check("readme badge", "version-2.08" in (ROOT / "README.md").read_text())
+check("readme badge", ("version-" + core.APP_VERSION) in (ROOT / "README.md").read_text())
 
 def muxed(itag, label, url):
     return {"url": url, "itag": str(itag), "type": "video/mp4",

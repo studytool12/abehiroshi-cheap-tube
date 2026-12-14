@@ -57,6 +57,7 @@ function initSettings() {
   const backupImportBtn       = document.getElementById('backupImportBtn');
   const backupImportInput     = document.getElementById('backupImportInput');
   const backupImportMsg       = document.getElementById('backupImportMsg');
+  const opmlExportBtn         = document.getElementById('opmlExportBtn');
   const toast                 = document.getElementById('savedToast');
 
   const thumbnailModeSelect   = document.getElementById('thumbnailModeSelect');
@@ -360,6 +361,11 @@ function initSettings() {
     showToast();
   });
 
+  if (opmlExportBtn) opmlExportBtn.addEventListener('click', () => {
+    exportOpml();
+    showToast();
+  });
+
   if (backupImportBtn && backupImportInput) {
     backupImportBtn.addEventListener('click', () => backupImportInput.click());
     backupImportInput.addEventListener('change', async () => {
@@ -367,11 +373,12 @@ function initSettings() {
       if (!file) return;
       if (backupImportMsg) backupImportMsg.textContent = '読み込み中...';
       try {
-        await importLibrary(file);
-        if (backupImportMsg) backupImportMsg.textContent = '復元しました';
+        const summary = await importLibrary(file);
+        const added = summary && summary.subscriptions ? `（登録チャンネル ${summary.subscriptions}件追加）` : '';
+        if (backupImportMsg) backupImportMsg.textContent = '復元しました' + added + '。設定は再読み込みで反映されます';
         showToast();
       } catch {
-        if (backupImportMsg) backupImportMsg.textContent = '読み込みに失敗しました。JSONファイルか確認してください';
+        if (backupImportMsg) backupImportMsg.textContent = '読み込みに失敗しました。JSON／OPMLファイルか確認してください';
       }
       backupImportInput.value = '';
       setTimeout(() => { if (backupImportMsg) backupImportMsg.textContent = ''; }, 4000);
