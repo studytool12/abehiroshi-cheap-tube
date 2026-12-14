@@ -495,6 +495,26 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         return response
 
 
+# v1.79: 経路別内訳のキー数上限。未認証・ブロック中の応答も数えるため、
+# ランダムなURLを叩かれるたびキーが増え続けるとメモリとKV保存量が
+# 膨らむ。上限を超えた新規経路と、再読込時に捨てられる64文字超の
+# キーは "_other" にまとめる（合計のバイト数・回数は従来通り数える）。
+_BANDWIDTH_GROUP_MAX = 128
+_BANDWIDTH_GROUP_OTHER = "_other"
+
+
+def _bandwidth_group(path: str, by_path: dict) -> str:
+    parts = [p for p in path.split("/") if p]
+    group = "/".join(parts[:2]) if parts else "/"
+    if group.startswith("api/"):
+        group = "api/" + (parts[1] if len(parts) > 1 else "")
+    if group in by_path:
+        return group
+    if len(group) > 64 or len(by_path) >= _BANDWIDTH_GROUP_MAX:
+        return _BANDWIDTH_GROUP_OTHER
+    return group
+
+
 class BandwidthMiddleware(BaseHTTPMiddleware):
     """v1.40 帯域監視：このサーバーが実際に送った量を数える。
     応答の本体を中継しながらバイト数を足す（送る内容は変えない）。
@@ -506,13 +526,10 @@ class BandwidthMiddleware(BaseHTTPMiddleware):
         core.maybe_schedule_bandwidth_maintenance()
         response = await call_next(request)
         path = request.url.path
-        # パスを種類ごとにまとめる（先頭2区切りまで）。
-        parts = [p for p in path.split("/") if p]
-        group = "/".join(parts[:2]) if parts else "/"
-        if group.startswith("api/"):
-            group = "api/" + (parts[1] if len(parts) > 1 else "")
+        # パスを種類ごとにまとめる（先頭2区切りまで、上限付き）。
         core.BANDWIDTH["requests"] += 1
         by_path = core.BANDWIDTH["by_path"]
+        group = _bandwidth_group(path, by_path)
         entry = by_path.get(group)
         if entry is None:
             entry = by_path[group] = {"bytes": 0, "requests": 0}
