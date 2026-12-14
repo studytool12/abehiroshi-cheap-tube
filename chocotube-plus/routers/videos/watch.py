@@ -1086,12 +1086,26 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             except Exception:
                 result = None
 
-        if result is None or (isinstance(result, dict) and result.get("error")):
+        if (result is None or (isinstance(result, dict) and result.get("error"))
+                or _is_thin_videoinfo(result)):
             # v1.92 緊急修理: Invidious 全滅時でもメタデータを返す。
             # Worker 補充経由でもプレイヤーAPI直叩きは循環しない。
+            # v1.96: Worker KV に残った薄い結果（タイトルのみ、24時間
+            # 新鮮扱い）でもここで補完を試し、充実した結果が取れたら
+            # そちらを返す。補完も薄ければ元の結果のまま短TTLで返す。
             meta = await _fetch_player_metadata(video_id)
-            if meta is not None:
-                result = meta
+            if meta is not None and (not _is_thin_videoinfo(meta)
+                                     or _is_thin_videoinfo(result)
+                                     or result is None
+                                     or (isinstance(result, dict)
+                                         and result.get("error"))):
+                if not _is_thin_videoinfo(meta) or result is None or (
+                        isinstance(result, dict) and result.get("error")):
+                    result = meta
+                elif meta.get("videoThumbnails") and not (
+                        isinstance(result, dict)
+                        and result.get("videoThumbnails")):
+                    result = meta
 
         if result is not None:
             is_error = isinstance(result, dict) and result.get("error")

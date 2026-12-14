@@ -1911,6 +1911,14 @@ function publicVideoinfo(data) {
   return out;
 }
 
+// v1.96: タイトルだけの薄いメタデータか（Render 側 _is_thin_videoinfo と同判定）。
+// 旧形式キャッシュが24時間「新鮮」扱いで残ると作者・尺が空の表示が続くため、
+// 薄い結果は新鮮扱いせず取り直し、保存・共有キャッシュも短くする。
+function isThinVideoinfo(data) {
+  if (!data || typeof data !== "object" || !data.title) return false;
+  return !data.author && !(Number(data.lengthSeconds) > 0);
+}
+
 async function handleCacheVideoinfo(request, env, url, ctx) {
   const t0 = Date.now();
   const videoId = decodeURIComponent(url.pathname.slice("/api/cache/videoinfo/".length));
@@ -1951,7 +1959,7 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
   const videoinfoFreshSeconds = cfg.ttl.videoinfo_hours * 60 * 60;
 
   // 新鮮なキャッシュがあれば Render に触らず即返す。
-  if (envelope && envelope.data && nowSeconds - (envelope.cachedAt || 0) < videoinfoFreshSeconds) {
+  if (envelope && envelope.data && !isThinVideoinfo(envelope.data) && nowSeconds - (envelope.cachedAt || 0) < videoinfoFreshSeconds) {
     if (ctx) {
       if (Math.random() < 0.1) ctx.waitUntil(recordCacheStat(env, "videoinfo", "hit"));
       // v1.35：新鮮さの半分（下限12時間・上限3日）を過ぎていたら期限を延ばす。
@@ -1987,7 +1995,7 @@ async function handleCacheVideoinfo(request, env, url, ctx) {
         env.ABE_CACHE.put(
           cacheKey,
           JSON.stringify({ data: freshData, cachedAt: nowSeconds }),
-          { expirationTtl: VIDEOINFO_STORE_SECONDS },
+          { expirationTtl: isThinVideoinfo(freshData) ? 300 : VIDEOINFO_STORE_SECONDS },
         ).catch(() => {}),
       );
       ctx.waitUntil(recordRateHit(env, rateKey, effectiveCount + 1, inWindow ? rate.firstAt : nowSeconds));
@@ -2015,7 +2023,9 @@ function cacheResponse(obj, status, cacheStatus, extraHeaders = {}) {
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Access-Control-Allow-Origin": "*",
-      "Cache-Control": "public, max-age=300, s-maxage=3600",
+      "Cache-Control": isThinVideoinfo(obj)
+        ? "public, max-age=60, s-maxage=60"
+        : "public, max-age=300, s-maxage=3600",
       "X-Cache": cacheStatus,
       ...extraHeaders,
     },
