@@ -75,7 +75,7 @@ async def main():
         r1 = await core.proxy_parallel(
             "video", "/api/v1/videos/x", override_instances=[a, b])
         check("failover still works", r1["used_instance"] == b)
-        check("first run tried head first", calls == [a, b])
+        check("first run tries healthy first (v2.13 matrix demotion)", calls == [b] and r1["used_instance"] == b)
         calls.clear()
         r2 = await core.proxy_parallel(
             "video", "/api/v1/videos/y", override_instances=[a, b])

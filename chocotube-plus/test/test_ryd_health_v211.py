@@ -60,7 +60,8 @@ async def run():
 asyncio.run(run())
 
 from routers import health as H
-check("health routes shape", H._route_health() == {"playback": [], "instances": []})
+_rh = H._route_health()
+check("health routes shape", set(_rh) == {"playback", "instances", "matrix"} and set(_rh["matrix"]) == {"playback", "instances"})
 hh = (ROOT / "templates/health.html").read_text()
 check("health page routes", 'id="routeRows"' in hh and "renderRoutes" in hh)
 base = (ROOT / "templates/base.html").read_text()

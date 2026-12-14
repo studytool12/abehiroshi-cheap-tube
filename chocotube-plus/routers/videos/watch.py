@@ -1807,8 +1807,41 @@ _ROUTE_HEALTH: dict = {}
 _ROUTE_COOLDOWN_BASE = 60.0
 _ROUTE_COOLDOWN_MAX = 300.0
 
+# v2.13 健全性マトリクス（再生経路側）: クールダウンとは別に累計
+# 成功/失敗と最終成功/失敗時刻を記録し、healthページで見えるように
+# する。経路選択の順序は変えない（表示と判断材料のみ）。
+_ROUTE_STATS: dict = {}
+
+
+def _route_stat_record(name: str, ok: bool) -> None:
+    now = time.time()
+    st = _ROUTE_STATS.setdefault(name, {"ok": 0, "fail": 0, "last_ok": 0.0, "last_fail": 0.0})
+    st["ok" if ok else "fail"] += 1
+    st["last_ok" if ok else "last_fail"] = now
+
+
+def route_matrix_snapshot(now: float | None = None) -> list:
+    now = time.time() if now is None else now
+    out = []
+    for name, st in _ROUTE_STATS.items():
+        total = int(st.get("ok") or 0) + int(st.get("fail") or 0)
+        if total <= 0:
+            continue
+        health = _ROUTE_HEALTH.get(name) or {}
+        cooling = int(health.get("until", 0) - now)
+        out.append({
+            "name": name, "ok": int(st.get("ok") or 0), "fail": int(st.get("fail") or 0),
+            "rate": round(int(st.get("ok") or 0) / total, 3),
+            "cooling_sec": cooling if cooling > 0 else 0,
+            "last_ok_ago_sec": int(now - st["last_ok"]) if st.get("last_ok") else None,
+            "last_fail_ago_sec": int(now - st["last_fail"]) if st.get("last_fail") else None,
+        })
+    out.sort(key=lambda e: (-e["rate"], e["name"]))
+    return out
+
 
 def _route_record_failure(name: str) -> None:
+    _route_stat_record(name, False)
     now = time.time()
     entry = _ROUTE_HEALTH.get(name) or {"fails": 0, "until": 0.0}
     entry["fails"] = int(entry.get("fails") or 0) + 1
@@ -1820,6 +1853,7 @@ def _route_record_failure(name: str) -> None:
 
 def _route_record_success(name: str) -> None:
     _ROUTE_HEALTH.pop(name, None)
+    _route_stat_record(name, True)
 
 
 def _route_cooling(name: str) -> bool:

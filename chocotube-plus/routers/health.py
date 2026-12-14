@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from core import get_client, instance_health_snapshot
+from core import get_client, instance_health_snapshot, instance_matrix_snapshot
 from routers.vip import WORKER_BASE_URL
 
 router = APIRouter()
@@ -171,7 +171,18 @@ def _route_health() -> dict:
         instances = instance_health_snapshot()
     except Exception:
         instances = []
-    return {"playback": playback, "instances": instances}
+    # v2.13 健全性マトリクス（累計成功率・平均応答・最終成功/失敗）
+    try:
+        from routers.videos.watch import route_matrix_snapshot
+        matrix_playback = route_matrix_snapshot()
+    except Exception:
+        matrix_playback = []
+    try:
+        matrix_instances = instance_matrix_snapshot()
+    except Exception:
+        matrix_instances = []
+    return {"playback": playback, "instances": instances,
+            "matrix": {"playback": matrix_playback, "instances": matrix_instances}}
 
 
 @router.get("/api/health")

@@ -9,13 +9,13 @@ failures=[]
 def check(n,c):
     print(("PASS " if c else "FAIL ")+n)
     if not c: failures.append(n)
-check("version sync 2.12", json.loads((ROOT/"version.json").read_text())["ver"]==core.APP_VERSION==CURRENT_VERSION=="2.12")
+check("version sync", json.loads((ROOT/"version.json").read_text())["ver"]==core.APP_VERSION==CURRENT_VERSION)
 spec=importlib.util.spec_from_file_location("ld",ROOT/"routers/links_data.py")
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 check("links 186", len(m.DISTRIBUTION_LINKS)==186)
 about=(ROOT/"templates/about.html").read_text()
 check("about changelog","v2.12" in about and "DeArrow" in about and "テレビモード" in about)
-check("readme badge","version-2.12" in (ROOT/"README.md").read_text())
+check("readme badge","version-"+core.APP_VERSION in (ROOT/"README.md").read_text())
 from routers.videos import watch as W
 # locked wins over higher-vote unlocked and junk
 payload={"dQw4w9WgXcQ":{"titles":[

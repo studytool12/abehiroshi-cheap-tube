@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "2.12"
+APP_VERSION = "2.13"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1266,9 +1266,124 @@ _INSTANCE_HEALTH: dict = {}
 _INSTANCE_COOLDOWN_BASE = 60.0
 _INSTANCE_COOLDOWN_MAX = 600.0
 
+# v2.13 健全性マトリクス: クールダウン（直近の連続失敗）とは別に、
+# インスタンスごとの累計成功/失敗・応答時間EWMA・最終成功/失敗時刻を
+# 記録する。healthページでの可視化と、成績の悪いインスタンスの
+# 後回し（下記 _order_instances_by_health）に使う。プロセス内のみ。
+_INSTANCE_STATS: dict = {}
+_INSTANCE_STATS_MAX = 500
 
-def _instance_record_failure(base: str, now: float | None = None) -> None:
+
+def _instance_stat(base: str) -> dict:
+    st = _INSTANCE_STATS.get(base)
+    if st is None:
+        if len(_INSTANCE_STATS) >= _INSTANCE_STATS_MAX:
+            # 最も古く触られたものから捨てる（記録が無い扱いに戻るだけ）
+            oldest = min(_INSTANCE_STATS, key=lambda k: _INSTANCE_STATS[k].get("last_at", 0))
+            _INSTANCE_STATS.pop(oldest, None)
+        st = {"ok": 0, "fail": 0, "ewma_ms": None, "last_ok": 0.0, "last_fail": 0.0, "last_at": 0.0, "recent": []}
+        _INSTANCE_STATS[base] = st
+    return st
+
+
+def _instance_stat_record(base: str, ok: bool, latency_ms: float | None = None, now: float | None = None) -> None:
     now = time.time() if now is None else now
+    st = _instance_stat(base)
+    st["ok" if ok else "fail"] += 1
+    st.setdefault("recent", []).append(bool(ok))
+    del st["recent"][:-10]
+    st["last_ok" if ok else "last_fail"] = now
+    st["last_at"] = now
+    if latency_ms is not None and latency_ms >= 0:
+        prev = st.get("ewma_ms")
+        st["ewma_ms"] = float(latency_ms) if prev is None else prev * 0.7 + float(latency_ms) * 0.3
+
+
+def instance_matrix_snapshot(now: float | None = None) -> list:
+    """v2.13 健全性マトリクス。試行実績のあるインスタンスを成績順に返す。
+    公開レジストリのホスト名のみで、秘密情報は含まない。"""
+    from urllib.parse import urlparse
+    now = time.time() if now is None else now
+    out = []
+    for base, st in _INSTANCE_STATS.items():
+        total = int(st.get("ok") or 0) + int(st.get("fail") or 0)
+        if total <= 0:
+            continue
+        health = _INSTANCE_HEALTH.get(base) or {}
+        cooling = int(health.get("until", 0) - now)
+        out.append({
+            "host": urlparse(base).hostname or base,
+            "ok": int(st.get("ok") or 0), "fail": int(st.get("fail") or 0),
+            "rate": round(int(st.get("ok") or 0) / total, 3),
+            "avg_ms": int(st["ewma_ms"]) if st.get("ewma_ms") is not None else None,
+            "cooling_sec": cooling if cooling > 0 else 0,
+            "last_ok_ago_sec": int(now - st["last_ok"]) if st.get("last_ok") else None,
+            "last_fail_ago_sec": int(now - st["last_fail"]) if st.get("last_fail") else None,
+        })
+    out.sort(key=lambda e: (-e["rate"], e["avg_ms"] if e["avg_ms"] is not None else 10**9, e["host"]))
+    return out[:50]
+
+# v2.13 健全性マトリクス: クールダウン（直近の連続失敗）とは別に、
+# インスタンスごとの累計成功/失敗・応答時間EWMA・最終成功/失敗時刻を
+# 記録する。healthページでの可視化と、成績の悪いインスタンスの
+# 後回し（下記 _order_instances_by_health）に使う。プロセス内のみ。
+_INSTANCE_STATS: dict = {}
+_INSTANCE_STATS_MAX = 500
+
+
+def _instance_stat(base: str) -> dict:
+    st = _INSTANCE_STATS.get(base)
+    if st is None:
+        if len(_INSTANCE_STATS) >= _INSTANCE_STATS_MAX:
+            # 最も古く触られたものから捨てる（記録が無い扱いに戻るだけ）
+            oldest = min(_INSTANCE_STATS, key=lambda k: _INSTANCE_STATS[k].get("last_at", 0))
+            _INSTANCE_STATS.pop(oldest, None)
+        st = {"ok": 0, "fail": 0, "ewma_ms": None, "last_ok": 0.0, "last_fail": 0.0, "last_at": 0.0, "recent": []}
+        _INSTANCE_STATS[base] = st
+    return st
+
+
+def _instance_stat_record(base: str, ok: bool, latency_ms: float | None = None, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    st = _instance_stat(base)
+    st["ok" if ok else "fail"] += 1
+    st.setdefault("recent", []).append(bool(ok))
+    del st["recent"][:-10]
+    st["last_ok" if ok else "last_fail"] = now
+    st["last_at"] = now
+    if latency_ms is not None and latency_ms >= 0:
+        prev = st.get("ewma_ms")
+        st["ewma_ms"] = float(latency_ms) if prev is None else prev * 0.7 + float(latency_ms) * 0.3
+
+
+def instance_matrix_snapshot(now: float | None = None) -> list:
+    """v2.13 健全性マトリクス。試行実績のあるインスタンスを成績順に返す。
+    公開レジストリのホスト名のみで、秘密情報は含まない。"""
+    from urllib.parse import urlparse
+    now = time.time() if now is None else now
+    out = []
+    for base, st in _INSTANCE_STATS.items():
+        total = int(st.get("ok") or 0) + int(st.get("fail") or 0)
+        if total <= 0:
+            continue
+        health = _INSTANCE_HEALTH.get(base) or {}
+        cooling = int(health.get("until", 0) - now)
+        out.append({
+            "host": urlparse(base).hostname or base,
+            "ok": int(st.get("ok") or 0), "fail": int(st.get("fail") or 0),
+            "rate": round(int(st.get("ok") or 0) / total, 3),
+            "avg_ms": int(st["ewma_ms"]) if st.get("ewma_ms") is not None else None,
+            "cooling_sec": cooling if cooling > 0 else 0,
+            "last_ok_ago_sec": int(now - st["last_ok"]) if st.get("last_ok") else None,
+            "last_fail_ago_sec": int(now - st["last_fail"]) if st.get("last_fail") else None,
+        })
+    out.sort(key=lambda e: (-e["rate"], e["avg_ms"] if e["avg_ms"] is not None else 10**9, e["host"]))
+    return out[:50]
+
+
+def _instance_record_failure(base: str, now: float | None = None, latency_ms: float | None = None) -> None:
+    now = time.time() if now is None else now
+    _instance_stat_record(base, False, latency_ms, now)
     entry = _INSTANCE_HEALTH.get(base) or {"fails": 0, "until": 0.0}
     entry["fails"] = int(entry.get("fails") or 0) + 1
     cooldown = min(
@@ -1282,8 +1397,9 @@ def _instance_record_failure(base: str, now: float | None = None) -> None:
             _INSTANCE_HEALTH.pop(k, None)
 
 
-def _instance_record_success(base: str) -> None:
+def _instance_record_success(base: str, latency_ms: float | None = None) -> None:
     _INSTANCE_HEALTH.pop(base, None)
+    _instance_stat_record(base, True, latency_ms)
 
 
 def instance_health_snapshot(now: float | None = None) -> list:
@@ -1313,6 +1429,26 @@ def _order_instances_by_health(instances: list, now: float | None = None) -> lis
         else:
             healthy.append(base)
     cooling.sort(key=lambda b: _INSTANCE_HEALTH[b].get("until", 0))
+    # v2.13: 実績が十分（4回以上）あって成功率50%未満、または平均応答
+    # 6秒超のインスタンスは、クールダウン明けでも通常組の後ろへ回す。
+    # 実績不足のものは従来順のまま（動作確認済み先頭の意図を壊さない）。
+    # 安定ソートなので同条件内では元の優先順を維持する。
+    def _demoted(base: str) -> int:
+        st = _INSTANCE_STATS.get(base)
+        if not st:
+            return 0
+        recent = st.get("recent") or []
+        # 直近10回の成績で判定し、最後が成功なら回復扱いで後回ししない
+        # （クールダウン明けのプローブ成功で元の順位に戻る）。
+        if len(recent) >= 4 and not recent[-1] and sum(recent) / len(recent) < 0.5:
+            return 1
+        total = int(st.get("ok") or 0) + int(st.get("fail") or 0)
+        if total < 4:
+            return 0
+        if st.get("ewma_ms") is not None and st["ewma_ms"] > 6000:
+            return 1
+        return 0
+    healthy.sort(key=_demoted)
     return healthy + cooling
 
 
@@ -1595,6 +1731,15 @@ async def proxy_parallel(
     stale キャッシュの順で返し、どちらも無ければ例外にする。
     レジストリ取得・inflight 合流待ちも予算に含める。"""
     cache_key = f"{category}:{invidious_path}"
+    # v2.13: override（proxy_stream）/exclude 時もキャッシュ・inflight
+    # 合流・stale-if-error を有効にする。条件が違う結果を混ぜないよう、
+    # キーに override/exclude 一覧の指紋を含める（従来は無条件で
+    # キャッシュ対象外だったため、同じ動画の再生要求が毎回全インスタ
+    # ンス走査になっていた）。
+    if override_instances is not None or exclude_list:
+        import hashlib
+        fp_src = "\n".join(sorted(override_instances or [])) + "|" + "\n".join(sorted(exclude_list or []))
+        cache_key += "|fp:" + hashlib.sha1(fp_src.encode()).hexdigest()[:12]
     ttl = _proxy_resp_ttl.get(category, _PROXY_RESP_DEFAULT_TTL)
     if budget is None:
         budget = _PROXY_BUDGET_BY_CATEGORY.get(category, _PROXY_BUDGET_DEFAULT)
@@ -1603,7 +1748,7 @@ async def proxy_parallel(
     def remaining() -> float:
         return deadline - time.monotonic()
 
-    cacheable = not no_cache and not exclude_list and override_instances is None
+    cacheable = not no_cache
     if cacheable:
         cached = _proxy_cache_get(cache_key)
         if cached is not None:
@@ -1667,6 +1812,7 @@ async def proxy_parallel(
             if remaining() <= 0:
                 errors.append("budget_exceeded")
                 break
+            _t0 = time.monotonic()
             try:
                 result = await asyncio.wait_for(
                     _try_instance(base, invidious_path),
@@ -1675,16 +1821,16 @@ async def proxy_parallel(
                 # 予算で切った試行も失敗として記録し、次回は後回しにする
                 # （従来は wait_for キャンセル時に記録されず、遅い
                 # インスタンスを毎回先頭で踏み直していた）。
-                _instance_record_failure(base)
+                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
                 errors.append(f"{base}:budget_exceeded")
                 break
             except asyncio.CancelledError:
                 # 外側（videoinfo の予算等）から切られた場合も、
                 # 応答が間に合わなかった事実は健全性に残す。
-                _instance_record_failure(base)
+                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
                 raise
             except Exception as exc:
-                _instance_record_failure(base)
+                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
                 msg = str(exc) or type(exc).__name__
                 errors.append(f"{base}:{msg}")
                 continue
@@ -1694,10 +1840,10 @@ async def proxy_parallel(
                 # 失敗として記録し、次のインスタンスへ進む（従来は
                 # ここで確定してエラー画面になり、成功記録で
                 # クールダウンまで消えていた）。
-                _instance_record_failure(base)
+                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
                 errors.append(f"{base}:error_body")
                 continue
-            _instance_record_success(base)
+            _instance_record_success(base, latency_ms=(time.monotonic() - _t0) * 1000)
             if prefer_valid_videos:
                 if _has_valid_videos(result["data"]):
                     winner = result
@@ -1717,8 +1863,8 @@ async def proxy_parallel(
         best = winner or fallback
         if best is None:
             # 全滅・予算切れでも、少し古い結果があればエラーよりまし
-            # （stale-if-error）。exclude/override 時は別条件の結果を
-            # 混ぜないため stale を使わない。
+            # （stale-if-error）。exclude/override 時はキーの指紋で条件が
+            # 分かれているため、同じ条件の stale だけが返る。
             stale = _proxy_cache_get_stale(cache_key) if cacheable else None
             if stale is not None:
                 if not fut.done():
