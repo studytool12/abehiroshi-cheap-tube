@@ -99,6 +99,7 @@ function renderVideoInfo(meta, videoId) {
   const date = formatPublishedText(meta.publishedText || '');
   const likes = meta.likeCount ? `👍 ${meta.likeCount.toLocaleString()}` : '';
   const metaParts = [views, date, likes].filter(Boolean);
+  if (typeof abeRydAttach === 'function') abeRydAttach(videoId);
   document.getElementById('watchMeta').innerHTML = metaParts.map((p, i) =>
     i < metaParts.length - 1
       ? `<span>${escapeHtml(p)}</span><span class="meta-sep">·</span>`

@@ -1023,6 +1023,89 @@ async def sponsorblock_segments(video_id: str):
     return JSONResponse({"videoId": video_id, "segments": segments})
 
 
+# ── Return YouTube Dislike 低評価数 (v2.11) ────────────────────────────────
+# 推定低評価数は Return YouTube Dislike (https://returnyoutubedislike.com)
+# の公開APIから取得する（再生設定とAboutに帰属表示）。上流が落ちても
+# available:false を返して再生・表示を止めない（fail-open）。
+# メモリキャッシュ＋single-flight で上流への問い合わせを共有する。
+_RYD_CACHE: dict = {}
+_RYD_INFLIGHT: dict = {}
+_RYD_TTL = 6 * 3600
+_RYD_TTL_ERROR = 120
+_RYD_CACHE_MAX = 500
+
+
+def _ryd_normalize(payload) -> dict | None:
+    """上流応答を検証して正規化する。壊れた値は None（表示しない）。"""
+    if not isinstance(payload, dict):
+        return None
+    out = {}
+    for key in ("likes", "dislikes", "viewCount"):
+        v = payload.get(key)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            return None
+        v = int(v)
+        if v < 0 or v > 10**13:
+            return None
+        out[key] = v
+    rating = payload.get("rating")
+    out["rating"] = (round(float(rating), 3)
+                     if isinstance(rating, (int, float))
+                     and not isinstance(rating, bool)
+                     and 0 <= float(rating) <= 5 else None)
+    return out
+
+
+async def _ryd_fetch_and_store(video_id: str) -> dict | None:
+    result = None
+    ttl = _RYD_TTL_ERROR
+    try:
+        client = await get_client()
+        r = await client.get(
+            "https://returnyoutubedislikeapi.com/votes",
+            params={"videoId": video_id},
+            timeout=httpx.Timeout(connect=3.0, read=5.0, write=3.0, pool=3.0),
+            headers={"User-Agent": "abehiroshi-cheap (Return YouTube Dislike client)"},
+        )
+        r.raise_for_status()
+        result = _ryd_normalize(r.json())
+        ttl = _RYD_TTL if result else _RYD_TTL_ERROR
+    except Exception:
+        result = None
+    if len(_RYD_CACHE) >= _RYD_CACHE_MAX:
+        now = time.time()
+        for k in [k for k, (exp, _v) in _RYD_CACHE.items() if exp <= now]:
+            _RYD_CACHE.pop(k, None)
+        while len(_RYD_CACHE) >= _RYD_CACHE_MAX:
+            _RYD_CACHE.pop(min(_RYD_CACHE, key=lambda k: _RYD_CACHE[k][0]), None)
+    _RYD_CACHE[video_id] = (time.time() + ttl, result)
+    return result
+
+
+@router.get("/api/ryd/{video_id}")
+async def ryd_votes(video_id: str):
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    cached = _RYD_CACHE.get(video_id)
+    if cached and cached[0] > time.time():
+        result = cached[1]
+    else:
+        task = _RYD_INFLIGHT.get(video_id)
+        if task is None or task.done():
+            task = asyncio.ensure_future(_ryd_fetch_and_store(video_id))
+            _RYD_INFLIGHT[video_id] = task
+        try:
+            result = await asyncio.shield(task)
+        except Exception:
+            result = None
+        finally:
+            if task.done() and _RYD_INFLIGHT.get(video_id) is task:
+                _RYD_INFLIGHT.pop(video_id, None)
+    if not result:
+        return JSONResponse({"videoId": video_id, "available": False})
+    return JSONResponse({"videoId": video_id, "available": True, **result})
+
+
 _VIDEOINFO_CACHE: dict = {}
 # v1.94: videoinfo 全体の待ち予算。フロントの取得上限は20秒、Worker の
 # オリジン取得（KV補充）の上限は10秒で、従来は Invidious レジストリ候補を
@@ -1619,6 +1702,16 @@ def _route_record_success(name: str) -> None:
 def _route_cooling(name: str) -> bool:
     entry = _ROUTE_HEALTH.get(name)
     return bool(entry and entry.get("until", 0) > time.time())
+
+
+def route_health_snapshot(now: float | None = None) -> list:
+    """v2.11 経路ヘルス可視化用。クールダウン中の再生経路だけを返す。"""
+    now = time.time() if now is None else now
+    out = [{"name": name, "fails": int(e.get("fails") or 0),
+            "cooling_sec": int(e.get("until", 0) - now)}
+           for name, e in _ROUTE_HEALTH.items() if e.get("until", 0) > now]
+    out.sort(key=lambda e: (-e["fails"], e["name"]))
+    return out
 
 
 def _budget_timeout(deadline: float | None, cap: float) -> float | None:

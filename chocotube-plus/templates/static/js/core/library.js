@@ -472,6 +472,8 @@ function getSettings() {
     ambientLight: false, codecPref: 'auto',
     /* v2.10 ローカル推薦（既定ON・端末内のみ）／ホバー先読み（既定ON） */
     localRecommend: true, hoverPrefetch: true,
+    /* v2.11 低評価数表示（既定ON、Return YouTube Dislike） */
+    showDislikes: true,
     searchRegion: 'JP', searchSort: 'relevance', searchDate: '', searchDuration: '',
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,

@@ -1,0 +1,12 @@
+import { readFileSync } from 'fs';
+let fails = 0;
+const check = (n, c) => { console.log((c ? 'PASS ' : 'FAIL ') + n); if (!c) fails++; };
+const src = readFileSync(new URL('../templates/static/js/watch/watch-ryd.js', import.meta.url), 'utf8');
+check('fail-open catch', src.includes('.catch(() => {})'));
+check('seq guard', src.includes('my === seq'));
+check('toggle wired', src.includes('rydToggle') && src.includes('showDislikes'));
+check('attribution title', src.includes('Return YouTube Dislike'));
+const health = readFileSync(new URL('../templates/health.html', import.meta.url), 'utf8');
+check('health routes render', health.includes('renderRoutes(d.routes'));
+console.log(fails ? 'FAILURES' : 'ALL PASS');
+process.exit(fails ? 1 : 0);

@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "2.10"
+APP_VERSION = "2.11"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1284,6 +1284,23 @@ def _instance_record_failure(base: str, now: float | None = None) -> None:
 
 def _instance_record_success(base: str) -> None:
     _INSTANCE_HEALTH.pop(base, None)
+
+
+def instance_health_snapshot(now: float | None = None) -> list:
+    """v2.11 経路ヘルス可視化用。回避中のインスタンスだけを返す。
+    公開レジストリのホスト名のみで、秘密情報は含まない。"""
+    from urllib.parse import urlparse
+    now = time.time() if now is None else now
+    out = []
+    for base, entry in _INSTANCE_HEALTH.items():
+        remain = int(entry.get("until", 0) - now)
+        if remain <= 0:
+            continue
+        out.append({"host": urlparse(base).hostname or base,
+                    "fails": int(entry.get("fails") or 0),
+                    "cooling_sec": remain})
+    out.sort(key=lambda e: (-e["fails"], e["host"]))
+    return out[:50]
 
 
 def _order_instances_by_health(instances: list, now: float | None = None) -> list:

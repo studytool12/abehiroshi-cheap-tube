@@ -47,6 +47,7 @@
     <p class="sub">各サービスの状態（30秒ごとに自動更新・タブが隠れている間は止まる）</p>
     <div class="banner" id="overallBanner">確認中…</div>
     <div id="rows"></div>
+    <div id="routeRows"></div>
     <div class="checked" id="checkedAt">確認中…</div>
     <button class="btn" id="deepBtn" type="button">APIの詳細を確認する</button>
     <div id="deepRows"></div>
@@ -104,13 +105,33 @@
     bannerEl.className = 'banner ' + (allOk ? 'ok' : 'ng');
   }
 
+  function renderRoutes(routes) {
+    var el = document.getElementById('routeRows');
+    var items = [];
+    (routes.playback || []).forEach(function(r) {
+      items.push({ name: '再生経路 ' + r.name, ok: false, ms: null,
+        detail: '失敗' + r.fails + '回・あと約' + r.cooling_sec + '秒回避中' });
+    });
+    (routes.instances || []).forEach(function(r) {
+      items.push({ name: 'インスタンス ' + r.host, ok: false, ms: null,
+        detail: '失敗' + r.fails + '回・あと約' + r.cooling_sec + '秒後回し' });
+    });
+    if (!items.length) {
+      el.innerHTML = '<div class="row"><span class="dot ok"></span>' +
+        '<span class="name">経路の回避</span><span class="pill ok">なし</span>' +
+        '<span class="detail">全経路・全インスタンス通常順</span><span class="ms">—</span></div>';
+      return;
+    }
+    renderRows(el, items);
+  }
+
   function refresh() {
     // 8.6: タブが隠れている間は裏の通信を止める。
     if (document.hidden) return;
     fetch('/api/health', { cache: 'no-store' })
       .then(function(r) { return r.json(); })
       .then(function(d) {
-        renderRows(rowsEl, d.checks || []);
+        renderRows(rowsEl, d.checks || []); renderRoutes(d.routes || {});
         checkedEl.textContent = '確認時刻：' + (d.checked_at || '');
         // v1.36：全体の状態を大きく出す。PC中継とGAS中継は「未設定／PCオフ」が
         // 平常のため、バナーの判定からは外す（いつも赤いのが普通なので）。

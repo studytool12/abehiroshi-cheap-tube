@@ -13,7 +13,7 @@ import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from core import get_client
+from core import get_client, instance_health_snapshot
 from routers.vip import WORKER_BASE_URL
 
 router = APIRouter()
@@ -161,6 +161,19 @@ async def _check_thumb_cache() -> dict:
         return {"name": "サムネイル配信（Cloudflare）", "ok": False, "detail": str(e)[:80], "ms": None}
 
 
+def _route_health() -> dict:
+    try:
+        from routers.videos.watch import route_health_snapshot
+        playback = route_health_snapshot()
+    except Exception:
+        playback = []
+    try:
+        instances = instance_health_snapshot()
+    except Exception:
+        instances = []
+    return {"playback": playback, "instances": instances}
+
+
 @router.get("/api/health")
 async def api_health():
     """Light checks only, safe to call every 30s from the page."""
@@ -188,6 +201,8 @@ async def api_health():
             "ok": all_ok,
             "checked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
             "checks": checks,
+            # v2.11 経路ヘルス可視化: 回避中の経路・インスタンス（無ければ空）
+            "routes": _route_health(),
         }
     )
 
