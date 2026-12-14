@@ -17,6 +17,17 @@ router = APIRouter()
 # キャッシュモードなので、このヘッダーだけで効く。権限・視聴回数に
 # 絡む API には付けない（そちらは main.py の NoStoreMiddleware が担当）。
 _SEARCH_CACHE_HEADERS = {"Cache-Control": "public, max-age=120, s-maxage=600"}
+# v1.86: 結果0件は一時的な取得失敗の可能性もあるため、共有キャッシュに
+# 残さない（ブラウザだけ30秒）。続きトークンも返さず、空のまま
+# 次ページを辿り続けるのを止める（YJ経路の既存修正に揃えた）。
+_EMPTY_SEARCH_HEADERS = {"Cache-Control": "private, max-age=30"}
+
+
+def _search_response(data: dict) -> JSONResponse:
+    if not data.get("results"):
+        data = {**data, "nextpage": None}
+        return JSONResponse(data, headers=_EMPTY_SEARCH_HEADERS)
+    return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
 
 
 # v1.4 (#5): 検索バックエンドの有効・無効を前端へ知らせる軽量エンドポイント。
@@ -106,7 +117,7 @@ async def api_ytapi_search(
     now = time.time()
     cached = _YTAPI_CACHE.get(cache_key)
     if cached and now - cached["time"] < _YTAPI_TTL:
-        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
+        return _search_response(cached["data"])
 
     client = await get_client()
     try:
@@ -191,7 +202,7 @@ async def api_ytapi_search(
                 oldest = min(_YTAPI_CACHE, key=lambda k: _YTAPI_CACHE[k]["time"])
                 _YTAPI_CACHE.pop(oldest, None)
             _YTAPI_CACHE[cache_key] = {"data": data, "time": time.time()}
-        return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
+        return _search_response(data)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 
@@ -287,7 +298,7 @@ async def api_worker_search(
     now = time.time()
     cached = _WORKER_CACHE.get(cache_key)
     if cached and now - cached["time"] < _WORKER_TTL:
-        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
+        return _search_response(cached["data"])
 
     client = await get_client()
     try:
@@ -316,7 +327,7 @@ async def api_worker_search(
                 oldest = min(_WORKER_CACHE, key=lambda k: _WORKER_CACHE[k]["time"])
                 _WORKER_CACHE.pop(oldest, None)
             _WORKER_CACHE[cache_key] = {"data": data, "time": time.time()}
-        return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
+        return _search_response(data)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 
@@ -423,7 +434,7 @@ async def api_self_search(
     now = time.time()
     cached = _SELFSEARCH_CACHE.get(cache_key)
     if cached and now - cached["time"] < _SELFSEARCH_TTL:
-        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
+        return _search_response(cached["data"])
 
     client = await get_client()
     raw = None
@@ -514,7 +525,7 @@ async def api_self_search(
             oldest = min(_SELFSEARCH_CACHE, key=lambda k: _SELFSEARCH_CACHE[k]["time"])
             _SELFSEARCH_CACHE.pop(oldest, None)
         _SELFSEARCH_CACHE[cache_key] = {"data": data, "time": time.time()}
-    return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
+    return _search_response(data)
 
 
 # ── YouTubei.js search ────────────────────────────────────────────────────────
@@ -584,7 +595,7 @@ async def api_yj_search(
     now = time.time()
     cached = _YJ_CACHE.get(cache_key)
     if cached and now - cached["time"] < _YJ_TTL:
-        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
+        return _search_response(cached["data"])
 
     client = await get_client()
     params: dict = {"q": q, "page": page}
@@ -623,7 +634,7 @@ async def api_yj_search(
                     oldest = min(_YJ_CACHE, key=lambda k: _YJ_CACHE[k]["time"])
                     _YJ_CACHE.pop(oldest, None)
                 _YJ_CACHE[cache_key] = {"data": data, "time": time.time()}
-                return JSONResponse(data, headers=_SEARCH_CACHE_HEADERS)
+                return _search_response(data)
             # 0件: 次のインスタンスを試すため return しない
             last_empty_data = data
         except Exception as e:
@@ -646,7 +657,7 @@ async def api_suggestions(q: str = Query(...)):
     now = time.time()
     cached = _SUGGEST_CACHE.get(q)
     if cached and now - cached["time"] < _SUGGEST_TTL:
-        return JSONResponse(cached["data"], headers=_SEARCH_CACHE_HEADERS)
+        return _search_response(cached["data"])
 
     try:
         client = await get_client()
