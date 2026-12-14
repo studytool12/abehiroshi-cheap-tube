@@ -173,7 +173,7 @@ async def run_dl_dedupe_eviction():
     orig_consume = dl._worker_dl_consume
     orig_token = dl._dl_token_of
 
-    async def fake_consume(token):
+    async def fake_consume(token, _url=""):
         return True, {"allowed": True}
 
     async def fake_token(request):
@@ -182,7 +182,7 @@ async def run_dl_dedupe_eviction():
     dl._worker_dl_consume = fake_consume
     dl._dl_token_of = fake_token
     try:
-        err = await dl._consume_download(None, "vip", "https://x.example/v", "f.mp4")
+        err, _receipt = await dl._consume_download(None, "vip", "https://x.example/v", "f.mp4")
         check("dedupe掃除後も消費できる", err is None)
         check("dedupe掃除で全消しにならない",
               len(dl._dl_recent_consumes) >= dl._DL_DEDUPE_MAX - 1)

@@ -66,7 +66,7 @@ def main() -> int:
             "comp_urls": watch_router._COMP_EXT_URLS,
         }
 
-        async def fake_consume(_token):
+        async def fake_consume(_token, _url=""):
             consume_calls["n"] += 1
             return True, {"allowed": True, "used": consume_calls["n"], "remaining": 9, "limit": 10}
 

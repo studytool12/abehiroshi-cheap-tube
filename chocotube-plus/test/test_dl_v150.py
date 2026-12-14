@@ -152,7 +152,7 @@ def main() -> int:
         orig_consume = dl_router._worker_dl_consume
         orig_emergency = core.is_emergency
 
-        async def fake_consume(_token):
+        async def fake_consume(_token, _url=""):
             consume_calls["n"] += 1
             return True, {"allowed": True, "used": 1, "remaining": 9, "limit": 10}
 

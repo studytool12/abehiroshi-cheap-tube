@@ -51,14 +51,19 @@ _DL_WORKER_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
 _DL_GET_RETRYABLE = (httpx.ConnectError, httpx.RemoteProtocolError, httpx.PoolTimeout, httpx.ReadTimeout)
 
 
-async def _worker_dl_consume(token: str) -> tuple[bool, dict]:
-    """Worker の /api/dl/consume を呼ぶ。戻り値：(通信成功, JSON)。"""
+async def _worker_dl_consume(token: str, target_url: str = "") -> tuple[bool, dict]:
+    """Worker の /api/dl/consume を呼ぶ。戻り値：(通信成功, JSON)。
+    v2.15: target_url を渡すと、Worker が対象URLに束縛した領収書を
+    発行する。プロキシで上流が失敗したときに1回だけ返金される。"""
+    payload: dict = {"token": token}
+    if target_url:
+        payload["targetHash"] = hashlib.sha256(target_url.encode()).hexdigest()
     client = await core.get_client()
     for attempt in range(2):
         try:
             resp = await client.post(
                 f"{WORKER_BASE_URL}/api/dl/consume",
-                json={"token": token},
+                json=payload,
                 timeout=_DL_WORKER_TIMEOUT,
             )
             try:
@@ -358,13 +363,17 @@ def _dl_dedupe_identity(url: str, filename: str) -> str:
     return f"{url}\0{filename}"
 
 
-async def _consume_download(request: Request, role: str | None, url: str, filename: str) -> JSONResponse | None:
+async def _consume_download(request: Request, role: str | None, url: str, filename: str,
+                            want_receipt: bool = False) -> tuple[JSONResponse | None, str | None]:
     """VIP のダウンロード回数を1回消費する。owner は数えない。
-    消費できたら None、できなければエラー応答を返す。
+    戻り値：(エラー応答 or None, 領収書 or None)。
+    v2.15: want_receipt のときだけ領収書を受け取り、Workerプロキシへ
+    渡す（上流失敗時に返金される）。二重消費防止に当たった再要求では
+    新たに消費していないため領収書は無い。
     同じファイルへの並行要求だけをキー別ロックで直列化し、
     二重クリックでも二重消費しない（別ファイル同士は並行のまま）。"""
     if role != "vip":
-        return None
+        return None, None
     token = await _dl_token_of(request)
     key = hashlib.sha256(
         f"{token}\0{_dl_dedupe_identity(url, filename)}".encode()).hexdigest()
@@ -375,18 +384,18 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
             now = time.monotonic()
             seen_at = _dl_recent_consumes.get(key)
             if seen_at is not None and now - seen_at < _DL_DEDUPE_TTL:
-                return None
-            ok, data = await _worker_dl_consume(token)
+                return None, None
+            ok, data = await _worker_dl_consume(token, url if want_receipt else "")
             if not ok:
                 return JSONResponse(
                     {"error": "download_unavailable", "message": "認証サーバーに接続できませんでした。しばらく経ってからもう一度お試しください。"},
                     status_code=502,
-                )
+                ), None
             if not data.get("allowed"):
                 return JSONResponse(
                     {"error": "download_limit", "message": _DL_LIMIT_MESSAGE},
                     status_code=403,
-                )
+                ), None
             if len(_dl_recent_consumes) >= _DL_DEDUPE_MAX:
                 for stale in [k for k, t in _dl_recent_consumes.items() if now - t >= _DL_DEDUPE_TTL]:
                     del _dl_recent_consumes[stale]
@@ -396,7 +405,8 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
                     oldest = min(_dl_recent_consumes, key=_dl_recent_consumes.get)
                     del _dl_recent_consumes[oldest]
             _dl_recent_consumes[key] = now
-            return None
+            receipt = data.get("receipt")
+            return None, receipt if isinstance(receipt, str) and receipt else None
     finally:
         # 参照カウントで掃除する。従来は上限超過時に未使用ロックを
         # 一括削除していたため、削除直前に参照を取得した要求と
@@ -448,12 +458,14 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 status_code=403,
             )
     if via != "pc":
-        consume_error = await _consume_download(request, role, url, filename)
+        is_googlevideo = host.endswith(".googlevideo.com") or host == "googlevideo.com"
+        consume_error, receipt = await _consume_download(
+            request, role, url, filename, want_receipt=is_googlevideo)
         if consume_error is not None:
             return consume_error
         # 帯域削減: 動画バイト列をこのサーバー経由で中継しない。
         # サーバー中継が残るのは via=pc（自宅PC中継）だけ。
-        if host.endswith(".googlevideo.com") or host == "googlevideo.com":
+        if is_googlevideo:
             # v1.50: googlevideo の URL は解決した出口 IP に紐づく場合が
             # あり、サーバー側（Worker／Vercel／GAS 等）で解決した URL を
             # ブラウザが直接開くと 403（権限がない）になることがある
@@ -466,6 +478,8 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 f"{WORKER_BASE_URL}/api/dl/proxy"
                 f"?u={quote(url, safe='')}&f={quote(filename, safe='')}"
             )
+            if receipt:
+                proxy_url += f"&r={quote(receipt, safe='')}"
             return RedirectResponse(url=proxy_url, status_code=302)
         return RedirectResponse(url=url, status_code=302)
     targets = [url]
@@ -473,7 +487,7 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
         from routers.videos.watch import _COMP_EXT_SECRET, _COMP_EXT_URLS
 
         if await _dl_public_alive():
-            consume_error = await _consume_download(request, role, url, filename)
+            consume_error, _receipt = await _consume_download(request, role, url, filename)
             if consume_error is not None:
                 return consume_error
             # Preferred path (bandwidth saving): hand the browser straight
@@ -538,7 +552,7 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
 
         # 上流が成功応答を返してから回数を消費する。ここで上限に
         # 当たったら、バイト列は読まずに閉じて理由を返す。
-        consume_error = await _consume_download(request, role, url, filename)
+        consume_error, _receipt = await _consume_download(request, role, url, filename)
         if consume_error is not None:
             await upstream.aclose()
             return consume_error

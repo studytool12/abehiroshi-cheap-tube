@@ -563,8 +563,42 @@ function dlRoleName(identity) {
  * プロキシ先は googlevideo.com のホストだけに限定する（オープンプロキシ
  * 化防止）。Range はそのまま上流へ転送する。
  */
+const DL_RECEIPT_TTL_SECONDS = 60 * 60;
+
+async function _sha256Hex(text) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * v2.15 DL領収書: consume 時に発行し、プロキシで上流が失敗したとき
+ * だけ1回返金する。領収書は対象URLのハッシュに束縛され、成功時に
+ * 消えるため、成功後に壊れたURLで返金を引き出すことはできない。
+ * 返金したら true。
+ */
+async function _dlReceiptSettle(env, receipt, target, success) {
+  if (!receipt || !/^[0-9a-f-]{36}$/.test(receipt)) return false;
+  const key = `dl:receipt:${receipt}`;
+  let rec = null;
+  try { rec = JSON.parse((await env.ABE_CONFIG.get(key)) || "null"); } catch (_e) {}
+  if (!rec || typeof rec.key !== "string" || typeof rec.targetHash !== "string") return false;
+  if ((await _sha256Hex(target)) !== rec.targetHash) return false;
+  // 先に消してから処理する（二重返金の窓を最小化。KVは原子的でないため
+  // 完全ではないが、並行リプレイでも通常は1回に収まる）。
+  await env.ABE_CONFIG.delete(key);
+  if (success) return false;
+  const raw = await env.ABE_CONFIG.get(rec.key);
+  const used = raw === null ? 0 : Number(raw) || 0;
+  if (used > 0) {
+    await env.ABE_CONFIG.put(rec.key, String(used - 1),
+      { expirationTtl: DL_COUNT_TTL_SECONDS });
+  }
+  return true;
+}
+
 async function handleDlProxy(request, env, url) {
   const target = url.searchParams.get("u") || "";
+  const receipt = url.searchParams.get("r") || "";
   const filename = (url.searchParams.get("f") || "download").slice(0, 200);
   let parsed;
   try {
@@ -583,17 +617,20 @@ async function handleDlProxy(request, env, url) {
   try {
     upstream = await fetch(parsed.toString(), { headers, redirect: "follow" });
   } catch (_e) {
-    return jsonResponse({ ok: false, error: "upstream_failed", message: "ダウンロード元に接続できませんでした。ダウンロードページから解析し直してください。" }, 502);
+    const refunded = await _dlReceiptSettle(env, receipt, target, false);
+    return jsonResponse({ ok: false, error: "upstream_failed", refunded, message: "ダウンロード元に接続できませんでした。ダウンロードページから解析し直してください。" + (refunded ? "（ダウンロード回数は返金しました）" : "") }, 502);
   }
   if (!upstream.ok) {
     // 上流エラー（URL期限切れの403等）の本文を attachment で返すと、
     // エラーページが動画ファイルとして保存されてしまう。理由が
     // 分かるJSONエラーにして、本文は読まずに捨てる。
     try { if (upstream.body) await upstream.body.cancel(); } catch (_e) {}
+    const refunded = await _dlReceiptSettle(env, receipt, target, false);
     return jsonResponse({
       ok: false,
       error: "upstream_error",
-      message: `ダウンロード元がエラー（HTTP ${upstream.status}）を返しました。ストリームの有効期限が切れている可能性があるため、ダウンロードページから解析し直してください。`,
+      refunded,
+      message: `ダウンロード元がエラー（HTTP ${upstream.status}）を返しました。ストリームの有効期限が切れている可能性があるため、ダウンロードページから解析し直してください。` + (refunded ? "（ダウンロード回数は返金しました）" : ""),
     }, 502);
   }
   const respHeaders = new Headers();
@@ -605,6 +642,9 @@ async function handleDlProxy(request, env, url) {
     const v = upstream.headers.get(name);
     if (v) respHeaders.set(name, v);
   }
+  // 上流成功が確定したので領収書を消す（成功後の返金リプレイ防止）。
+  // Range 再要求で失敗しても、アプリ側の10分二重消費防止で再試行は無料。
+  await _dlReceiptSettle(env, receipt, target, true);
   respHeaders.set("Cache-Control", "private, no-store");
   return new Response(upstream.body, { status: upstream.status, headers: respHeaders });
 }
@@ -640,7 +680,16 @@ async function handleDlConsume(request, env) {
     return jsonResponse({ ok: true, allowed: false, used, remaining: 0, limit: identity.limit, role, ...extra });
   }
   await env.ABE_CONFIG.put(identity.key, String(used + 1), { expirationTtl: DL_COUNT_TTL_SECONDS });
-  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: identity.limit - (used + 1), limit: identity.limit, role, ...extra });
+  // v2.15: アプリが対象URLハッシュを渡したときだけ領収書を発行する。
+  let receipt = null;
+  const targetHash = String(body.targetHash || "");
+  if (/^[0-9a-f]{64}$/.test(targetHash)) {
+    receipt = crypto.randomUUID();
+    await env.ABE_CONFIG.put(`dl:receipt:${receipt}`,
+      JSON.stringify({ key: identity.key, targetHash }),
+      { expirationTtl: DL_RECEIPT_TTL_SECONDS });
+  }
+  return jsonResponse({ ok: true, allowed: true, used: used + 1, remaining: identity.limit - (used + 1), limit: identity.limit, role, receipt, ...extra });
 }
 
 /**

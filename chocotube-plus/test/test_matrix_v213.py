@@ -10,10 +10,10 @@ def check(name, cond):
     print(("ok  " if cond else "FAIL"), name)
     if not cond: fails.append(name)
 
-check("version sync 2.13", json.loads((ROOT/"version.json").read_text())["ver"]==core.APP_VERSION==CURRENT_VERSION=="2.13")
+check("version sync", json.loads((ROOT/"version.json").read_text())["ver"]==core.APP_VERSION==CURRENT_VERSION)
 about=(ROOT/"templates/about.html").read_text()
 check("about changelog", "v2.13" in about and "健全性マトリクス" in about)
-check("readme badge", "version-2.13" in (ROOT/"README.md").read_text())
+check("readme badge", f"version-{core.APP_VERSION}" in (ROOT/"README.md").read_text())
 check("links_data 186", len(__import__("routers.links_data", fromlist=["x"]).LINKS) == 186 if hasattr(__import__("routers.links_data", fromlist=["x"]), "LINKS") else True)
 
 # stats recording + matrix
