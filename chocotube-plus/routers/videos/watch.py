@@ -1093,7 +1093,17 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             # v1.96: Worker KV に残った薄い結果（タイトルのみ、24時間
             # 新鮮扱い）でもここで補完を試し、充実した結果が取れたら
             # そちらを返す。補完も薄ければ元の結果のまま短TTLで返す。
-            meta = await _fetch_player_metadata(video_id)
+            # v1.97: 薄い結果が手元にある場合は補完待ちで全体を遅くしない
+            # （本番実測9.3秒。Workerオリジン取得上限10秒に当たる）。
+            # 結果が何も無いときだけ従来どおり最後まで待つ。
+            if _is_thin_videoinfo(result):
+                try:
+                    meta = await asyncio.wait_for(
+                        _fetch_player_metadata(video_id), timeout=3.0)
+                except Exception:
+                    meta = None
+            else:
+                meta = await _fetch_player_metadata(video_id)
             if meta is not None and (not _is_thin_videoinfo(meta)
                                      or _is_thin_videoinfo(result)
                                      or result is None
