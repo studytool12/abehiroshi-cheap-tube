@@ -10,6 +10,29 @@ from core import get_client, get_instances
 
 router = APIRouter()
 
+_PUBLIC_CACHE = {"Cache-Control": "public, max-age=120, s-maxage=600"}
+_PRIVATE_CACHE = {"Cache-Control": "private, max-age=30"}
+
+
+def _channel_home_response(data):
+    # v1.88: 上流が200でも error / 空セクションを返すことがある（フロントも
+    # data.error と空表示を処理している）。そのまま public, s-maxage=600 で
+    # 返すと一時的な取得失敗が全員に10分間「取得できません」として残るため、
+    # 中身があるときだけ共有キャッシュに乗せ、空・エラーは private 短時間にする
+    # （v1.86 検索0件・v1.87 検索候補と同じ方針）。
+    sections = []
+    if isinstance(data, dict) and not data.get("error"):
+        sections = (((data.get("current_tab") or {}).get("content") or {}).get("contents")) or []
+    return JSONResponse(data, headers=_PUBLIC_CACHE if sections else _PRIVATE_CACHE)
+
+
+def _instances_response(all_instances):
+    # v1.88: インスタンス一覧は誰が見ても同じで変化も緩やかなので共有
+    # キャッシュで帯域を減らす。ただし全カテゴリ取得失敗（空）を public で
+    # 残すと復旧後も空一覧が配られ続けるため、空のときは private 短時間。
+    headers = _PUBLIC_CACHE if any(all_instances.values()) else _PRIVATE_CACHE
+    return JSONResponse({"all": all_instances}, headers=headers)
+
 # ── Channel home ──────────────────────────────────────────────────────────────
 
 _CHANNEL_HOME_BASE = "https://choco-youtube-js.onrender.com"
@@ -27,7 +50,7 @@ async def api_channel_home(channel_id: str):
         resp.raise_for_status()
         # v1.46 帯域改善：チャンネルのトップ内容は誰が見ても同じなので、
         # ブラウザに短時間キャッシュさせて再送を減らす（検索系と同じ方針）。
-        return JSONResponse(resp.json(), headers={"Cache-Control": "public, max-age=120, s-maxage=600"})
+        return _channel_home_response(resp.json())
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 
@@ -53,4 +76,4 @@ async def api_instances():
         for cat, result in zip(categories, results)
         if not isinstance(result, Exception)
     }
-    return JSONResponse({"all": all_instances})
+    return _instances_response(all_instances)
