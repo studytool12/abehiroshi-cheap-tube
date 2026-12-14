@@ -580,6 +580,28 @@ class _BrotliResponder(IdentityResponder):
         return self._compressor.process(body) + self._compressor.finish()
 
 
+def _accepts_brotli(accept_encoding: str) -> bool:
+    """Accept-Encoding が br を実際に許可しているか判定する（v1.80）。
+
+    以前は "br" の部分文字列一致だったため、"br;q=0"（明示的な拒否）
+    や "brotli" のような別トークンでも br 圧縮してしまい、読めない
+    クライアントに読めない応答を返すことがあった。トークン単位で
+    見て、q=0 は拒否として扱う。"""
+    for part in (accept_encoding or "").split(","):
+        token, _, params = part.partition(";")
+        if token.strip().lower() != "br":
+            continue
+        for param in params.split(";"):
+            name, _, value = param.partition("=")
+            if name.strip().lower() == "q":
+                try:
+                    return float(value.strip()) > 0
+                except ValueError:
+                    return False
+        return True
+    return False
+
+
 class BrotliMiddleware:
     """v1.52: brotli圧縮（gzip のフォールバック付き）。
     GZipMiddleware より内側に入れる（先に add する）ため、br 対応の
@@ -596,7 +618,7 @@ class BrotliMiddleware:
             await self.app(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        if "br" in headers.get("Accept-Encoding", ""):
+        if _accepts_brotli(headers.get("Accept-Encoding", "")):
             responder = _BrotliResponder(self.app, self.minimum_size, exclude_content_types=self.exclude_content_types)
         else:
             responder = IdentityResponder(self.app, self.minimum_size, exclude_content_types=self.exclude_content_types)

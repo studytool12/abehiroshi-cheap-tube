@@ -59,7 +59,7 @@ from routers import pages  # noqa: E402
 
 with open(os.path.join(ROOT, "version.json"), encoding="utf-8") as f:
     ver = json.load(f)["ver"]
-check("version sync", ver == core.APP_VERSION == pages.CURRENT_VERSION == "1.79")
+check("version sync", ver == core.APP_VERSION == pages.CURRENT_VERSION)
 
 print(f"\n{passed} passed, {failed} failed")
 sys.exit(1 if failed else 0)
