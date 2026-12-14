@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "1.80"
+APP_VERSION = "1.81"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -55,23 +55,18 @@ BANDWIDTH = {"bytes": 0, "requests": 0, "by_path": {}}
 BANDWIDTH_FREE_LIMIT_BYTES = 5 * 1024 * 1024 * 1024  # Render 無料枠（月 5GB）
 
 INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
-# 一覧の取得失敗・空振りに備える動作確認済みフォールバック（2026-12-01 確認）。
+# 一覧の取得失敗・空振りに備える動作確認済みフォールバック。
 # 取得できた一覧にも合成する。
+# 2026-12-14 再確認：検索＋動画情報の両方が JSON で返るのは下の2件のみ。
+# 死んでいる予備（ritoge・materialio・yewtu・protokolla・projectsegfau系・
+# slipfox・qwik）は、失敗待ちで切り替えを遅くするだけなので外した。
+# darkness.services は動画情報のみ可・検索は 400（DBプール枯渇）で未回復のため入れない。
 # - yt.chocolatemoo53.com: trending / search / 動画情報すべて応答。動画は
 #   adaptiveFormats（映像・音声分離）のみ返すため、前端は HQ モードで再生する。
-# - invidious.ritoge.com: muxed ストリームも返すが、動画により unavailable のことがある。
-# - invidious.ducks.party: trending / search のみ（動画情報は companion が応答しない）。
+# - invidious.ducks.party: search / 動画情報とも応答（2026-12-14 確認）。
 FALLBACK_INSTANCES = [
     "https://yt.chocolatemoo53.com",
-    "https://invidious.ritoge.com",
     "https://invidious.ducks.party",
-    "https://invidious.materialio.us",
-    "https://yewtu.be",
-    "https://invidious.protokolla.fi",
-    "https://invidious.projectsegfau.lt",
-    "https://inv.in.projectsegfau.lt",
-    "https://invidious.slipfox.xyz",
-    "https://invidious.qwik.space",
 ]
 INNERTUBE_BASE = "https://choco-youtube-js.onrender.com"
 CACHE_TTL = 5 * 60
