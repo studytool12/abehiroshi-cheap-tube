@@ -235,6 +235,7 @@ function exportLibrary() {
     favorites: getFavorites(),
     favPlaylists: getFavoritePlaylists(),
     favMixes: getFavoriteMixes(),
+    watchLater: getWatchLater(),
     settings: getSettings(),
     searchHistory: getSearchHistory(),
     positions: (positions && typeof positions === 'object' && !Array.isArray(positions)) ? positions : {},
@@ -353,6 +354,15 @@ function importLibrary(file) {
           const merged = [...existing, ...data.favMixes.filter(x => x && typeof x === 'object').filter(m => !ids.has(m.mixId))];
           localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(merged));
         }
+        if (data && !Array.isArray(data) && Array.isArray(data.watchLater)) {
+          const existing = getWatchLater();
+          const ids = new Set(existing.map(v => v.videoId));
+          const added = data.watchLater.filter(x => x && typeof x === 'object' && x.videoId)
+            .filter(v => !ids.has(v.videoId));
+          const merged = [...existing, ...added].slice(0, LIB_WL_MAX);
+          localStorage.setItem(LIB_WL_KEY, JSON.stringify(merged));
+          summary.watchLater = added.length;
+        }
         if (data && !Array.isArray(data) && data.shortsHistory && Array.isArray(data.shortsHistory)) {
           const existing = getShortsHistory();
           const ids = new Set(data.shortsHistory.filter(x => x && typeof x === 'object').map(h => h.videoId));
@@ -401,6 +411,80 @@ function removeFavorite(videoId) {
   const favs = getFavorites().filter(v => v.videoId !== videoId);
   localStorage.setItem(LIB_FAV_KEY, JSON.stringify(favs));
   _libTombstone('favorites', videoId);
+}
+
+/* ===== WATCH LATER (v2.24) =====
+   「あとで見る」。お気に入り（好き）と違い、後で見る用の一時置き。
+   アカウント同期・完全バックアップにも含める。削除は墓標で伝播。 */
+const LIB_WL_KEY = 'chocotube_watch_later';
+const LIB_WL_MAX = 500;
+
+function getWatchLater() {
+  try { const v = JSON.parse(localStorage.getItem(LIB_WL_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && x.videoId) : []; } catch { return []; }
+}
+function isWatchLater(videoId) {
+  return getWatchLater().some(v => v.videoId === videoId);
+}
+function toggleWatchLater(video) {
+  if (!video || !video.videoId) return false;
+  const list = getWatchLater();
+  const idx = list.findIndex(v => v.videoId === video.videoId);
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    localStorage.setItem(LIB_WL_KEY, JSON.stringify(list));
+    _libTombstone('watchLater', video.videoId);
+    return false;
+  }
+  list.unshift({ ...video, addedAt: Date.now() });
+  if (list.length > LIB_WL_MAX) list.length = LIB_WL_MAX;
+  localStorage.setItem(LIB_WL_KEY, JSON.stringify(list));
+  _libSyncDirty();
+  return true;
+}
+function removeWatchLater(videoId) {
+  localStorage.setItem(LIB_WL_KEY,
+    JSON.stringify(getWatchLater().filter(v => v.videoId !== videoId)));
+  _libTombstone('watchLater', videoId);
+}
+function clearWatchLater() {
+  getWatchLater().forEach(v => _libTombstone('watchLater', v.videoId));
+  localStorage.removeItem(LIB_WL_KEY);
+  _libSyncDirty();
+}
+/* 追加したあとに見た動画だけを取り除く（見た回数 n を返す）。 */
+function pruneWatchedWatchLater() {
+  const hist = new Map(getHistory().map(h => [h.videoId, Number(h.watchedAt) || 0]));
+  const list = getWatchLater();
+  const keep = list.filter(v => !((hist.get(v.videoId) || 0) > (Number(v.addedAt) || 0)));
+  const removed = list.filter(v => !keep.includes(v));
+  if (removed.length) {
+    localStorage.setItem(LIB_WL_KEY, JSON.stringify(keep));
+    removed.forEach(v => _libTombstone('watchLater', v.videoId));
+  }
+  return removed.length;
+}
+/* 続きから見る候補: 保存位置（5秒超・期限内）と履歴を突き合わせ、
+   最後に見た順に返す。進捗率は長さが分かる場合だけ付ける。 */
+function getResumeList(limit) {
+  if (isSecretMode()) return [];
+  let positions = {};
+  try { positions = JSON.parse(localStorage.getItem(LIB_POSITIONS_KEY) || '{}') || {}; } catch {}
+  if (!positions || typeof positions !== 'object' || Array.isArray(positions)) return [];
+  const hist = new Map(getHistory().map(h => [h.videoId, h]));
+  const out = [];
+  for (const [videoId, ent] of Object.entries(positions)) {
+    if (!ent || typeof ent !== 'object') continue;
+    const t = Number(ent.t) || 0; const ts = Number(ent.ts) || 0;
+    if (t <= 5 || Date.now() - ts > POSITIONS_TTL) continue;
+    const meta = hist.get(videoId);
+    if (!meta) continue; // タイトル不明の位置だけでは棚に出さない
+    const len = Number(meta.lengthSeconds) || 0;
+    if (len > 0 && t >= len - 10) continue; // ほぼ見終わりは出さない
+    out.push({ ...meta, resumeAt: Math.floor(t), resumeTs: ts,
+               resumePct: len > 0 ? Math.min(100, Math.round(t / len * 100)) : null });
+  }
+  out.sort((a, b) => b.resumeTs - a.resumeTs);
+  return out.slice(0, limit || 12);
 }
 
 /* ===== FAVORITES: PLAYLISTS ===== */
@@ -724,6 +808,7 @@ function _libSnapshot() {
     favorites: getFavorites(),
     favPlaylists: getFavoritePlaylists(),
     favMixes: getFavoriteMixes(),
+    watchLater: getWatchLater(),
     playlists: getPlaylists(),
     positions,
     searchHistory: getSearchHistory(),
@@ -822,6 +907,8 @@ function mergeLibraryData(local, remote) {
                              'favoritedAt', tomb.favPlaylists, 0, 0),
     favMixes: _mergeById(local.favMixes, r.favMixes, 'mixId', 'favoritedAt',
                          tomb.favMixes, 0, 0),
+    watchLater: _mergeById(local.watchLater, r.watchLater, 'videoId', 'addedAt',
+                           tomb.watchLater, 0, LIB_WL_MAX),
     playlists,
     positions,
     searchHistory,
@@ -837,6 +924,7 @@ function _libApply(data) {
     localStorage.setItem(LIB_FAV_KEY, JSON.stringify(data.favorites));
     localStorage.setItem(LIB_FAV_PL_KEY, JSON.stringify(data.favPlaylists));
     localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(data.favMixes));
+    localStorage.setItem(LIB_WL_KEY, JSON.stringify(data.watchLater || []));
     localStorage.setItem(LIB_PL_KEY, JSON.stringify(data.playlists));
     localStorage.setItem(LIB_POSITIONS_KEY, JSON.stringify(data.positions));
     localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(data.searchHistory));

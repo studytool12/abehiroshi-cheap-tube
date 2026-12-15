@@ -3627,3 +3627,15 @@ body.page-watch .qr-modal-copy-btn {
   cursor: pointer;
 }
 body.page-watch .qr-modal-copy-btn:hover { opacity: 0.85; }
+
+/* v2.24 あとで見るボタン（お気に入りボタンと同形） */
+body.page-watch .watch-wl-btn {
+  display: flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; padding: 0; border-radius: 50%;
+  border: 1.5px solid var(--border); background: var(--surface2);
+  color: var(--muted); cursor: pointer; flex: none;
+}
+body.page-watch .watch-wl-btn:hover { color: var(--accent-bright, var(--accent)); border-color: var(--accent); }
+body.page-watch .watch-wl-btn.active {
+  color: var(--on-accent, #fff); background: var(--accent); border-color: var(--accent);
+}

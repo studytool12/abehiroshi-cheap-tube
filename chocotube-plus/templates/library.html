@@ -48,6 +48,11 @@
         お気に入り
         <span class="lib-tab-count" id="favCount"></span>
       </button>
+      <button class="lib-tab" data-tab="watchlater">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+        あとで見る
+        <span class="lib-tab-count" id="wlCount"></span>
+      </button>
     </div>
 
     <!-- ライブラリ内検索・絞り込み (v1.44) -->
@@ -60,8 +65,32 @@
         <option value="shorts-history">ショート履歴</option>
         <option value="playlists">マイプレイリスト</option>
         <option value="favorites">お気に入り</option>
+        <option value="watchlater">あとで見る</option>
       </select>
     </div>
+
+    <!-- v2.24 続きから見る棚（保存位置がある動画だけ） -->
+    <style>
+      .resume-shelf { margin: 14px 0; }
+      .resume-shelf-head { display:flex; align-items:center; gap:10px; margin-bottom:10px; }
+      .resume-shelf-title { font-size:1rem; margin:0; color:var(--text); }
+      .resume-shelf-count { color:var(--muted); font-size:.85rem; }
+      .resume-shelf-scroll { display:flex; gap:12px; overflow-x:auto; padding-bottom:8px; }
+      .resume-shelf-scroll .video-card { flex:0 0 240px; max-width:240px; position:relative; }
+      .resume-remove-btn {
+        position:absolute; top:6px; left:6px; z-index:4; width:28px; height:28px;
+        border-radius:50%; border:1px solid rgba(255,255,255,.25);
+        background:rgba(0,0,0,.55); color:#fff; cursor:pointer; line-height:1;
+      }
+      .resume-meta { color:var(--muted); font-size:.8rem; padding:0 10px 10px; }
+    </style>
+    <section class="resume-shelf" id="resumeShelf" aria-label="続きから見る" hidden>
+      <div class="resume-shelf-head">
+        <h2 class="resume-shelf-title">続きから見る</h2>
+        <span class="resume-shelf-count" id="resumeCount"></span>
+      </div>
+      <div class="resume-shelf-scroll" id="resumeScroll"></div>
+    </section>
 
     <!-- v2.10 ローカル推薦の透明性パネル -->
     <style>
@@ -242,6 +271,20 @@
         </div>
         <div class="lib-pl-grid" id="favMixGrid"></div>
       </div>
+    </div>
+
+    <!-- あとで見る (v2.24) -->
+    <div class="lib-content" id="wlPanel" hidden>
+      <div class="lib-hist-toolbar" id="wlToolbar" hidden>
+        <button class="lib-action-btn" id="wlPruneBtn" type="button">視聴済みを整理</button>
+        <button class="lib-clear-btn" id="clearWlBtn" type="button">すべて削除</button>
+        <span class="lib-import-msg" id="wlMsg"></span>
+      </div>
+      <div class="lib-empty" id="wlEmpty" hidden>
+        <p>「あとで見る」は空です</p>
+        <p class="lib-empty-hint">動画カードや動画ページの時計ボタンで追加できます</p>
+      </div>
+      <div class="video-grid" id="wlGrid"></div>
     </div>
 
   </main>

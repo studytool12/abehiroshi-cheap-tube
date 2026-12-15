@@ -1724,3 +1724,22 @@ body.page-home .header-nav { margin-left: auto; }
 /* v1.60: アクセント面ボタンの文字色をテーマに合わせる（index.html 側の
    .vip-url-btn は白文字固定だったため、詳細度で上書きする）。 */
 body.page-home .vip-url-btn { color: var(--on-accent); }
+
+/* v2.24 あとで見るボタン・視聴進捗バー */
+.card-wl-btn {
+  position: absolute; top: 6px; right: 6px; z-index: 3;
+  width: 32px; height: 32px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; border: 1px solid rgba(255,255,255,.25);
+  background: rgba(0,0,0,.55); color: #fff; cursor: pointer;
+  opacity: 0; transition: opacity .15s ease, background .15s ease;
+}
+.video-card:hover .card-wl-btn, .video-card:focus-within .card-wl-btn,
+.card-wl-btn.active { opacity: 1; }
+.card-wl-btn.active { background: var(--accent); color: var(--on-accent, #fff); }
+@media (hover: none) { .card-wl-btn { opacity: .85; } }
+.card-progress {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
+  background: rgba(255,255,255,.25); z-index: 2;
+}
+.card-progress > span { display: block; height: 100%; background: var(--accent); }

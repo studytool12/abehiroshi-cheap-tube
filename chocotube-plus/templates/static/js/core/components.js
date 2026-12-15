@@ -34,6 +34,7 @@ function createVideoCard(video, { forceShorts = false } = {}) {
       }
       ${duration ? `<span class="duration-badge">${duration}</span>` : ''}
       ${badges.length ? `<div class="thumb-badges">${badges.join('')}</div>` : ''}
+      ${hasVideoId && !isShort ? '<button type="button" class="card-wl-btn" aria-label="あとで見る" title="あとで見る"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg></button>' : ''}
     </div>
     <div class="card-info">
       <div class="card-title">${escapeHtml(video.title)}</div>
@@ -55,6 +56,46 @@ function createVideoCard(video, { forceShorts = false } = {}) {
       </div>
     </div>
   `;
+
+  // v2.24: あとで見る（時計ボタン）と視聴進捗バー
+  const wlBtn = el.querySelector('.card-wl-btn');
+  if (wlBtn && typeof toggleWatchLater === 'function') {
+    const paintWl = () => {
+      const on = isWatchLater(video.videoId);
+      wlBtn.classList.toggle('active', on);
+      wlBtn.title = on ? 'あとで見るから削除' : 'あとで見る';
+      wlBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    paintWl();
+    wlBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      toggleWatchLater({
+        videoId: video.videoId, title: video.title || '',
+        author: video.author || '', authorId: video.authorId || '',
+        authorThumbnails: video.authorThumbnails || null,
+        lengthSeconds: video.lengthSeconds || 0,
+        videoThumbnails: video.videoThumbnails || null,
+        viewCount: video.viewCount || 0,
+        publishedText: video.publishedText || '',
+      });
+      paintWl();
+      document.dispatchEvent(new CustomEvent('abe:watchlater-changed',
+        { detail: { videoId: video.videoId } }));
+    });
+  }
+  if (hasVideoId && !isShort && typeof getSavedPosition === 'function'
+      && Number(video.lengthSeconds) > 0) {
+    const pos = getSavedPosition(video.videoId);
+    const len = Number(video.lengthSeconds);
+    if (pos > 5 && pos < len - 10) {
+      const bar = document.createElement('div');
+      bar.className = 'card-progress';
+      bar.innerHTML = `<span style="width:${Math.min(100, Math.round(pos / len * 100))}%"></span>`;
+      const tw = el.querySelector('.thumb-wrap');
+      if (tw) tw.appendChild(bar);
+    }
+  }
 
   if (channelUrl) {
     const iconEl = el.querySelector('.channel-icon, .channel-icon-placeholder');

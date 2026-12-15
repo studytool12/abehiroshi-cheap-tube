@@ -88,7 +88,7 @@ globalThis.localStorage = {
   removeItem: (k) => store.delete(k),
 };
 const { mergeLibraryData } = eval(
-  "const LIB_HIST_MAX=1000, LIB_SHORTS_HIST_MAX=500, SEARCH_HIST_MAX=20;"
+  "const LIB_HIST_MAX=1000, LIB_SHORTS_HIST_MAX=500, SEARCH_HIST_MAX=20, LIB_WL_MAX=500;"
   + "const LIB_POSITIONS_KEY='p';"
   + "function getSubscriptions(){return[]} function getHistory(){return[]}"
   + "function getShortsHistory(){return[]} function getFavorites(){return[]}"

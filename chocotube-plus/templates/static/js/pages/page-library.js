@@ -9,6 +9,9 @@ document.addEventListener('DOMContentLoaded', () => {
   renderShortsHistory();
   renderPlaylistList();
   renderFavorites();
+  renderWatchLater();
+  renderResumeShelf();
+  document.addEventListener('abe:watchlater-changed', () => renderWatchLater());
   initImportExport();
   initNewPlaylistModal();
 });
@@ -24,6 +27,7 @@ const LIB_SEARCH_PANELS = [
   { grid: 'favGrid', empty: 'favEmpty' },
   { grid: 'favPlGrid', empty: 'favPlEmpty' },
   { grid: 'favMixGrid', empty: 'favMixEmpty' },
+  { grid: 'wlGrid', empty: 'wlEmpty' },
 ];
 
 function initLibSearch() {
@@ -113,6 +117,7 @@ function renderTabs() {
       document.getElementById('shortsHistPanel').hidden = tab !== 'shorts-history';
       document.getElementById('plPanel').hidden = tab !== 'playlists';
       document.getElementById('favPanel').hidden = tab !== 'favorites';
+      document.getElementById('wlPanel').hidden = tab !== 'watchlater';
       const kind = document.getElementById('libKindFilter');
       if (kind) kind.value = tab;
     });
@@ -730,5 +735,74 @@ function formatLibDate(ts) {
   if (diff < 86400000) return `${Math.floor(diff / 3600000)}時間前`;
   if (diff < 604800000) return `${Math.floor(diff / 86400000)}日前`;
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
+}
+
+/* ===== WATCH LATER + RESUME SHELF (v2.24) ===== */
+function renderWatchLater() {
+  const list = (typeof getWatchLater === 'function') ? getWatchLater() : [];
+  const grid = document.getElementById('wlGrid');
+  const empty = document.getElementById('wlEmpty');
+  const count = document.getElementById('wlCount');
+  const toolbar = document.getElementById('wlToolbar');
+  if (!grid || !empty || !count) return;
+  count.textContent = list.length > 0 ? list.length : '';
+  empty.hidden = list.length > 0;
+  if (toolbar) toolbar.hidden = !list.length;
+  grid.innerHTML = '';
+  list.forEach(v => {
+    const card = createVideoCard(v);
+    if (card) grid.appendChild(card);
+  });
+  const clearBtn = document.getElementById('clearWlBtn');
+  if (clearBtn) clearBtn.onclick = () => {
+    if (confirm('「あとで見る」をすべて削除しますか？')) {
+      clearWatchLater();
+      renderWatchLater();
+    }
+  };
+  const pruneBtn = document.getElementById('wlPruneBtn');
+  if (pruneBtn) pruneBtn.onclick = () => {
+    const n = pruneWatchedWatchLater();
+    const msg = document.getElementById('wlMsg');
+    if (msg) msg.textContent = n ? `視聴済み ${n} 件を取り除きました` : '視聴済みはありません';
+    renderWatchLater();
+  };
+  applyLibSearch();
+}
+
+function renderResumeShelf() {
+  const shelf = document.getElementById('resumeShelf');
+  const scroll = document.getElementById('resumeScroll');
+  const count = document.getElementById('resumeCount');
+  if (!shelf || !scroll || typeof getResumeList !== 'function') return;
+  const items = getResumeList(12);
+  shelf.hidden = !items.length;
+  if (count) count.textContent = items.length ? items.length + '件' : '';
+  scroll.innerHTML = '';
+  items.forEach(v => {
+    const card = createVideoCard(v);
+    if (!card) return;
+    card.href = `/watch?v=${encodeURIComponent(v.videoId)}&t=${v.resumeAt}`;
+    const meta = document.createElement('div');
+    meta.className = 'resume-meta';
+    meta.textContent = '▶ ' + formatDuration(v.resumeAt) + ' から'
+      + (v.resumePct != null ? `（${v.resumePct}%）` : '');
+    card.appendChild(meta);
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.className = 'resume-remove-btn';
+    rm.textContent = '×';
+    rm.title = '続きから外す';
+    rm.setAttribute('aria-label', '続きから外す');
+    rm.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearSavedPosition(v.videoId);
+      renderResumeShelf();
+      renderHistory();
+    });
+    card.appendChild(rm);
+    scroll.appendChild(card);
+  });
 }
 })();

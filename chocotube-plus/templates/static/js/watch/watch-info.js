@@ -165,6 +165,7 @@ function renderVideoInfo(meta, videoId) {
   initShareBtn(videoId);
   initDownloadBtn(videoId, meta);
   initFavBtn(videoId, meta);
+  if (typeof initWlBtn === 'function') initWlBtn(videoId, meta);
 
   addHistory({
     videoId,

@@ -463,6 +463,31 @@ function initFavBtn(videoId, meta) {
   };
 }
 
+function initWlBtn(videoId, meta) {
+  const btn = document.getElementById('watchWlBtn');
+  if (!btn || typeof toggleWatchLater !== 'function') return;
+  const paint = () => {
+    const on = isWatchLater(videoId);
+    btn.classList.toggle('active', on);
+    btn.title = on ? 'あとで見るから削除' : 'あとで見る';
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  };
+  paint();
+  btn.hidden = false;
+  btn.onclick = () => {
+    toggleWatchLater({
+      videoId, title: meta.title || '', author: meta.author || '',
+      authorId: meta.authorId || '',
+      authorThumbnails: meta.authorThumbnails || null,
+      lengthSeconds: meta.lengthSeconds || 0,
+      videoThumbnails: meta.videoThumbnails || null,
+      viewCount: meta.viewCount || 0,
+      publishedText: meta.publishedText || '',
+    });
+    paint();
+  };
+}
+
 function initShareBtn(videoId) {
   const btn = document.getElementById('watchShareBtn');
   const panel = document.getElementById('watchSharePanel');
