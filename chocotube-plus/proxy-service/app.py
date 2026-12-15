@@ -2,7 +2,7 @@
 
 本体サイト（abehiroshi-cheap）とは別ドメインで動く独立サービス。
 本体が発行した短寿命の署名付きトークン（token_auth.py 参照）を持つ
-SVIP/owner だけが閲覧ページ・静的ファイル・/bare/v3/ を使える。
+VIP以上（VIP/SVIP/owner）だけが閲覧ページ・静的ファイル・/bare/v3/ を使える。
 トークンなし・期限切れ・レベル不足は全て拒否し、オープンプロキシに
 ならない。PROXY_TOKEN_SECRET 未設定時は認証が一切通らない（休眠状態）。
 
@@ -21,6 +21,7 @@ WEB_PROXY_SERVICE_URL を差し替えるだけでよい。
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import logging
 import os
@@ -30,6 +31,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
+import aux_api
 import bare
 import token_auth
 
@@ -95,7 +97,7 @@ a.sub{{background:transparent;border:1px solid #35507e;color:#cfe0f5}}
                                  "Referrer-Policy": "no-referrer"})
 
 
-# /auth の試行レート制限（IPごと・10分で30回まで）。
+# /auth の試行レート制限（IPごと・10分で60回まで。学校NAT共有対策）。
 _auth_failures: dict[str, list[float]] = {}
 
 
@@ -103,7 +105,7 @@ def _auth_rate_ok(ip: str) -> bool:
     now = time.time()
     hits = [t for t in _auth_failures.get(ip, []) if now - t < 600]
     _auth_failures[ip] = hits
-    return len(hits) < 30
+    return len(hits) < 60
 
 
 def _record_auth_failure(ip: str) -> None:
@@ -175,7 +177,7 @@ async def session_keepalive(request: Request):
                             headers={"Cache-Control": "no-store"})
     orig = payload.get("orig") or payload.get("iat") or int(time.time())
     if time.time() - orig > token_auth.SESSION_MAX_SECONDS:
-        # 入り直しで本体側の資格（SVIP/owner・トグル）を再確認する。
+        # 入り直しで本体側の資格（VIP以上・トグル）を再確認する。
         return JSONResponse({"ok": False, "error": "session_too_old"},
                             status_code=401,
                             headers={"Cache-Control": "no-store"})
@@ -196,8 +198,99 @@ async def session_keepalive(request: Request):
 @app.get("/healthz")
 async def healthz():
     return JSONResponse(
-        {"ok": True, "configured": bool(_secret()), "mode": "bare"},
+        {"ok": True, "configured": bool(_secret()), "mode": "bare",
+         "aux": aux_api.stats()},
         headers={"Cache-Control": "no-store"})
+
+
+# ── 本体からの分散補助API（内部専用・許可リスト方式） ────────────────
+# 本体サーバー間呼び出し専用。共有シークレットを定数時間比較し、
+# 不一致・未設定は拒否する。任意URL取得は作らない（aux_api.py の
+# 固定4種類のみ）。上流エラーは502を返し、本体側がローカル取得へ
+# フォールバックする。
+
+def _internal_authorized(request: Request) -> bool:
+    secret = _secret()
+    if not secret:
+        return False
+    provided = request.headers.get("x-internal-secret") or ""
+    return hmac.compare_digest(provided, secret)
+
+
+def _internal_reject(request: Request):
+    if not _secret():
+        return JSONResponse({"ok": False, "error": "not_configured"},
+                            status_code=403,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse({"ok": False, "error": "unauthorized"},
+                        status_code=401,
+                        headers={"Cache-Control": "no-store"})
+
+
+async def _aux_response(request: Request, coro):
+    if not _internal_authorized(request):
+        coro.close()
+        return _internal_reject(request)
+    try:
+        data = await coro
+    except aux_api.AuxError:
+        return JSONResponse({"ok": False, "error": "upstream_error"},
+                            status_code=502,
+                            headers={"Cache-Control": "no-store"})
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/internal/aux/stats")
+async def internal_aux_stats(request: Request):
+    if not _internal_authorized(request):
+        return _internal_reject(request)
+    return JSONResponse({"ok": True, "aux": aux_api.stats()},
+                        headers={"Cache-Control": "no-store"})
+
+
+@app.get("/internal/aux/sponsorblock/{video_id}")
+async def internal_aux_sponsorblock(request: Request, video_id: str):
+    if not _internal_authorized(request):
+        return _internal_reject(request)
+    if not aux_api.valid_video_id(video_id):
+        return JSONResponse({"ok": False, "error": "invalid_video_id"},
+                            status_code=400,
+                            headers={"Cache-Control": "no-store"})
+    return await _aux_response(request, aux_api.sponsorblock(video_id))
+
+
+@app.get("/internal/aux/ryd/{video_id}")
+async def internal_aux_ryd(request: Request, video_id: str):
+    if not _internal_authorized(request):
+        return _internal_reject(request)
+    if not aux_api.valid_video_id(video_id):
+        return JSONResponse({"ok": False, "error": "invalid_video_id"},
+                            status_code=400,
+                            headers={"Cache-Control": "no-store"})
+    return await _aux_response(request, aux_api.ryd(video_id))
+
+
+@app.get("/internal/aux/dearrow/{video_id}")
+async def internal_aux_dearrow(request: Request, video_id: str):
+    if not _internal_authorized(request):
+        return _internal_reject(request)
+    if not aux_api.valid_video_id(video_id):
+        return JSONResponse({"ok": False, "error": "invalid_video_id"},
+                            status_code=400,
+                            headers={"Cache-Control": "no-store"})
+    return await _aux_response(request, aux_api.dearrow(video_id))
+
+
+@app.get("/internal/aux/suggestions")
+async def internal_aux_suggestions(request: Request, q: str = ""):
+    if not _internal_authorized(request):
+        return _internal_reject(request)
+    query = (q or "").strip()
+    if not query or len(query) > 200:
+        return JSONResponse({"ok": False, "error": "invalid_query"},
+                            status_code=400,
+                            headers={"Cache-Control": "no-store"})
+    return await _aux_response(request, aux_api.suggestions(query))
 
 
 # ブラウザが自動で取りに来るもの。無いとタブのアイコンが壊れ、
@@ -302,7 +395,7 @@ async def index(request: Request):
     if _session_payload(request.cookies) is None:
         return _error_page(
             401, "ログインが必要です",
-            "このページは本体サイトのSVIP/owner向け機能です。"
+            "このページは本体サイトのVIP以上向け機能です。"
             "本体サイトから入ってください。セッションが切れた場合も、"
             "本体サイトから入り直すと再発行されます。")
     try:
@@ -367,7 +460,7 @@ async def vendor_static(request: Request, path: str):
     return FileResponse(
         target,
         media_type=_MEDIA_TYPES.get(target.suffix, "application/octet-stream"),
-        headers={"Cache-Control": "private, no-cache"},
+        headers={"Cache-Control": "private, max-age=300, must-revalidate"},
     )
 
 
@@ -447,7 +540,7 @@ async def scramjet_fallback(request: Request, path: str):
     if _session_payload(request.cookies) is None:
         return _error_page(
             401, "ログインが必要です",
-            "このページは本体サイトのSVIP/owner向け機能です。"
+            "このページは本体サイトのVIP以上向け機能です。"
             "本体サイトから入ってください。")
     html = _SW_FALLBACK_HTML.replace("__MAIN_SITE_URL__", _main_site_url())
     return HTMLResponse(html, status_code=200,
@@ -461,7 +554,7 @@ async def method_not_allowed_handler(request: Request, exc):
     # HTTP仕様上405にはAllowヘッダーが必須。元の値を引き継ぐ。
     allow = (getattr(exc, "headers", None) or {}).get("Allow", "")
     extra = {"Allow": allow} if allow else {}
-    if request.url.path.startswith(("/bare/", "/static/", "/session/")) \
+    if request.url.path.startswith(("/bare/", "/static/", "/session/", "/internal/")) \
             or request.url.path == "/usage":
         return JSONResponse(
             {"code": "METHOD_NOT_ALLOWED",
@@ -480,7 +573,7 @@ async def method_not_allowed_handler(request: Request, exc):
 @app.exception_handler(404)
 async def not_found_handler(request: Request, exc):
     """生の {"detail":"Not Found"} をユーザーに見せない。"""
-    if request.url.path.startswith(("/bare/", "/static/", "/session/")) \
+    if request.url.path.startswith(("/bare/", "/static/", "/session/", "/internal/")) \
             or request.url.path == "/usage":
         return JSONResponse(
             {"code": "NOT_FOUND",

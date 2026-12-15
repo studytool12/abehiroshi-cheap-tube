@@ -31,6 +31,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 import core
 from core import templates
+from routers.blocklist import effective_domains, is_blocked_host
 from routers.vip import is_vip
 
 router = APIRouter()
@@ -358,6 +359,10 @@ def _normalize_target(raw: str, own_host: str | None) -> tuple[str | None, str |
 class _BrowseBlocked(Exception):
     """リダイレクト先が開けないホストだった。"""
 
+    def __init__(self, url: str, message: str = "そのホストは開けません"):
+        super().__init__(url)
+        self.message = message
+
 
 async def _fetch_capped_inner(url: str, own_host: str | None = None,
                               range_header: str | None = None) -> tuple[int, str, bytes, str, str]:
@@ -370,6 +375,9 @@ async def _fetch_capped_inner(url: str, own_host: str | None = None,
     TOCTOU/リバインディング防止）。TLSのSNI・証明書検証とHostヘッダーは
     本来のホスト名で行う。環境変数のプロキシは使わない（trust_env=False）。"""
     current = url
+    # 動画配信ブロックリスト（owner設定、未設定なら既定）。リダイレクト
+    # 各段で判定し、動画サイトへ飛ばされても開かない。
+    blocked_domains = effective_domains(await core.get_site_settings())
     async with _BROWSE_SEMAPHORE:
         async with httpx.AsyncClient(
             timeout=_BROWSE_TIMEOUT, follow_redirects=False, trust_env=False,
@@ -393,6 +401,9 @@ async def _fetch_capped_inner(url: str, own_host: str | None = None,
                     raise _BrowseBlocked(current)
                 if own_host and host == own_host.lower().rstrip("."):
                     raise _BrowseBlocked(current)
+                if is_blocked_host(host, blocked_domains):
+                    raise _BrowseBlocked(
+                        current, "動画配信サイトはブロックされています")
                 addresses = await _resolve_safe(host)
                 if not addresses:
                     raise _BrowseBlocked(current)
@@ -1018,8 +1029,8 @@ async def browse_go(request: Request, u: str = ""):
             status, content_type, body, final_url, content_range = \
                 await _fetch_capped_range(target, request.url.hostname)
             range_header = None
-    except _BrowseBlocked:
-        return HTMLResponse(_error_page("そのホストは開けません"), status_code=400, headers=_BROWSE_HEADERS)
+    except _BrowseBlocked as e:
+        return HTMLResponse(_error_page(e.message), status_code=403, headers=_BROWSE_HEADERS)
     except _BrowseTooLarge as e:
         return HTMLResponse(
             _error_page(f"ページが大きすぎます（上限 {e.cap // 1024 // 1024}MB）"),

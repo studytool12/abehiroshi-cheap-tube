@@ -2874,8 +2874,24 @@ function workerMsHeaders(t0) {
   return { "X-Worker-Ms": String(Date.now() - t0) };
 }
 
+// v2.32 動画配信ブロックリスト。null=未設定（本体・プロキシ側の既定が
+// 有効）、配列=owner設定の有効リスト。形式検証の正は本体側で、ここでも
+// 件数・形だけは守る（壊れた値で全開通・全遮断にならないように）。
+function cleanBlockedDomains(value) {
+  if (!Array.isArray(value) || value.length > 200) return null;
+  const out = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (typeof item !== "string") return null;
+    const domain = item.trim().toLowerCase();
+    if (!/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$/.test(domain)) return null;
+    if (!seen.has(domain)) { seen.add(domain); out.push(domain); }
+  }
+  return out;
+}
+
 async function readSiteConfig(env) {
-  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL }, bandwidth_guard: { ...DEFAULT_BANDWIDTH_GUARD }, site_public: true, blocked_ips: [], ip_block_personal_exempt: false, web_proxy_enabled: false };
+  const defaults = { bandwidth_mode: "normal", wallpaper: null, thumb_quality: "standard", announcement: { text: "", enabled: false }, search_priority: [...DEFAULT_SEARCH_PRIORITY], emergency: false, ttl: { ...DEFAULT_TTL }, bandwidth_guard: { ...DEFAULT_BANDWIDTH_GUARD }, site_public: true, blocked_ips: [], ip_block_personal_exempt: false, web_proxy_enabled: false, web_proxy_blocked_domains: null };
   // 高速化：60秒以内の再読ならメモリ内の値を返す（KV 読みを省く）。
   if (_siteConfigMemCache && Date.now() - _siteConfigMemCacheAt < SITE_CONFIG_MEM_TTL_MS) {
     return _siteConfigMemCache;
@@ -2917,6 +2933,8 @@ async function readSiteConfig(env) {
       ip_block_personal_exempt: parsed.ip_block_personal_exempt === true,
       // v1.63 Webプロキシ別サービスの有効化トグル（既定オフ）。
       web_proxy_enabled: parsed.web_proxy_enabled === true,
+      // v2.32 動画配信ブロックリスト（null=既定）。
+      web_proxy_blocked_domains: cleanBlockedDomains(parsed.web_proxy_blocked_domains),
     };
     _siteConfigMemCache = cfg;
     _siteConfigMemCacheAt = Date.now();
@@ -2973,6 +2991,7 @@ async function handleSiteSettings(env) {
     blocked_ip_prefix_hashes: blockedIpPrefixHashes,
     ip_block_personal_exempt: cfg.ip_block_personal_exempt === true,
     web_proxy_enabled: cfg.web_proxy_enabled === true,
+    web_proxy_blocked_domains: cfg.web_proxy_blocked_domains,
     total_access: Number.isFinite(total) ? total : 0,
     // ログインパスワードがサイトから変更済みかどうか（ハッシュ自体は出さない）。
     // アプリはこれを見て、KV パスワードと環境変数のどちらを正とするか決める。
@@ -3080,6 +3099,17 @@ async function handleOwnerSiteConfig(request, env) {
     }
     cfg.web_proxy_enabled = body.web_proxy_enabled;
   }
+  if (body.web_proxy_blocked_domains !== undefined) {
+    if (body.web_proxy_blocked_domains === null) {
+      cfg.web_proxy_blocked_domains = null; // 既定に戻す
+    } else {
+      const cleaned = cleanBlockedDomains(body.web_proxy_blocked_domains);
+      if (cleaned === null) {
+        return jsonResponse({ ok: false, error: "invalid_web_proxy_blocked_domains" }, 400);
+      }
+      cfg.web_proxy_blocked_domains = cleaned;
+    }
+  }
   if (body.bandwidth_guard !== undefined) {
     const g = body.bandwidth_guard;
     if (!g || typeof g !== "object" || Array.isArray(g)) {
@@ -3128,7 +3158,7 @@ async function handleOwnerSiteConfig(request, env) {
     cfg.ttl = next;
   }
   await writeSiteConfig(env, cfg);
-  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl, bandwidth_guard: cfg.bandwidth_guard, web_proxy_enabled: cfg.web_proxy_enabled === true });
+  return jsonResponse({ ok: true, bandwidth_mode: cfg.bandwidth_mode, wallpaper: cfg.wallpaper, thumb_quality: cfg.thumb_quality, announcement: cfg.announcement, search_priority: cfg.search_priority, emergency: cfg.emergency, ttl: cfg.ttl, bandwidth_guard: cfg.bandwidth_guard, web_proxy_enabled: cfg.web_proxy_enabled === true, web_proxy_blocked_domains: cfg.web_proxy_blocked_domains });
 }
 
 /**

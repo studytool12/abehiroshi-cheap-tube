@@ -286,8 +286,10 @@ check("未認証のセッション延命は401", resp.status_code == 401)
 
 # 静的vendorは再検証必須（古いvendorが残らない）
 resp = client.get("/static/vendor/bare/index.mjs")
-check("vendor静的ファイルはno-cacheで再検証される",
-      resp.status_code == 200 and "no-cache" in resp.headers.get("cache-control", ""))
+check("vendor静的ファイルはprivate短時間キャッシュ＋再検証",
+      resp.status_code == 200
+      and "private" in resp.headers.get("cache-control", "")
+      and "max-age=300" in resp.headers.get("cache-control", ""))
 
 # 同梱bare-transportの改変点（分割ヘッダー戻り値・duplex条件・credentials）
 with open(os.path.join(PROXY_DIR, "static/vendor/bare/index.mjs"), encoding="utf-8") as f:

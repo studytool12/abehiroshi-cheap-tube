@@ -8,7 +8,7 @@ Render無料枠（月5GB）から切り離すため。本体は入口リンク�
 有効化条件（全て満たしたときだけ入口を出し、トークンを発行する）:
 - 環境変数 WEB_PROXY_SERVICE_URL と WEB_PROXY_TOKEN_SECRET が設定済み
 - owner が管理パネルで web_proxy_enabled をオンにしている（既定オフ）
-- 利用者がSVIP（level2）または owner
+- 利用者がVIP（level1、共有VIP含む）以上または owner
 
 本体の帯域モード（limited/緊急）では停止しない。別サービスは別
 Renderアカウントで帯域枠が本体と分離されており、本体の帯域逼迫を
@@ -86,18 +86,21 @@ def issue_entry_token(level, now: float | None = None) -> str:
 
 
 async def _eligible_level(request: Request):
-    """SVIPなら 2、owner なら "owner"、それ以外は None。
+    """VIP以上ならレベル（1/2）、owner なら "owner"、それ以外は None。
 
-    共有VIPクッキーと個人SVIPが両方ある場合に _tier_of は
-    "vip" に倒れるため、ここでは個人レベルを直接見る。"""
-    from routers.users import LEVEL_PREMIUM, current_user
-    from routers.vip import is_owner
+    判定は個人レベルを直接見てから共有VIPを確認する。共有VIP＋個人
+    SVIPなら 2、共有VIP＋個人一般でも共有VIPとして 1 になる。"""
+    from routers.users import LEVEL_VIP, current_user, valid_level
+    from routers.vip import _role_of, is_owner
 
     if await is_owner(request):
         return "owner"
     user = await current_user(request)
-    if user is not None and user.get("level") == LEVEL_PREMIUM:
-        return LEVEL_PREMIUM
+    if user is not None and valid_level(user.get("level")) \
+            and user["level"] >= LEVEL_VIP:
+        return user["level"]
+    if await _role_of(request) == "vip":
+        return LEVEL_VIP
     return None
 
 
@@ -147,6 +150,9 @@ async def api_owner_web_proxy(request: Request):
     if not await is_owner(request):
         return {"ok": False, "message": "owner 専用です"}
     state = await web_proxy_state(request)
+    from routers.blocklist import DEFAULT_BLOCKED_DOMAINS, effective_domains
+
+    settings = await core.get_site_settings()
     return {
         "ok": True,
         "configured": state["configured"],
@@ -155,13 +161,28 @@ async def api_owner_web_proxy(request: Request):
         "emergency": state["emergency"],
         "available": state["available"],
         "reason": state["reason"],
+        "blocked_domains": effective_domains(settings),
+        "blocked_domains_is_default":
+            settings.get("web_proxy_blocked_domains") is None,
+        "blocked_domains_default": list(DEFAULT_BLOCKED_DOMAINS),
     }
+
+
+@router.get("/api/web-proxy/blocklist")
+async def api_web_proxy_blocklist():
+    """別サービスが60秒ごとに読む有効ブロックリスト（公開・秘密なし）。"""
+    from routers.blocklist import effective_domains
+
+    settings = await core.get_site_settings()
+    return JSONResponse(
+        {"ok": True, "domains": effective_domains(settings)},
+        headers={"Cache-Control": "public, max-age=30"})
 
 
 _REASON_MESSAGES = {
     "not_configured": "Webプロキシはまだ準備中です（別サービスの接続設定が入っていません）。",
     "disabled": "Webプロキシは現在オフになっています。",
-    "not_eligible": "WebプロキシはSVIP/owner限定の機能です。",
+    "not_eligible": "WebプロキシはVIP以上の機能です。",
 }
 
 

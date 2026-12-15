@@ -131,8 +131,8 @@ with open(os.path.join(PROXY_DIR, "bare.py"), encoding="utf-8") as f:
     bare_py = f.read()
 check("接続候補はIPv4優先", 'seen.sort(key=lambda text: 1 if ":" in text else 0)'
       in bare_py)
-check("接続候補に上限がある", "return seen[:6]" in bare_py)
-check("同時接続の既定が128", '_env_int("BARE_CONCURRENCY", 128, 1)' in bare_py)
+check("接続候補に上限がある", "result = seen[:6]" in bare_py)
+check("同時接続の既定が256（v2.32緩和）", '_env_int("BARE_CONCURRENCY", 256, 1)' in bare_py)
 
 
 async def _throttle_wait_bounded():
@@ -153,7 +153,7 @@ check(f"速度制限の待ちが頭打ちになる（実測{elapsed:.1f}秒）",
 
 usage = bare.limiter.usage()
 check("使用量が取得できる",
-      usage["limit_bytes"] == 4000 * 1024 * 1024 and usage["used_bytes"] >= 0)
+      usage["limit_bytes"] == 4500 * 1024 * 1024 and usage["used_bytes"] >= 0)
 
 # ── 別サービス ──────────────────────────────────────────────────────
 spec = importlib.util.spec_from_file_location(

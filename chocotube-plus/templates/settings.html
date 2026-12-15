@@ -729,7 +729,7 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">Webプロキシ（別サービス）</div>
-              <div class="settings-row-desc">ブラウザ内で任意サイトを閲覧できる機能です。帯域を本体から切り離すため別サービスで動かし、本体は入口と認証トークン発行だけを担います。利用は<strong>SVIP/owner限定</strong>。帯域モードが「節約」・緊急帯域保護モード中は自動で停止します。別サービスの接続設定（環境変数）が入っていない間は、オンにしても入口は出ません</div>
+              <div class="settings-row-desc">ブラウザ内で任意サイトを閲覧できる機能です。帯域を本体から切り離すため別サービスで動かし、本体は入口と認証トークン発行だけを担います。利用は<strong>VIP以上</strong>。本体の帯域モードでは止まらず、別サービス側の速度・転送量上限で保護します。別サービスの接続設定（環境変数）が入っていない間は、オンにしても入口は出ません</div>
             </div>
             <div class="wallpaper-custom-row">
               <label class="settings-row-desc"><input type="checkbox" id="ownerWebProxyEnabled" /> Webプロキシをオンにする</label>
@@ -737,6 +737,16 @@
             </div>
             <div class="settings-row-desc" id="ownerWebProxyState"></div>
             <div class="settings-row-desc" id="ownerWebProxyMessage"></div>
+            <div class="settings-row-info" style="margin-top:14px;">
+              <div class="settings-row-label">動画配信サイトのブロック</div>
+              <div class="settings-row-desc">高機能ブラウザと簡易ブラウジングで開けなくするドメインです（1行に1件、サブドメインも含めて止まります。例: youtube.com と書くと www.youtube.com も対象）。画像配信サイトは既定では対象外です。保存すると1分ほどで別サービスにも反映されます。最大200件。</div>
+            </div>
+            <textarea id="ownerBlockedDomains" rows="10" spellcheck="false" autocapitalize="off" autocomplete="off" style="width:100%;box-sizing:border-box;margin-top:8px;font-family:monospace;font-size:.85rem;"></textarea>
+            <div class="wallpaper-custom-row" style="margin-top:8px;">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerBlockedDomainsSaveBtn" type="button">ブロックリストを保存する</button>
+              <button class="settings-danger-btn" id="ownerBlockedDomainsResetBtn" type="button">既定に戻す</button>
+            </div>
+            <div class="settings-row-desc" id="ownerBlockedDomainsMessage"></div>
           </div>
 
           <div class="settings-row settings-row--col">

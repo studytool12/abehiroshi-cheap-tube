@@ -1404,8 +1404,18 @@ function initOwnerPanel() {
         bandwidth_guard: '帯域保護のため自動停止中です',
       };
       el.textContent = '今の状態：' + (data.available
-        ? '有効（SVIP/ownerのサイドバーに入口が出ています）'
+        ? '有効（VIP以上のサイドバーに入口が出ています）'
         : (reasons[data.reason] || '停止中です'));
+      const blockedEl = document.getElementById('ownerBlockedDomains');
+      if (blockedEl && Array.isArray(data.blocked_domains)
+          && document.activeElement !== blockedEl) {
+        blockedEl.value = data.blocked_domains.join('\n');
+      }
+      const blockedMsg = document.getElementById('ownerBlockedDomainsMessage');
+      if (blockedMsg && Array.isArray(data.blocked_domains)) {
+        blockedMsg.textContent = '現在の有効リスト：' + data.blocked_domains.length
+          + '件' + (data.blocked_domains_is_default ? '（既定）' : '（owner設定）');
+      }
     } catch (_e) { el.textContent = ''; }
   }
   if (webProxySaveBtn) webProxySaveBtn.addEventListener('click', async () => {
@@ -1433,6 +1443,51 @@ function initOwnerPanel() {
       showWebProxyMessage('認証サーバーに接続できませんでした');
     } finally {
       webProxySaveBtn.disabled = false;
+    }
+  });
+
+  // 動画配信ブロックリスト（v2.32）：保存と既定リセット。
+  const blockedSaveBtn = document.getElementById('ownerBlockedDomainsSaveBtn');
+  const blockedResetBtn = document.getElementById('ownerBlockedDomainsResetBtn');
+  async function saveBlockedDomains(value, doneMessage) {
+    const msg = document.getElementById('ownerBlockedDomainsMessage');
+    if (msg) msg.textContent = '保存中…';
+    try {
+      const res = await fetch('/api/owner/site-config', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ web_proxy_blocked_domains: value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) {
+        if (msg) msg.textContent = doneMessage;
+        refreshWebProxyState();
+      } else if (msg) {
+        msg.textContent = data.message || '保存に失敗しました';
+      }
+    } catch (_e) {
+      if (msg) msg.textContent = '認証サーバーに接続できませんでした';
+    }
+  }
+  if (blockedSaveBtn) blockedSaveBtn.addEventListener('click', async () => {
+    const blockedEl = document.getElementById('ownerBlockedDomains');
+    const lines = (blockedEl ? blockedEl.value : '')
+      .split(/[\n,]+/).map((v) => v.trim()).filter(Boolean);
+    blockedSaveBtn.disabled = true;
+    try {
+      await saveBlockedDomains(lines,
+        '保存しました。1分ほどで別サービスにも反映されます');
+    } finally {
+      blockedSaveBtn.disabled = false;
+    }
+  });
+  if (blockedResetBtn) blockedResetBtn.addEventListener('click', async () => {
+    blockedResetBtn.disabled = true;
+    try {
+      await saveBlockedDomains(null, '既定のブロックリストに戻しました');
+    } finally {
+      blockedResetBtn.disabled = false;
     }
   });
 

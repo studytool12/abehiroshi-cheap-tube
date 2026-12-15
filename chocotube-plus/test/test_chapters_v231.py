@@ -24,8 +24,8 @@ from routers.pages import CURRENT_VERSION
 from routers import links_data
 
 check("version sync", json.loads(read("version.json"))["ver"]
-      == core.APP_VERSION == CURRENT_VERSION == "2.31")
-check("readme badge", "version-2.31-blue" in read("README.md"))
+      == core.APP_VERSION == CURRENT_VERSION)
+check("readme badge", f"version-{core.APP_VERSION}-blue" in read("README.md"))
 check("about changelog", "v2.31 — チャプター強化と説明文の時刻ジャンプ"
       in read("templates/about.html"))
 check("links 186", len(links_data.DISTRIBUTION_LINKS) == 186)

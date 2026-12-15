@@ -6,7 +6,7 @@
 同じ値を設定する（値そのものはコード・ログに残さない）。
 
 トークン形式: base64url(json) + "." + base64url(HMAC-SHA256)
-payload: {"v":1, "kind":"entry"|"session", "level":2|"owner",
+payload: {"v":1, "kind":"entry"|"session", "level":1|2|"owner",
           "iat":unix秒, "exp":unix秒}
 - entry   : 本体→別サービスの受け渡し用（既定5分）。/auth で検証し、
             session クッキーに交換する。URLに載るため短寿命にする。
@@ -100,7 +100,7 @@ def verify_token(secret: str, token: str, kind: str,
         return None
     level = payload.get("level")
     if level != "owner" and not (
-        isinstance(level, int) and not isinstance(level, bool) and level >= 2
+        isinstance(level, int) and not isinstance(level, bool) and level >= 1
     ):
         return None
     return payload

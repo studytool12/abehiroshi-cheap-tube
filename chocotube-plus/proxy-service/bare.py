@@ -20,11 +20,18 @@
   1レスポンスのサイズ上限、月間転送量上限（プロセス内集計）。
 
 環境変数:
-- BARE_BANDWIDTH_KBPS : 全体合算の速度制限 KB/s（既定 1024、0で無制限）
-- BARE_CONCURRENCY    : 同時接続数上限（既定 128）
-- BARE_MAX_RESPONSE_MB: 1レスポンスの上限 MB（既定 100）
-- BARE_MONTHLY_MAX_MB : 月間転送量上限 MB（既定 4000。プロセス再起動で
-                        集計はリセットされる点に注意）
+- BARE_BANDWIDTH_KBPS : 通常閲覧の速度制限 KB/s（既定 8192、0で無制限）
+- BARE_HEAVY_BANDWIDTH_KBPS: メディア・大容量の速度制限 KB/s（既定 1024）
+- BARE_CONCURRENCY    : 同時接続数上限（既定 256）
+- BARE_MAX_RESPONSE_MB: 通常レスポンス1件の上限 MB（既定 512）
+- BARE_HEAVY_MAX_RESPONSE_MB: メディア（video/audio）1件の上限 MB（既定 100）
+- BARE_HEAVY_THRESHOLD_MB: このサイズを超えた分を大容量扱いにする MB（既定 20）
+- BARE_MONTHLY_MAX_MB : 月間転送量上限 MB（既定 4500。無料枠5GBを守るため
+                        無制限にはしない。プロセス再起動で集計はリセット）
+
+帯域を一番食うのは動画・音声・大容量ファイルのストリーミング
+（通常ページは数百KB〜数MB、動画は1本で数百MB〜GB級）。そのため
+通常閲覧は緩和して速くし、メディア／大容量だけ従来級に絞る二段構え。
 - BARE_ALLOW_PRIVATE_FOR_TESTS: "1" のときだけプライベート宛先を許可
                         （ローカルテスト専用。本番では絶対に設定しない）
 """
@@ -44,11 +51,17 @@ from urllib.parse import quote, urlsplit
 from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
+import blocklist
+
 logger = logging.getLogger("web-proxy-bare")
 
 MAX_HEADER_VALUE = 3072  # Bare仕様の分割閾値
-_MAX_REQUEST_BODY = 64 * 1024 * 1024
-_CONNECT_TIMEOUT = 10.0
+_MAX_REQUEST_BODY = 128 * 1024 * 1024
+_CONNECT_TIMEOUT = 6.0
+_HEDGE_DELAY = 0.25
+_STREAM_CHUNK = 65536
+_DNS_CACHE_TTL = 60.0
+_DNS_CACHE_MAX = 512
 _READ_TIMEOUT = 30.0
 # ボディ受信中の無通信タイムアウト。SSE・long-poll・一時停止する
 # ストリームを30秒で切ると「途中で止まる」ため、ヘッダーより長く取る。
@@ -115,12 +128,18 @@ def _error_response(err: BareError) -> JSONResponse:
 # ── 帯域・同時接続の制限 ─────────────────────────────────────────────
 
 class _Limiter:
-    """全体合算の速度制限（トークンバケット）と月間転送量集計。"""
+    """速度制限（トークンバケット）と月間転送量集計。
+
+    通常閲覧と、帯域を一番食うメディア・大容量（heavy）でバケットを
+    分ける。通常は8192KB/sまで緩和し、heavyは1024KB/sに絞る。
+    計算部分は await を含まない同期処理だけなので、単一イベント
+    ループではロック無しでも競合しない（ロック待ちの競合を無くす）。"""
 
     def __init__(self) -> None:
-        self._lock = asyncio.Lock()
         self._tokens = 0.0
         self._updated = time.monotonic()
+        self._heavy_tokens = 0.0
+        self._heavy_updated = time.monotonic()
         self._month = ""
         self._month_bytes = 0
         self.semaphore: asyncio.Semaphore | None = None
@@ -130,36 +149,45 @@ class _Limiter:
         # ページ1枚で素材が数十件並ぶため、同時接続の枠が小さいと
         # 待ち切れず503になって画像等が欠ける。帯域は速度・月間上限で
         # 守るので、枠自体は広めに取る。
-        limit = max(1, _env_int("BARE_CONCURRENCY", 128, 1))
+        limit = max(1, _env_int("BARE_CONCURRENCY", 256, 1))
         if self.semaphore is None or self._semaphore_limit != limit:
             self.semaphore = asyncio.Semaphore(limit)
             self._semaphore_limit = limit
         return self.semaphore
 
-    async def throttle(self, nbytes: int) -> None:
-        """nbytes 分だけ待つ。月間上限超過なら BareError。"""
+    async def throttle(self, nbytes: int, heavy: bool = False) -> None:
+        """nbytes 分だけ待つ。月間上限超過なら BareError。
+
+        heavy（メディア・大容量）は別バケットで従来級に絞る。"""
         month = time.strftime("%Y-%m", time.gmtime())
-        async with self._lock:
-            if month != self._month:
-                self._month = month
-                self._month_bytes = 0
-            self._month_bytes += nbytes
-            monthly_max = _env_int("BARE_MONTHLY_MAX_MB", 4000) * 1024 * 1024
-            if monthly_max and self._month_bytes > monthly_max:
-                raise BareError(503, "BANDWIDTH_LIMIT",
-                                "今月の転送量上限に達しました。")
-            rate = _env_int("BARE_BANDWIDTH_KBPS", 1024) * 1024
-            if not rate:
-                return
-            now = time.monotonic()
-            self._tokens = min(rate, self._tokens + (now - self._updated) * rate)
-            self._updated = now
-            self._tokens -= nbytes
-            # 負債に下限を設け、1チャンクの待ちが際限なく伸びないように
-            # する（並行ストリームが多いと待ちが数十秒になり、ページが
-            # 止まったように見えるため）。月間上限は別途厳密に守る。
-            self._tokens = max(self._tokens, -3.0 * rate)
-            wait = -self._tokens / rate if self._tokens < 0 else 0.0
+        # ここから sleep まで await が無いため、他タスクと競合しない。
+        if month != self._month:
+            self._month = month
+            self._month_bytes = 0
+        self._month_bytes += nbytes
+        monthly_max = _env_int("BARE_MONTHLY_MAX_MB", 4500) * 1024 * 1024
+        if monthly_max and self._month_bytes > monthly_max:
+            raise BareError(503, "BANDWIDTH_LIMIT",
+                            "今月の転送量上限に達しました。")
+        if heavy:
+            rate = _env_int("BARE_HEAVY_BANDWIDTH_KBPS", 1024) * 1024
+            tokens_attr, updated_attr = "_heavy_tokens", "_heavy_updated"
+        else:
+            rate = _env_int("BARE_BANDWIDTH_KBPS", 8192) * 1024
+            tokens_attr, updated_attr = "_tokens", "_updated"
+        if not rate:
+            return
+        now = time.monotonic()
+        tokens = min(rate, getattr(self, tokens_attr)
+                     + (now - getattr(self, updated_attr)) * rate)
+        tokens -= nbytes
+        # 負債に下限を設け、1チャンクの待ちが際限なく伸びないように
+        # する（並行ストリームが多いと待ちが数十秒になり、ページが
+        # 止まったように見えるため）。月間上限は別途厳密に守る。
+        tokens = max(tokens, -3.0 * rate)
+        setattr(self, tokens_attr, tokens)
+        setattr(self, updated_attr, now)
+        wait = -tokens / rate if tokens < 0 else 0.0
         if wait > 0:
             await asyncio.sleep(wait)
 
@@ -170,7 +198,7 @@ class _Limiter:
         応答が始まっているためエラー案内を出せず真っ白になる。"""
         month = time.strftime("%Y-%m", time.gmtime())
         used = self._month_bytes if month == self._month else 0
-        monthly_max = _env_int("BARE_MONTHLY_MAX_MB", 4000) * 1024 * 1024
+        monthly_max = _env_int("BARE_MONTHLY_MAX_MB", 4500) * 1024 * 1024
         if monthly_max and used >= monthly_max:
             raise BareError(503, "BANDWIDTH_LIMIT",
                             "今月の転送量上限に達しました。")
@@ -182,7 +210,7 @@ class _Limiter:
         return {
             "month": month,
             "used_bytes": used,
-            "limit_bytes": _env_int("BARE_MONTHLY_MAX_MB", 4000) * 1024 * 1024,
+            "limit_bytes": _env_int("BARE_MONTHLY_MAX_MB", 4500) * 1024 * 1024,
         }
 
 
@@ -250,46 +278,81 @@ def _parse_header_list(raw: str | None) -> list[str]:
 
 # ── 宛先検証（SSRF対策） ─────────────────────────────────────────────
 
+_dns_cache: dict = {}     # host -> (expires_at, [検証済みグローバルIP])
+_dns_inflight: dict = {}  # host -> asyncio.Task
+
+
+def _is_global_ip(ip) -> bool:
+    if not ip.is_global:
+        return False
+    # ::127.0.0.1（IPv4互換形式）は is_global が True になるため、
+    # 埋め込みIPv4が非グローバルなら明示的に拒否する。
+    if isinstance(ip, ipaddress.IPv6Address) \
+            and int(ip) >> 32 == 0 and int(ip) > 1:
+        embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if not embedded.is_global:
+            return False
+    return True
+
+
 async def _resolve_and_validate(host: str, port: int) -> list[str]:
     """ホスト名を解決し、全IPがグローバルであることを検証して接続先候補を返す。
 
-    候補は解決順のまま全て返す。接続時に順に試すことで、IPv6が先に
-    返るがIPv6経路が無い環境（Render等）でもIPv4へ落ちて接続できる。"""
-    # IPリテラルはそのまま検証する。
+    検証済みグローバルIPだけを60秒キャッシュする（接続のたびのDNS
+    待ちを無くす）。キャッシュ利用時もグローバル性は再確認し、
+    リバインディング対策は弱めない。候補はIPv4優先・最大6件。"""
+    # IPリテラルはそのまま検証する（キャッシュしない）。
     try:
         ip = ipaddress.ip_address(host)
-        ips = [ip]
     except ValueError:
-        loop = asyncio.get_running_loop()
+        ip = None
+    if ip is not None:
+        if not _allow_private() and not _is_global_ip(ip):
+            raise BareError(403, "FORBIDDEN_DESTINATION",
+                            "この宛先へは接続できません。")
+        return [str(ip)]
+
+    if not _allow_private():
+        cached = _dns_cache.get(host)
+        if cached and cached[0] > time.monotonic():
+            ips = list(cached[1])
+            if ips and all(_is_global_ip(ipaddress.ip_address(t))
+                           for t in ips):
+                return ips
+            _dns_cache.pop(host, None)
+        task = _dns_inflight.get(host)
+        if task is None or task.done():
+            task = asyncio.ensure_future(_resolve_uncached(host, port))
+            _dns_inflight[host] = task
         try:
-            infos = await asyncio.wait_for(
-                loop.getaddrinfo(host, port, proto=0), timeout=_CONNECT_TIMEOUT)
-        except (OSError, asyncio.TimeoutError):
-            raise BareError(502, "DNS_ERROR", "宛先ホスト名を解決できませんでした。")
-        ips = []
-        for info in infos:
-            try:
-                ips.append(ipaddress.ip_address(info[4][0]))
-            except ValueError:
-                continue
-        if not ips:
-            raise BareError(502, "DNS_ERROR", "宛先ホスト名を解決できませんでした。")
+            return list(await asyncio.shield(task))
+        finally:
+            if task.done() and _dns_inflight.get(host) is task:
+                _dns_inflight.pop(host, None)
+    return await _resolve_uncached(host, port)
+
+
+async def _resolve_uncached(host: str, port: int) -> list[str]:
+    loop = asyncio.get_running_loop()
+    try:
+        infos = await asyncio.wait_for(
+            loop.getaddrinfo(host, port, proto=0), timeout=_CONNECT_TIMEOUT)
+    except (OSError, asyncio.TimeoutError):
+        raise BareError(502, "DNS_ERROR", "宛先ホスト名を解決できませんでした。")
+    ips = []
+    for info in infos:
+        try:
+            ips.append(ipaddress.ip_address(info[4][0]))
+        except ValueError:
+            continue
+    if not ips:
+        raise BareError(502, "DNS_ERROR", "宛先ホスト名を解決できませんでした。")
     if not _allow_private():
         for ip in ips:
-            # is_global はプライベート/ループバック/リンクローカル/
-            # CGNAT/マルチキャスト/予約済み等を全て除外する。
             # 1つでも非グローバルが混ざれば全体を拒否（リバインディング対策）。
-            if not ip.is_global:
+            if not _is_global_ip(ip):
                 raise BareError(403, "FORBIDDEN_DESTINATION",
                                 "この宛先へは接続できません。")
-            # ::127.0.0.1（IPv4互換形式）は is_global が True になる
-            # ため、埋め込みIPv4が非グローバルなら明示的に拒否する。
-            if isinstance(ip, ipaddress.IPv6Address) \
-                    and int(ip) >> 32 == 0 and int(ip) > 1:
-                embedded = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
-                if not embedded.is_global:
-                    raise BareError(403, "FORBIDDEN_DESTINATION",
-                                    "この宛先へは接続できません。")
     seen: list[str] = []
     for ip in ips:
         text = str(ip)
@@ -299,7 +362,17 @@ async def _resolve_and_validate(host: str, port: int) -> list[str]:
     # 接続タイムアウトまで待たされて表示が遅れる。IPv4を先に試す。
     seen.sort(key=lambda text: 1 if ":" in text else 0)
     # 候補が多すぎると全滅時の待ちが長くなるため上限を設ける。
-    return seen[:6]
+    result = seen[:6]
+    if not _allow_private():
+        if len(_dns_cache) >= _DNS_CACHE_MAX and host not in _dns_cache:
+            now = time.monotonic()
+            for k in [k for k, (exp, _v) in _dns_cache.items() if exp <= now]:
+                _dns_cache.pop(k, None)
+            while len(_dns_cache) >= _DNS_CACHE_MAX:
+                _dns_cache.pop(min(_dns_cache, key=lambda k: _dns_cache[k][0]),
+                               None)
+        _dns_cache[host] = (time.monotonic() + _DNS_CACHE_TTL, list(result))
+    return result
 
 
 # ── 上流HTTPクライアント（検証済みIPへ直接接続） ─────────────────────
@@ -381,16 +454,30 @@ class _Upstream:
         lower = {}
         for name, value in headers:
             lower.setdefault(name.lower(), []).append(value)
-        max_bytes = _env_int("BARE_MAX_RESPONSE_MB", 100) * 1024 * 1024
+        # 帯域を一番食うメディア（video/audio）は上限も速度も従来級。
+        # 通常レスポンスは緩和するが、閾値を超えた分は大容量扱いで
+        # 速度だけ絞る（通常ページ表示は遅くしない）。
+        content_type = (lower.get("content-type", [""])[0]
+                        .split(";")[0].strip().lower())
+        heavy_by_type = content_type.startswith(("video/", "audio/"))
+        if heavy_by_type:
+            max_bytes = _env_int("BARE_HEAVY_MAX_RESPONSE_MB", 100) \
+                * 1024 * 1024
+        else:
+            max_bytes = _env_int("BARE_MAX_RESPONSE_MB", 512) * 1024 * 1024
+        heavy_threshold = _env_int("BARE_HEAVY_THRESHOLD_MB", 20) \
+            * 1024 * 1024
         sent = 0
 
         async def emit(chunk: bytes):
             nonlocal sent
+            heavy = heavy_by_type or (
+                heavy_threshold > 0 and sent >= heavy_threshold)
             sent += len(chunk)
             if max_bytes and sent > max_bytes:
                 raise BareError(502, "RESPONSE_TOO_LARGE",
                                 "レスポンスが大きすぎます。")
-            await limiter.throttle(len(chunk))
+            await limiter.throttle(len(chunk), heavy=heavy)
             return chunk
 
         transfer_encoding = ",".join(lower.get("transfer-encoding", [])).lower()
@@ -417,7 +504,7 @@ class _Upstream:
                 remaining = size
                 while remaining > 0:
                     chunk = await asyncio.wait_for(
-                        self.reader.read(min(16384, remaining)),
+                        self.reader.read(min(_STREAM_CHUNK, remaining)),
                         timeout=_BODY_READ_TIMEOUT)
                     if not chunk:
                         raise BareError(502, "UPSTREAM_CLOSED",
@@ -439,7 +526,7 @@ class _Upstream:
                 raise BareError(502, "UPSTREAM_INVALID", "Content-Lengthが不正です。")
             while remaining > 0:
                 chunk = await asyncio.wait_for(
-                    self.reader.read(min(16384, remaining)),
+                    self.reader.read(min(_STREAM_CHUNK, remaining)),
                     timeout=_BODY_READ_TIMEOUT)
                 if not chunk:
                     raise BareError(502, "UPSTREAM_CLOSED", "宛先が途中で切断しました。")
@@ -448,7 +535,7 @@ class _Upstream:
         else:
             while True:
                 chunk = await asyncio.wait_for(
-                    self.reader.read(16384), timeout=_BODY_READ_TIMEOUT)
+                    self.reader.read(_STREAM_CHUNK), timeout=_BODY_READ_TIMEOUT)
                 if not chunk:
                     break
                 yield await emit(chunk)
@@ -460,27 +547,83 @@ class _Upstream:
             pass
 
 
+_ssl_context = None
+
+
+def _shared_ssl_context():
+    """TLSコンテキストは接続ごとに作らず共有する（CA読み込み等の
+    初期化コストを接続のたびに払わない）。"""
+    global _ssl_context
+    if _ssl_context is None:
+        _ssl_context = ssl.create_default_context()
+        _ssl_context.set_alpn_protocols(["http/1.1"])
+    return _ssl_context
+
+
+async def _connect_one(ip: str, port: int, host: str,
+                       use_tls: bool) -> _Upstream:
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(
+            ip, port,
+            ssl=_shared_ssl_context() if use_tls else None,
+            server_hostname=host if use_tls else None,
+            limit=1024 * 1024),
+        timeout=_CONNECT_TIMEOUT)
+    return _Upstream(reader, writer)
+
+
 async def _connect(ips: list[str], port: int, host: str,
                    use_tls: bool) -> _Upstream:
-    """検証済みIP候補へ順に接続を試みる。全滅したら CONNECT_ERROR。"""
-    ssl_context = None
-    server_hostname = None
-    if use_tls:
-        ssl_context = ssl.create_default_context()
-        ssl_context.set_alpn_protocols(["http/1.1"])
-        server_hostname = host
-    for ip in ips:
-        try:
-            reader, writer = await asyncio.wait_for(
-                asyncio.open_connection(
-                    ip, port, ssl=ssl_context,
-                    server_hostname=server_hostname,
-                    limit=1024 * 1024),
-                timeout=_CONNECT_TIMEOUT)
-            return _Upstream(reader, writer)
-        except (OSError, asyncio.TimeoutError, ssl.SSLError):
-            continue
-    raise BareError(502, "CONNECT_ERROR", "宛先へ接続できませんでした。")
+    """検証済みIP候補へヘッジド並行で接続する。
+
+    先頭候補を開始し、250ms返らなければ次の候補も開始する。先に
+    繋がった方を採用して他はキャンセル・切断する。候補が無応答でも
+    次の候補へ早く進めるため、表示開始が速くなる。全滅時は従来通り
+    CONNECT_ERROR。上流keep-alive接続プールは、検証済みIP固定・
+    Host/SNIの取り違えや古い接続の再利用で回帰するリスクをテストで
+    十分に潰せないため今回は入れない。"""
+    pending: set = set()
+    index = 0
+    winner = None
+    try:
+        while index < len(ips) or pending:
+            if index < len(ips) and not pending:
+                pending.add(asyncio.ensure_future(
+                    _connect_one(ips[index], port, host, use_tls)))
+                index += 1
+            timeout = _HEDGE_DELAY if index < len(ips) else None
+            done, pending = await asyncio.wait(
+                pending, timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                # ヘッジ間隔を過ぎても返らないので次の候補も開始する。
+                pending.add(asyncio.ensure_future(
+                    _connect_one(ips[index], port, host, use_tls)))
+                index += 1
+                continue
+            for task in done:
+                if task.cancelled() or task.exception() is not None:
+                    continue
+                winner = task.result()
+                break
+            if winner is not None:
+                break
+            # 失敗した分だけ次の候補を補充する。
+            while index < len(ips) and len(pending) < 1:
+                pending.add(asyncio.ensure_future(
+                    _connect_one(ips[index], port, host, use_tls)))
+                index += 1
+    finally:
+        for task in pending:
+            task.cancel()
+        if pending:
+            results = await asyncio.gather(*pending, return_exceptions=True)
+            for result in results:
+                if isinstance(result, _Upstream) and result is not winner:
+                    result.close()
+    if winner is None:
+        raise BareError(502, "CONNECT_ERROR", "宛先へ接続できませんでした。")
+    return winner
 
 
 # ── Bare v3 ハンドラ ─────────────────────────────────────────────────
@@ -518,6 +661,14 @@ async def _handle(request: Request):
         host = host.encode("idna").decode("ascii")
     except (UnicodeError, ValueError):
         raise BareError(400, "INVALID_BARE_URL", "X-Bare-URL が不正です。")
+    # 動画配信サイトのブロック（DNS解決・接続前）。ownerが本体で
+    # 変更したリストを60秒キャッシュで反映し、取得失敗時は既定で継続。
+    main_site_url = (os.environ.get("MAIN_SITE_URL") or "").strip() \
+        or "https://abehiroshi-cheap.onrender.com"
+    domains = await blocklist.current_domains(main_site_url)
+    if blocklist.is_blocked_host(host, domains):
+        raise BareError(403, "BLOCKED_VIDEO_SITE",
+                        "動画配信サイトはブロックされています。")
     use_tls = parsed.scheme == "https"
     port = port or (443 if use_tls else 80)
     if port < 1024 and port not in (80, 443) and not _allow_private():
@@ -594,7 +745,13 @@ async def _handle(request: Request):
                 raise BareError(413, "REQUEST_TOO_LARGE", "リクエストが大きすぎます。")
             chunks.append(chunk)
         body = b"".join(chunks)
-        await limiter.throttle(len(body))
+        heavy_threshold = _env_int("BARE_HEAVY_THRESHOLD_MB", 20) \
+            * 1024 * 1024
+        if heavy_threshold and len(body) > heavy_threshold:
+            await limiter.throttle(heavy_threshold)
+            await limiter.throttle(len(body) - heavy_threshold, heavy=True)
+        else:
+            await limiter.throttle(len(body))
 
     ips = await _resolve_and_validate(host, port)
 

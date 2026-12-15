@@ -256,6 +256,13 @@ async def api_owner_site_config(request: Request):
         if not isinstance(data["web_proxy_enabled"], bool):
             return JSONResponse({"ok": False, "message": "Webプロキシの設定が正しくありません"}, status_code=400)
         payload["web_proxy_enabled"] = data["web_proxy_enabled"]
+    if "web_proxy_blocked_domains" in data:
+        from routers.blocklist import clean_blocklist
+
+        cleaned, error = clean_blocklist(data["web_proxy_blocked_domains"])
+        if error:
+            return JSONResponse({"ok": False, "message": error}, status_code=400)
+        payload["web_proxy_blocked_domains"] = cleaned
     if "bandwidth_guard" in data:
         guard = data["bandwidth_guard"]
         if not isinstance(guard, dict):
@@ -319,6 +326,7 @@ async def api_owner_site_config(request: Request):
         "ttl": result.get("ttl"),
         "bandwidth_guard": result.get("bandwidth_guard"),
         "web_proxy_enabled": result.get("web_proxy_enabled"),
+        "web_proxy_blocked_domains": result.get("web_proxy_blocked_domains"),
     }
 
 

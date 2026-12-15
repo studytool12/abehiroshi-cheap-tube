@@ -15,6 +15,7 @@ from youtube_transcript_api import YouTubeTranscriptApi as _YTA_Class
 
 import core
 from core import get_client, is_emergency, proxy_parallel, APP_NAME as _APP_NAME
+from routers.aux_offload import fetch_aux
 
 router = APIRouter()
 
@@ -987,6 +988,28 @@ def _sb_normalize(payload, video_id: str) -> list:
 async def _sb_fetch_and_store(video_id: str) -> list:
     segments: list = []
     ttl = _SB_TTL_ERROR
+    # v2.32: 別Renderアカウントの補助APIを第一候補にし、失敗・遅延時は
+    # 従来のローカル取得へ落とす。応答は形を再検証してから使う。
+    aux = await fetch_aux(f"/internal/aux/sponsorblock/{video_id}")
+    if aux is not None and isinstance(aux.get("segments"), list):
+        wrapped = [{"videoID": video_id, "segments": [
+            {"category": seg.get("category"),
+             "actionType": seg.get("actionType"),
+             "segment": [seg.get("start"), seg.get("end")],
+             "UUID": seg.get("uuid")}
+            for seg in aux["segments"][:_SB_MAX_SEGMENTS]
+            if isinstance(seg, dict)]}]
+        segments = _sb_normalize(wrapped, video_id)
+        ttl = _SB_TTL if segments else _SB_TTL_EMPTY
+        if len(_SB_CACHE) >= _SB_CACHE_MAX:
+            now = time.time()
+            for k in [k for k, (exp, _s) in _SB_CACHE.items() if exp <= now]:
+                _SB_CACHE.pop(k, None)
+            while len(_SB_CACHE) >= _SB_CACHE_MAX:
+                _SB_CACHE.pop(min(_SB_CACHE, key=lambda k: _SB_CACHE[k][0]),
+                              None)
+        _SB_CACHE[video_id] = (time.time() + ttl, segments)
+        return segments
     try:
         prefix = _hl.sha256(video_id.encode()).hexdigest()[:4]
         client = await get_client()
@@ -1071,6 +1094,21 @@ def _ryd_normalize(payload) -> dict | None:
 async def _ryd_fetch_and_store(video_id: str) -> dict | None:
     result = None
     ttl = _RYD_TTL_ERROR
+    aux = await fetch_aux(f"/internal/aux/ryd/{video_id}")
+    if aux is not None and aux.get("available") is True:
+        result = _ryd_normalize(aux)
+        if result:
+            if len(_RYD_CACHE) >= _RYD_CACHE_MAX:
+                now = time.time()
+                for k in [k for k, (exp, _v) in _RYD_CACHE.items()
+                          if exp <= now]:
+                    _RYD_CACHE.pop(k, None)
+                while len(_RYD_CACHE) >= _RYD_CACHE_MAX:
+                    _RYD_CACHE.pop(
+                        min(_RYD_CACHE, key=lambda k: _RYD_CACHE[k][0]), None)
+            _RYD_CACHE[video_id] = (time.time() + _RYD_TTL, result)
+            return result
+        result = None
     try:
         client = await get_client()
         r = await client.get(
@@ -1190,6 +1228,41 @@ def _dearrow_normalize(payload, video_id: str) -> dict | None:
 async def _dearrow_fetch_and_store(video_id: str) -> dict | None:
     result = None
     ttl = _DEARROW_TTL_ERROR
+    aux = await fetch_aux(f"/internal/aux/dearrow/{video_id}")
+    if aux is not None and aux.get("available") in (True, False):
+        if aux["available"] is True:
+            title = aux.get("title")
+            thumb = aux.get("thumbnailTime")
+            if title is not None and not (
+                    isinstance(title, str) and title.strip()
+                    and len(title) <= 300):
+                title = None
+            if thumb is not None and (
+                    isinstance(thumb, bool)
+                    or not isinstance(thumb, (int, float))
+                    or not 0 <= float(thumb) <= 86400):
+                thumb = None
+            if title is not None or thumb is not None:
+                result = {"title": title.strip() if title else None,
+                          "thumbnailTime": thumb}
+                ttl = _DEARROW_TTL
+            else:
+                aux = None  # 形が壊れているのでローカル取得へ落とす
+        else:
+            result = None
+            ttl = _DEARROW_TTL_EMPTY
+        if aux is not None:
+            if len(_DEARROW_CACHE) >= _DEARROW_CACHE_MAX:
+                now = time.time()
+                for k in [k for k, (exp, _v) in _DEARROW_CACHE.items()
+                          if exp <= now]:
+                    _DEARROW_CACHE.pop(k, None)
+                while len(_DEARROW_CACHE) >= _DEARROW_CACHE_MAX:
+                    _DEARROW_CACHE.pop(
+                        min(_DEARROW_CACHE,
+                            key=lambda k: _DEARROW_CACHE[k][0]), None)
+            _DEARROW_CACHE[video_id] = (time.time() + ttl, result)
+            return result
     try:
         prefix = _hl.sha256(video_id.encode()).hexdigest()[:4]
         client = await get_client()

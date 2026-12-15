@@ -9,6 +9,7 @@ from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
 
 from core import get_client, get_site_settings
+from routers.aux_offload import fetch_aux
 
 router = APIRouter()
 
@@ -761,6 +762,22 @@ async def api_suggestions(q: str = Query(...)):
     cached = _SUGGEST_CACHE.get(q)
     if cached and now - cached["time"] < _SUGGEST_TTL:
         return _suggestions_response(cached["data"])
+
+    # v2.32: 別Renderアカウントの補助APIを第一候補にし、失敗・遅延時は
+    # 従来の Google Suggest 直接取得へ落とす。
+    aux = await fetch_aux("/internal/aux/suggestions", params={"q": q},
+                          suggest=True)
+    if aux is not None and isinstance(aux.get("suggestions"), list):
+        items = [str(x)[:200] for x in aux["suggestions"][:20]
+                 if isinstance(x, str) and x]
+        result = {"suggestions": items}
+        if items:
+            if len(_SUGGEST_CACHE) >= _SUGGEST_MAX:
+                oldest = min(_SUGGEST_CACHE,
+                             key=lambda k: _SUGGEST_CACHE[k]["time"])
+                _SUGGEST_CACHE.pop(oldest, None)
+            _SUGGEST_CACHE[q] = {"data": result, "time": time.time()}
+        return _suggestions_response(result)
 
     try:
         client = await get_client()

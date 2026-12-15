@@ -68,8 +68,16 @@ tampered = entry[:-2] + ("aa" if not entry.endswith("aa") else "bb")
 check("改ざんトークンは拒否",
       token_auth.verify_token(SECRET, tampered, "entry") is None)
 vip_entry = token_auth.issue_token(SECRET, "entry", 1, 300)
-check("レベル不足（VIP=1）は拒否",
-      token_auth.verify_token(SECRET, vip_entry, "entry") is None)
+check("VIP=1は通過（v2.32で緩和）",
+      token_auth.verify_token(SECRET, vip_entry, "entry") is not None)
+general_entry = token_auth.issue_token(SECRET, "entry", 0, 300)
+check("一般=0は拒否",
+      token_auth.verify_token(SECRET, general_entry, "entry") is None)
+check("入口TTLは5分のまま", web_proxy.ENTRY_TTL_SECONDS == 300
+      and token_auth.ENTRY_TTL_SECONDS == 300)
+check("セッションTTL・延命上限は従来通り",
+      token_auth.SESSION_TTL_SECONDS == 3600
+      and token_auth.SESSION_MAX_SECONDS == 12 * 3600)
 owner_entry = web_proxy.issue_entry_token("owner")
 check("ownerトークンは通過",
       token_auth.verify_token(SECRET, owner_entry, "entry") is not None)
@@ -116,7 +124,7 @@ state = run_state({**base_settings, "emergency": True}, "owner")
 check("緊急帯域保護でも利用可能（別アカウントで帯域分離済み）",
       state["available"] is True)
 state = run_state(base_settings, None)
-check("一般/VIPは対象外",
+check("一般は対象外",
       state["available"] is False and state["reason"] == "not_eligible")
 
 saved_url = os.environ.pop("WEB_PROXY_SERVICE_URL")

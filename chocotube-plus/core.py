@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "2.31"
+APP_VERSION = "2.32"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -661,6 +661,15 @@ async def _refresh_site_settings(start_at):
                 "ip_block_personal_exempt": data.get("ip_block_personal_exempt") is True,
                 # v1.63 Webプロキシ別サービスの有効化トグル（既定オフ）。
                 "web_proxy_enabled": data.get("web_proxy_enabled") is True,
+                # v2.32 動画配信ブロックリスト。null=未設定（既定が有効）、
+                # リスト=ownerが設定した有効リスト（空も可）。
+                "web_proxy_blocked_domains": (
+                    data.get("web_proxy_blocked_domains")
+                    if isinstance(data.get("web_proxy_blocked_domains"), list)
+                    and len(data["web_proxy_blocked_domains"]) <= 200
+                    and all(isinstance(d, str)
+                            for d in data["web_proxy_blocked_domains"])
+                    else None),
             }
             if value["bandwidth_mode"] not in ("normal", "limited", "relaxed"):
                 value["bandwidth_mode"] = "normal"
@@ -703,7 +712,7 @@ async def get_site_settings() -> dict:
         if now - _site_settings_cache.get("fail_at", 0.0) >= _SETTINGS_NEGATIVE_TTL:
             _ensure_site_settings_refresh()
         return _site_settings_cache["value"]
-    defaults = {"login_configured": _login_configured is True, "bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False, "web_proxy_enabled": False}
+    defaults = {"login_configured": _login_configured is True, "bandwidth_mode": "normal", "wallpaper": None, "total_access": 0, "thumb_quality": "standard", "announcement": {"text": "", "enabled": False}, "search_priority": list(_DEFAULT_SEARCH_PRIORITY), "emergency": False, "ttl": dict(_DEFAULT_TTL), "bandwidth_guard": dict(_DEFAULT_BANDWIDTH_GUARD), "site_public": True, "blocked_ip_hashes": [], "blocked_ip_prefix_hashes": [], "ip_block_personal_exempt": False, "web_proxy_enabled": False, "web_proxy_blocked_domains": None}
     if 0 < now - _site_settings_cache.get("fail_at", 0.0) < _SETTINGS_NEGATIVE_TTL:
         return defaults
     # 前回値なし: 同時アクセスは1本の取得に合流する。

@@ -18,10 +18,10 @@ services:
       - key: MAIN_SITE_URL
         value: https://abehiroshi-cheap.onrender.com
       - key: BARE_BANDWIDTH_KBPS
-        value: "1024"
+        value: "8192"
       - key: BARE_CONCURRENCY
-        value: "128"
+        value: "256"
       - key: BARE_MAX_RESPONSE_MB
-        value: "100"
+        value: "512"
       - key: BARE_MONTHLY_MAX_MB
-        value: "4000"
+        value: "4500"
