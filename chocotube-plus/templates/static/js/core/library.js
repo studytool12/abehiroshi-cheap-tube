@@ -1122,6 +1122,10 @@ function getSettings() {
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,
     thumbnailMode: 'proxy',
+    /* v2.49 ホームの発見棚（既定すべてOFF＝検索専用の従来表示）。
+       並び順はホームの上下ボタンで変え、ここに覚える */
+    homeShelves: { recentFresh: false, watchLater: false, savedSearches: false },
+    homeShelfOrder: ['recentFresh', 'watchLater', 'savedSearches'],
     /* プライバシー: シークレットモード / タイトル偽装（v1.5追加） */
     secretMode: false,
     titleDisguise: 'off',

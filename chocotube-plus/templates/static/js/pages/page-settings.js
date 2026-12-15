@@ -78,6 +78,11 @@ function initSettings() {
   const searchIncludeShorts      = document.getElementById('searchIncludeShortsToggle');
   const searchSuggestions        = document.getElementById('searchSuggestionsToggle');
 
+  const homeShelfToggles = {
+    recentFresh:   document.getElementById('homeShelfRecentFreshToggle'),
+    watchLater:    document.getElementById('homeShelfWatchLaterToggle'),
+    savedSearches: document.getElementById('homeShelfSavedSearchesToggle'),
+  };
   const secretModeToggle       = document.getElementById('secretModeToggle');
   const titleDisguiseSelect    = document.getElementById('titleDisguiseSelect');
   const titleDisguiseCustomRow = document.getElementById('titleDisguiseCustomRow');
@@ -131,6 +136,12 @@ function initSettings() {
   searchTypeSelect.value      = settings.searchType     || 'all';
   searchIncludeShorts.checked     = settings.searchIncludeShorts !== false;
   searchSuggestions.checked       = settings.searchSuggestions  !== false;
+  // v2.49 ホームの発見棚（既定OFF）
+  const homeShelfPrefs = typeof abeHomeShelfPrefs === 'function'
+    ? abeHomeShelfPrefs(settings) : { enabled: {} };
+  Object.entries(homeShelfToggles).forEach(([id, el]) => {
+    if (el) el.checked = !!homeShelfPrefs.enabled[id];
+  });
   if (secretModeToggle) secretModeToggle.checked = !!settings.secretMode;
   if (titleDisguiseSelect) {
     titleDisguiseSelect.value = settings.titleDisguise || 'off';
@@ -195,6 +206,18 @@ function initSettings() {
       searchIncludeShorts:  searchIncludeShorts.checked,
       searchSuggestions:    searchSuggestions.checked,
     });
+    showToast();
+  }
+
+  function persistHomeShelves() {
+    const cur = getSettings();
+    const prefs = typeof abeHomeShelfPrefs === 'function'
+      ? abeHomeShelfPrefs(cur) : { enabled: {}, order: undefined };
+    const homeShelves = { ...prefs.enabled };
+    Object.entries(homeShelfToggles).forEach(([id, el]) => {
+      if (el) homeShelves[id] = el.checked;
+    });
+    saveSettings({ ...cur, homeShelves, homeShelfOrder: prefs.order });
     showToast();
   }
 
@@ -285,6 +308,9 @@ function initSettings() {
   searchIncludeShorts.addEventListener('change', persistSearch);
   searchSuggestions.addEventListener('change', persistSearch);
 
+  Object.values(homeShelfToggles).forEach(el => {
+    if (el) el.addEventListener('change', persistHomeShelves);
+  });
   if (secretModeToggle) secretModeToggle.addEventListener('change', () => {
     if (secretModeToggle.checked) {
       if (confirm('シークレットモードをオンにします。すでに保存されている視聴履歴・検索履歴・再生位置も削除しますか？')) {
@@ -337,6 +363,7 @@ function initSettings() {
     searchFeaturesWrap.querySelectorAll('input').forEach(cb => cb.checked = false);
     searchIncludeShorts.checked    = def.searchIncludeShorts !== false;
     searchSuggestions.checked      = def.searchSuggestions  !== false;
+    Object.values(homeShelfToggles).forEach(el => { if (el) el.checked = false; });
     if (secretModeToggle) secretModeToggle.checked = false;
     if (titleDisguiseSelect) titleDisguiseSelect.value = 'off';
     if (titleDisguiseCustomInput) titleDisguiseCustomInput.value = '';

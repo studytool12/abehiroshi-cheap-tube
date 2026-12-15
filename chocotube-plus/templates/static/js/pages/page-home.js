@@ -1,8 +1,9 @@
 ;(() => {
   if (!document.body.classList.contains('page-home')) return;
 
-  // ホームは検索とショートカットだけの開始ページ。
-  // おすすめ・トレンドの動画グリッドは置かない（旧実装は削除済み）。
+  // ホームは検索とショートカットが中心の開始ページ。
+  // v2.49: 設定でONにしたときだけ、端末内データの発見棚を下に足す
+  // （既定OFF。おすすめ・トレンドの動画グリッドは置かない）。
 
   function initHeroSearch() {
     const form = document.getElementById('heroSearchForm');
@@ -11,6 +12,9 @@
     if (!form || !input) return;
 
     let timer = null;
+    let suggestIndex = -1;
+    let suggestOriginal = null;
+    let suggestSeq = 0;
 
     async function fetchSugg(q) {
       // v1.46: Piped を削除したため、候補は Invidious と Google Suggest
@@ -39,61 +43,128 @@
 
     const IC = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
     const IH = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="12 8 12 12 14 14"/><path d="M3.05 11a9 9 0 1 0 .5-3.5"/><polyline points="3 4 3 11 10 11"/></svg>`;
+    const IS = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`;
+    const ICH = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+    const KIND = {
+      history: { icon: IH, label: '履歴' },
+      saved: { icon: IS, label: '保存した検索' },
+      channel: { icon: ICH, label: '登録チャンネル' },
+      search: { icon: IC, label: '' },
+    };
 
-    function showSugg(items, q) {
-      if (!suggList) return;
-      if (!items.length) { suggList.hidden = true; return; }
-      suggList.innerHTML = '';
-      items.slice(0, 8).forEach(raw => {
-        const text = decodeHtml(raw);
-        const li = document.createElement('li');
-        li.className = 'suggestion-item';
-        li.innerHTML = `${q ? IC : IH}<span class="suggest-text"></span>`;
-        li.querySelector('.suggest-text').textContent = text;
-        li.addEventListener('mousedown', e => {
-          e.preventDefault();
-          input.value = text;
-          if (suggList) suggList.hidden = true;
-          addSearchHistory(text);
-          window.location.href = buildSearchUrl({ q: text });
-        });
-        suggList.appendChild(li);
-      });
-      suggList.hidden = false;
+    /* v2.49 クイックアクション: 検索履歴・保存した検索・登録チャンネル名
+       からの端末内候補。ヘッダー検索と同じ純粋関数を共通利用する。
+       シークレットモードでは履歴由来を出さない（純粋関数側でも除外）。 */
+    function localSuggestItems(q, limit) {
+      if (typeof abeSearchLocalSuggestions !== 'function') return [];
+      try {
+        return abeSearchLocalSuggestions(q, {
+          history: typeof getSearchHistory === 'function' ? getSearchHistory() : [],
+          saved: typeof getSavedSearches === 'function' ? getSavedSearches() : [],
+          channels: typeof getSubscriptions === 'function' ? getSubscriptions() : [],
+          secretMode: typeof isSecretMode === 'function' && isSecretMode(),
+        }, limit);
+      } catch (e) { return []; }
     }
 
-    function showHistSugg() {
+    function hideSugg() {
+      if (suggList) suggList.hidden = true;
+      suggestIndex = -1;
+      suggestOriginal = null;
+      input.removeAttribute('aria-activedescendant');
+      input.setAttribute('aria-expanded', 'false');
+    }
+
+    function choose(text) {
+      input.value = text;
+      hideSugg();
+      addSearchHistory(text);
+      window.location.href = buildSearchUrl({ q: text });
+    }
+
+    function renderItems(items, headerText, showClear) {
       if (!suggList) return;
-      const hist = getSearchHistory();
-      if (!hist.length) { suggList.hidden = true; return; }
+      suggestIndex = -1;
+      if (!items.length) { hideSugg(); return; }
       suggList.innerHTML = '';
-      const hdr = document.createElement('li');
-      hdr.className = 'suggest-history-header';
-      hdr.innerHTML = `<span>最近の検索</span><button class="suggest-clear-btn" type="button">すべて削除</button>`;
-      hdr.querySelector('.suggest-clear-btn').addEventListener('mousedown', e => {
-        e.preventDefault(); clearSearchHistory(); if (suggList) suggList.hidden = true;
-      });
-      suggList.appendChild(hdr);
-      hist.slice(0, 8).forEach(term => {
+      if (headerText) {
+        const hdr = document.createElement('li');
+        hdr.className = 'suggest-history-header';
+        const title = document.createElement('span');
+        title.textContent = headerText;
+        hdr.appendChild(title);
+        if (showClear) {
+          const clearBtn = document.createElement('button');
+          clearBtn.className = 'suggest-clear-btn';
+          clearBtn.type = 'button';
+          clearBtn.textContent = '履歴をすべて削除';
+          clearBtn.addEventListener('mousedown', e => {
+            e.preventDefault();
+            clearSearchHistory();
+            showQuickActions();
+          });
+          hdr.appendChild(clearBtn);
+        }
+        suggList.appendChild(hdr);
+      }
+      items.slice(0, 8).forEach((item, i) => {
+        const meta = KIND[item.kind] || KIND.search;
         const li = document.createElement('li');
         li.className = 'suggestion-item';
-        li.innerHTML = `${IH}<span class="suggest-text"></span>`;
-        li.querySelector('.suggest-text').textContent = term;
+        li.id = 'hero-suggest-item-' + i;
+        li.setAttribute('role', 'option');
+        li.setAttribute('aria-selected', 'false');
+        li.dataset.suggestText = item.text;
+        li.innerHTML = `${meta.icon}<span class="suggest-text"></span>`
+          + (meta.label ? '<span class="suggest-kind"></span>' : '');
+        li.querySelector('.suggest-text').textContent = item.text;
+        if (meta.label) li.querySelector('.suggest-kind').textContent = meta.label;
         li.addEventListener('mousedown', e => {
           e.preventDefault();
-          input.value = term;
-          if (suggList) suggList.hidden = true;
-          addSearchHistory(term);
-          window.location.href = buildSearchUrl({ q: term });
+          choose(item.text);
         });
         suggList.appendChild(li);
       });
       suggList.hidden = false;
+      input.setAttribute('aria-expanded', 'true');
+    }
+
+    /* 入力中: 端末内候補を先出しし、サーバー候補とマージして差し替える */
+    function showSugg(serverItems, q) {
+      const local = localSuggestItems(q, 4);
+      const server = (serverItems || [])
+        .filter(t => typeof t === 'string').map(t => decodeHtml(t));
+      const items = typeof abeSearchMergeSuggestions === 'function'
+        ? abeSearchMergeSuggestions(local, server, 8)
+        : local;
+      renderItems(items, '', false);
+    }
+
+    /* 空欄フォーカス時: 履歴・保存した検索・登録チャンネルのクイック
+       アクションをまとめて出す */
+    function showQuickActions() {
+      const items = localSuggestItems('', 8);
+      if (!items.length) { hideSugg(); return; }
+      const secret = typeof isSecretMode === 'function' && isSecretMode();
+      const hasHistory = !secret && typeof getSearchHistory === 'function'
+        && getSearchHistory().length > 0;
+      renderItems(items, '最近の検索・保存した検索・登録チャンネル', hasHistory);
+    }
+
+    async function refreshSugg() {
+      const q = input.value.trim();
+      if (!q) { showQuickActions(); return; }
+      // 端末内候補は通信を待たず先に出す
+      showSugg([], q);
+      const seq = ++suggestSeq;
+      const items = await fetchSugg(q);
+      if (seq !== suggestSeq || input.value.trim() !== q) return;
+      showSugg(items, q);
     }
 
     form.addEventListener('submit', async e => {
       e.preventDefault();
-      if (suggList) suggList.hidden = true;
+      hideSugg();
       const q = input.value.trim();
       if (!q) return;
       addSearchHistory(q);
@@ -106,50 +177,221 @@
       input.focus();
     }
 
+    input.setAttribute('aria-expanded', 'false');
     input.addEventListener('input', () => {
       clearTimeout(timer);
+      suggestOriginal = null;
       const q = input.value.trim();
-      if (!q) { showHistSugg(); return; }
-      timer = setTimeout(async () => {
-        const items = await fetchSugg(q);
-        showSugg(items, input.value.trim());
-      }, 280);
+      if (!q) { showQuickActions(); return; }
+      timer = setTimeout(refreshSugg, 280);
     });
 
     input.addEventListener('focus', () => {
-      const q = input.value.trim();
-      if (q) {
-        clearTimeout(timer);
-        timer = setTimeout(async () => {
-          const items = await fetchSugg(q);
-          showSugg(items, input.value.trim());
-        }, 100);
-      } else {
-        showHistSugg();
-      }
+      clearTimeout(timer);
+      if (input.value.trim()) timer = setTimeout(refreshSugg, 100);
+      else showQuickActions();
     });
 
     input.addEventListener('blur', () => {
-      setTimeout(() => { if (suggList) suggList.hidden = true; }, 150);
+      setTimeout(hideSugg, 150);
     });
 
     input.addEventListener('keydown', e => {
-      if (!suggList) return;
+      if (!suggList || suggList.hidden) return;
       const items = suggList.querySelectorAll('.suggestion-item');
-      const active = suggList.querySelector('.suggestion-item.active');
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!items.length) return;
         e.preventDefault();
-        const next = active ? active.nextElementSibling : items[0];
-        if (active) active.classList.remove('active');
-        if (next) { next.classList.add('active'); input.value = next.querySelector('.suggest-text').textContent; }
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        const prev = active ? active.previousElementSibling : items[items.length - 1];
-        if (active) active.classList.remove('active');
-        if (prev) { prev.classList.add('active'); input.value = prev.querySelector('.suggest-text').textContent; }
+        if (suggestOriginal === null) suggestOriginal = input.value;
+        suggestIndex = typeof abeSearchNextSuggestIndex === 'function'
+          ? abeSearchNextSuggestIndex(suggestIndex, items.length,
+              e.key === 'ArrowDown' ? 1 : -1)
+          : -1;
+        items.forEach((li, i) => {
+          const on = i === suggestIndex;
+          li.classList.toggle('active', on);
+          li.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        if (suggestIndex >= 0) {
+          input.value = items[suggestIndex].dataset.suggestText || '';
+          input.setAttribute('aria-activedescendant',
+            'hero-suggest-item-' + suggestIndex);
+        } else {
+          input.value = suggestOriginal;
+          input.removeAttribute('aria-activedescendant');
+        }
       } else if (e.key === 'Escape') {
-        if (suggList) suggList.hidden = true;
+        if (suggestOriginal !== null) input.value = suggestOriginal;
+        hideSugg();
       }
+    });
+  }
+
+  /* ===== v2.49 発見棚 =====
+     設定（homeShelves）でONの棚だけ描く。既定OFF・シークレットモード
+     では何も出さない。材料はすべて端末内の既存データで、追加の通信は
+     しない（新着は登録チャンネルページの取得済みキャッシュを使う）。 */
+  const SHELF_META = {
+    recentFresh: { title: '最近見たチャンネルの新着' },
+    watchLater: { title: 'あとで見るの続き' },
+    savedSearches: { title: '保存した検索' },
+  };
+
+  function shelfPrefs() {
+    const settings = typeof getSettings === 'function' ? getSettings() : {};
+    return typeof abeHomeShelfPrefs === 'function'
+      ? abeHomeShelfPrefs(settings)
+      : { enabled: {}, order: Object.keys(SHELF_META) };
+  }
+
+  function readFeedCacheItems() {
+    // 登録チャンネルページ（page-subscriptions.js）のキャッシュを再利用。
+    // 期限切れでも「取得済みの新着」として棚に出す（再取得はしない）。
+    for (const key of ['chocotube_subs_feed', 'chocotube_subs_fresh']) {
+      try {
+        const cached = JSON.parse(localStorage.getItem(key) || 'null');
+        if (Array.isArray(cached) && cached.length) return cached;
+        if (cached && Array.isArray(cached.items) && cached.items.length) {
+          return cached.items;
+        }
+      } catch (e) { /* 壊れていれば次を見る */ }
+    }
+    return [];
+  }
+
+  function readPositions() {
+    try {
+      const v = JSON.parse(localStorage.getItem('chocotube_positions') || '{}');
+      return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+    } catch (e) { return {}; }
+  }
+
+  function shelfContent(id) {
+    const secret = typeof isSecretMode === 'function' && isSecretMode();
+    if (id === 'recentFresh') {
+      const history = typeof getHistory === 'function' ? getHistory() : [];
+      const items = abeHomeFreshShelf(readFeedCacheItems(), history,
+        { secretMode: secret });
+      return { kind: 'videos', items,
+        empty: 'まだ新着がたまっていません。登録チャンネルページを開くと新着が取得され、ここにも出るようになります。',
+        emptyHref: '/subscriptions', emptyLink: '登録チャンネルを開く' };
+    }
+    if (id === 'watchLater') {
+      const list = typeof getWatchLater === 'function' ? getWatchLater() : [];
+      const items = abeHomeWatchLaterShelf(list, readPositions(),
+        { secretMode: secret });
+      return { kind: 'videos', items,
+        empty: '「あとで見る」は空です。動画カードの時計ボタンで追加できます。',
+        emptyHref: '/library', emptyLink: 'ライブラリを開く' };
+    }
+    const saved = typeof getSavedSearches === 'function' ? getSavedSearches() : [];
+    return { kind: 'saved', items: abeHomeSavedSearchShelf(saved),
+      empty: '保存した検索はまだありません。検索ページで検索語を保存できます。',
+      emptyHref: '/search', emptyLink: '検索ページを開く' };
+  }
+
+  function renderShelves() {
+    const wrap = document.getElementById('homeShelves');
+    if (!wrap || typeof abeHomeVisibleShelves !== 'function') return;
+    const secret = typeof isSecretMode === 'function' && isSecretMode();
+    const prefs = shelfPrefs();
+    const visible = abeHomeVisibleShelves(prefs, secret);
+    wrap.innerHTML = '';
+    wrap.hidden = !visible.length;
+    if (!visible.length) return;
+
+    visible.forEach((id, idx) => {
+      const section = document.createElement('div');
+      section.className = 'home-shelf';
+      section.dataset.shelf = id;
+      const content = shelfContent(id);
+
+      const head = document.createElement('div');
+      head.className = 'home-shelf-head';
+      const title = document.createElement('h2');
+      title.className = 'home-shelf-title';
+      title.textContent = SHELF_META[id].title;
+      head.appendChild(title);
+      if (content.items.length) {
+        const count = document.createElement('span');
+        count.className = 'home-shelf-count';
+        count.textContent = content.items.length + '件';
+        head.appendChild(count);
+      }
+      // 並び替えは上下ボタン（ドラッグなし）。端では無効化する
+      [['↑', -1, '上へ移動'], ['↓', 1, '下へ移動']].forEach(([label, dir, aria]) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'home-shelf-move';
+        btn.textContent = label;
+        btn.title = SHELF_META[id].title + 'を' + aria;
+        btn.setAttribute('aria-label', btn.title);
+        btn.disabled = dir < 0 ? idx === 0 : idx === visible.length - 1;
+        btn.addEventListener('click', () => {
+          const cur = shelfPrefs();
+          const order = abeHomeMoveShelf(cur.order, id, dir,
+            abeHomeVisibleShelves(cur, false));
+          if (typeof saveSettings === 'function'
+              && typeof getSettings === 'function') {
+            saveSettings({ ...getSettings(), homeShelfOrder: order });
+          }
+          renderShelves();
+        });
+        head.appendChild(btn);
+      });
+      section.appendChild(head);
+
+      if (!content.items.length) {
+        const p = document.createElement('p');
+        p.className = 'home-shelf-empty';
+        p.textContent = content.empty + ' ';
+        const a = document.createElement('a');
+        a.href = content.emptyHref;
+        a.textContent = content.emptyLink;
+        p.appendChild(a);
+        section.appendChild(p);
+      } else if (content.kind === 'saved') {
+        const chips = document.createElement('div');
+        chips.className = 'home-shelf-chips';
+        content.items.forEach(entry => {
+          const a = document.createElement('a');
+          a.className = 'home-shelf-chip';
+          a.href = typeof savedSearchUrl === 'function'
+            ? savedSearchUrl(entry) : '/search';
+          const label = document.createElement('span');
+          label.textContent = entry.q;
+          a.appendChild(label);
+          const sub = typeof savedSearchFilterLabel === 'function'
+            ? savedSearchFilterLabel(entry) : '';
+          if (sub) {
+            const sp = document.createElement('span');
+            sp.className = 'home-shelf-chip-sub';
+            sp.textContent = sub;
+            a.appendChild(sp);
+          }
+          chips.appendChild(a);
+        });
+        section.appendChild(chips);
+      } else {
+        const grid = document.createElement('div');
+        grid.className = 'home-shelf-grid';
+        content.items.forEach(v => {
+          if (typeof createVideoCard !== 'function') return;
+          const card = createVideoCard(v);
+          if (!card) return;
+          if (v.resumeAt) {
+            card.href = `/watch?v=${encodeURIComponent(v.videoId)}&t=${v.resumeAt}`;
+            const meta = document.createElement('div');
+            meta.className = 'home-shelf-resume';
+            meta.textContent = '▶ ' + formatDuration(v.resumeAt) + ' から'
+              + (v.resumePct != null ? `（${v.resumePct}%）` : '');
+            card.appendChild(meta);
+          }
+          grid.appendChild(card);
+        });
+        section.appendChild(grid);
+      }
+      wrap.appendChild(section);
     });
   }
 
@@ -195,4 +437,5 @@
   initHeroSearch();
   initHeaderSearch();
   initVipUrlBox();
+  renderShelves();
 })();

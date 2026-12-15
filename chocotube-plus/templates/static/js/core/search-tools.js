@@ -246,3 +246,31 @@ function abeSearchNextSuggestIndex(current, count, dir) {
   if (dir < 0) return cur <= -1 ? n - 1 : cur - 1;
   return cur >= n - 1 ? -1 : cur + 1;
 }
+
+/* 端末内候補（local）とサーバー候補（文字列）のマージ。
+   ヘッダー検索とホーム検索で共通。端末内候補を先に置き、サーバー候補は
+   正規化した言葉の重複を除いて kind:'search' で後ろに足す。 */
+function abeSearchMergeSuggestions(local, serverTexts, limit) {
+  var max = Math.max(0, Math.floor(Number(limit)) || ABE_SEARCH_SUGGEST_MAX);
+  var items = [];
+  var seen = new Set();
+  (Array.isArray(local) ? local : []).forEach(function (it) {
+    if (items.length >= max || !it || typeof it.text !== 'string') return;
+    var text = it.text.trim();
+    if (!text) return;
+    var key = abeSearchNormalizeText(text);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    items.push({ text: text, kind: it.kind || 'search' });
+  });
+  (Array.isArray(serverTexts) ? serverTexts : []).forEach(function (raw) {
+    if (items.length >= max || typeof raw !== 'string') return;
+    var text = raw.trim();
+    if (!text) return;
+    var key = abeSearchNormalizeText(text);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    items.push({ text: text, kind: 'search' });
+  });
+  return items;
+}

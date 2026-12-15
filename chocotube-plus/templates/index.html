@@ -114,6 +114,37 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
+  /* v2.49 ホームの発見棚（設定でONにしたときだけ表示。既定OFF） */
+  .home-shelves { max-width: 960px; margin: 8px auto 0; padding: 0 16px 24px; text-align: left; }
+  .home-shelf { margin-top: 28px; }
+  .home-shelf-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .home-shelf-title { flex: 1; min-width: 0; margin: 0; font-size: 1rem; font-weight: 700; color: var(--text); }
+  .home-shelf-count { color: var(--muted); font-size: 0.8rem; }
+  .home-shelf-move {
+    flex: none; width: 36px; height: 36px; display: flex; align-items: center; justify-content: center;
+    background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-pill);
+    color: var(--muted); font-family: inherit; font-size: 0.85rem; cursor: pointer;
+  }
+  .home-shelf-move:hover:not(:disabled) { color: var(--text); background: var(--surface2); }
+  .home-shelf-move:disabled { opacity: 0.35; cursor: default; }
+  .home-shelf-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px;
+  }
+  .home-shelf-empty { color: var(--muted); font-size: 0.875rem; line-height: 1.6; margin: 0; }
+  .home-shelf-empty a { color: var(--accent-bright); }
+  .home-shelf-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .home-shelf-chip {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 40px;
+    padding: 0.35rem 0.95rem; background: var(--surface); border: 1px solid var(--border);
+    border-radius: 999px; color: var(--text); text-decoration: none; font-size: 0.875rem;
+    max-width: 100%; overflow-wrap: break-word;
+  }
+  .home-shelf-chip:hover { background: var(--surface2); border-color: var(--accent); }
+  .home-shelf-chip-sub { color: var(--muted); font-size: 0.75rem; }
+  .home-shelf-resume { color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
+  @media (max-width: 560px) {
+    .home-shelf-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  }
 </style>
 {% endblock %}
 {% block content %}
@@ -216,6 +247,9 @@
       </a>
     </div>
   </section>
+
+  <!-- v2.49 発見棚：設定でONにした棚だけ page-home.js が描く（既定OFF・非表示） -->
+  <section class="home-shelves" id="homeShelves" hidden aria-label="ホームの棚"></section>
   <script>
   (function() {
     var close = document.getElementById('announcementClose');

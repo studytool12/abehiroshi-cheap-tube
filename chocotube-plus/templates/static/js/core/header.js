@@ -194,21 +194,12 @@ function initHeaderSearch(options) {
     if (!suggestionList) return;
     // 端末内候補を先頭に最大4件、残りをサーバー候補で埋める（重複除去）
     const local = localSuggestItems(q, 4);
-    const seen = new Set(local.map(it =>
-      typeof abeSearchNormalizeText === 'function'
-        ? abeSearchNormalizeText(it.text) : it.text.toLowerCase()));
-    const items = [...local];
-    for (const rawText of (serverItems || [])) {
-      if (items.length >= 8) break;
-      if (typeof rawText !== 'string') continue;
-      const text = decodeHtml(rawText).trim();
-      if (!text) continue;
-      const key = typeof abeSearchNormalizeText === 'function'
-        ? abeSearchNormalizeText(text) : text.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      items.push({ text, kind: 'search' });
-    }
+    // v2.49: マージはホーム検索と共通の純粋関数（abeSearchMergeSuggestions）
+    const server = (serverItems || [])
+      .filter(t => typeof t === 'string').map(t => decodeHtml(t));
+    const items = typeof abeSearchMergeSuggestions === 'function'
+      ? abeSearchMergeSuggestions(local, server, 8)
+      : local;
     renderSuggestItems(items, '', false);
   }
 
