@@ -77,28 +77,51 @@
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   position: sticky;
-  top: 54px;
+  top: 67px;
   z-index: 90;
 }
 
 .filter-bar-inner {
-  max-width: 1400px;
+  max-width: 1440px;
   margin: 0 auto;
-  padding: 0.5rem 1rem;
+  padding: 8px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* v2.34: フィルター2段化（1段目: 並び順・投稿日・長さ・種別 /
+   2段目: 地域・機能・プリセット） */
+.filter-row {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.6rem;
+  gap: 8px;
+}
+.filter-collapse-btn {
+  display: none;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 16px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
 }
 
 .filter-group {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 8px;
 }
 
 .filter-label {
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -108,8 +131,9 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  padding: 0.3rem 0.5rem;
-  font-size: 0.82rem;
+  min-height: 44px;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.9375rem;
   cursor: pointer;
   outline: none;
   font-family: inherit;
@@ -128,8 +152,9 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  padding: 0.3rem 0.9rem;
-  font-size: 0.82rem;
+  min-height: 44px;
+  padding: 0.3rem 1rem;
+  font-size: 0.9375rem;
   cursor: pointer;
   font-family: inherit;
 }
@@ -148,8 +173,9 @@
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  padding: 0.3rem 0.5rem;
-  font-size: 0.82rem;
+  min-height: 44px;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.9375rem;
   cursor: pointer;
   outline: none;
   white-space: nowrap;
@@ -184,7 +210,8 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  font-size: 0.85rem;
+  min-height: 44px;
+  font-size: 0.9375rem;
   color: var(--text);
   cursor: pointer;
   padding: 0.2rem 0;
@@ -194,8 +221,8 @@
 
 .feature-item input[type="checkbox"] {
   accent-color: var(--accent);
-  width: 14px;
-  height: 14px;
+  width: 20px;
+  height: 20px;
   cursor: pointer;
 }
 
@@ -385,9 +412,96 @@
 .search-source-badge.source-worker   { background: #f3e5f5; color: #7b1fa2; border: 1px solid #ce93d8; }
 
 /* ===== RESPONSIVE ===== */
-@media (max-width: 700px) {
-  .filter-bar-inner { gap: 0.4rem; }
-  .filter-label { display: none; }
+@media (max-width: 760px) {
+  /* 狭い幅では2段目を「フィルター」ボタンで折りたたむ（既定は閉）。
+     1段目（並び順・投稿日・長さ・種別）は常時表示する */
+  .filter-collapse-btn { display: inline-flex; }
+  .filter-bar.filter-collapsed .filter-row--sub { display: none; }
   .channel-card-desc { display: none; }
-  .filter-bar { top: 52px; }
+  .filter-bar { position: static; }
 }
+
+/* ===== v2.34: 検索結果カードグリッド =====
+   縦1列の行リストをやめ、横幅を活かすカードグリッドにする。
+   PC 3列 / iPad縦 2列 / 狭い画面 1列、最大1440px中央寄せ。
+   トレンド・ハッシュタグ・登録フィードも同じ密度に揃える
+   （ライブラリ・チャンネル内の行リストは従来通り）。 */
+body.page-search main,
+body.page-hashtag main,
+body.page-trending main,
+body.page-subscriptions main {
+  max-width: 1440px;
+  padding: 24px 16px 48px;
+}
+body.page-search #shortsSection {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 16px;
+}
+.video-grid--cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 16px;
+  align-items: start;
+}
+.video-grid--cards > .empty-state,
+.video-grid--cards > .error-state { grid-column: 1 / -1; }
+.video-grid--cards .video-card {
+  flex-direction: column;
+  align-items: stretch;
+  border-bottom: none;
+  border-radius: 16px;
+  padding: 8px;
+  margin: -8px;
+}
+.video-grid--cards .video-card:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.video-grid--cards .thumb-wrap {
+  flex: none;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+}
+.video-grid--cards .card-info { padding: 12px 4px 4px; }
+.video-grid--cards .card-meta { gap: 2px; }
+.video-grid--cards .channel-card { margin-bottom: 0; height: 100%; border-radius: 16px; }
+.video-grid--cards .channel-card-inner {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px;
+}
+.video-grid--cards .channel-card-icon,
+.video-grid--cards .channel-card-icon-placeholder { width: 56px; height: 56px; }
+.video-grid--cards .channel-card-desc { white-space: normal; max-width: none; }
+.video-grid--cards .short-card { width: 100%; }
+.video-grid--cards .skeleton-card {
+  flex-direction: column;
+  border-bottom: none;
+  padding: 0;
+}
+.video-grid--cards .skeleton-thumb { flex: none; width: 100%; border-radius: 12px; }
+.video-grid--cards .skeleton-info { width: 100%; padding: 12px 4px 4px; }
+@media (max-width: 1023px) {
+  .video-grid--cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 640px) {
+  .video-grid--cards { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+}
+/* カード密度設定（v1.57）をグリッドでも尊重する */
+html[data-density="compact"] .video-grid--cards { gap: 16px 12px; }
+html[data-density="compact"] .video-grid--cards .thumb-wrap { flex: none; width: 100%; }
+html[data-density="compact"] .video-grid--cards .card-info { padding: 8px 2px 2px; }
+html[data-density="compact"] .video-grid--cards .card-title { font-size: 0.9375rem; }
+html[data-density="compact"] .video-grid--cards .card-meta { font-size: 0.8125rem; }
+@media (min-width: 1024px) {
+  html[data-density="compact"] .video-grid--cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  html[data-density="large"] .video-grid--cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 641px) and (max-width: 1023px) {
+  html[data-density="compact"] .video-grid--cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+html[data-density="large"] .video-grid--cards .thumb-wrap { flex: none; width: 100%; }
+html[data-density="large"] .video-grid--cards .card-title { font-size: 1.125rem; }

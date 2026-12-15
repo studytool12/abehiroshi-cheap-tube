@@ -39,7 +39,7 @@ def test_touch_targets_and_hero():
     assert "min-width: 96px" in css           # 検索ボタン
     assert css.count("width: 44px") >= 3      # ハンバーガー/ヘッダー/閉じる等
     assert "max-width: 1120px" in css         # ホーム最大幅
-    assert "max-width: 680px" in css          # 検索最大幅
+    assert "max-width: 720px" in css          # 検索最大幅（v2.34で680→720）
     assert "padding: 24px 1rem 32px" in css   # ヒーロー余白
     assert "gap: 16px" in css                 # カード間隔
     assert ".shortcut-card:active" in css

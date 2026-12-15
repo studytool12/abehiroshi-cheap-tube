@@ -24,7 +24,7 @@
   top: 0;
   right: 0;
   height: 100%;
-  width: 280px;
+  width: min(340px, 85vw);
   z-index: 300;
   background: var(--surface);
   border-left: 1px solid var(--border);
@@ -76,22 +76,33 @@
 
 .sidebar-nav {
   flex: 1;
-  padding: 0.5rem;
+  padding: 0.75rem;
   display: flex;
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
 }
 
+/* v2.34: サイドバーの用途別グループ見出し */
+.sidebar-group-label {
+  padding: 16px 0.8rem 6px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.sidebar-group-label:first-child { padding-top: 4px; }
+
 .sidebar-nav-link {
   display: flex;
   align-items: center;
   gap: 0.7rem;
+  min-height: 48px;
   padding: 0.55rem 0.8rem;
   border-radius: var(--radius-card);
   color: var(--text);
   text-decoration: none;
-  font-size: 0.92rem;
+  font-size: 0.9375rem;
   transition: background .15s ease, color .15s ease;
 }
 
@@ -103,8 +114,13 @@
 .sidebar-nav-link.active {
   color: var(--accent-bright);
   background: rgba(var(--accent-rgb), 0.12);
+  box-shadow: inset 3px 0 0 var(--accent);
   font-weight: 700;
   text-decoration: none;
+}
+.sidebar-nav-link:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
 }
 
 .sidebar-nav-link svg {
@@ -122,6 +138,7 @@
   align-items: center;
   gap: 0.7rem;
   width: 100%;
+  min-height: 48px;
   padding: 0.55rem 0.8rem;
   border-radius: var(--radius-card);
   border: 1px solid var(--border);
@@ -234,8 +251,8 @@ header::after {
 }
 
 .home-hero-logo .logo-mark {
-  width: 46px;
-  height: 46px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius-card);
 }
 
@@ -290,7 +307,7 @@ header::after {
 .search-input {
   flex: 1;
   min-width: 0;
-  min-height: 44px;
+  min-height: 48px;
   padding: 0.55rem 0.8rem;
   background: transparent;
   color: var(--text);
@@ -303,8 +320,8 @@ header::after {
 .search-input::placeholder { color: var(--muted); }
 
 .search-btn {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: 48px;
+  min-height: 48px;
   padding: 0 1.1rem;
   background: var(--accent);
   border: none;
@@ -337,24 +354,24 @@ header::after {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.7rem;
-  font-size: 2rem;
+  gap: 0.6rem;
+  font-size: 1.75rem;
   font-weight: 700;
-  margin-bottom: 0.4rem;
+  margin-bottom: 0.3rem;
   line-height: 1.1;
   color: var(--text);
 }
 
 .home-hero-sub {
   color: var(--muted);
-  font-size: 0.95rem;
+  font-size: 0.9375rem;
   line-height: 1.5;
-  margin-bottom: 24px;
+  margin-bottom: 20px;
 }
 
 .home-hero-search-wrap {
   width: 100%;
-  max-width: 680px;
+  max-width: 720px;
   position: relative;
 }
 
@@ -651,12 +668,11 @@ header::after {
 }
 
 .shortcut-grid {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
   gap: 16px;
   width: 100%;
-  max-width: 760px;
+  max-width: 960px;
 }
 
 .shortcut-card {
@@ -664,9 +680,8 @@ header::after {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  width: 170px;
-  min-height: 180px;
-  padding: 20px 16px;
+  min-height: 152px;
+  padding: 16px;
   border-radius: var(--radius-card-lg);
   text-decoration: none;
   position: relative;
@@ -695,8 +710,8 @@ header::after {
 }
 
 .shortcut-icon-wrap {
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
   border-radius: var(--radius-card-lg);
   display: flex;
   align-items: center;
@@ -707,8 +722,8 @@ header::after {
 }
 
 .shortcut-icon-wrap svg {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   color: var(--accent);
 }
 
@@ -728,20 +743,16 @@ header::after {
   overflow-wrap: break-word;
 }
 
-@media (max-width: 768px) {
-  .shortcut-card { width: 150px; min-height: 160px; }
-  .shortcut-icon-wrap { width: 48px; height: 48px; }
-  .shortcut-icon-wrap svg { width: 24px; height: 24px; }
+@media (max-width: 1023px) {
+  /* iPad縦・狭い画面では2列（6枚で3行）。高さは152pxを維持 */
+  .shortcut-grid { grid-template-columns: repeat(2, 1fr); max-width: 720px; }
   .shortcut-label { font-size: 0.95rem; }
   .shortcut-sub { font-size: 0.875rem; }
 }
-
-@media (max-width: 600px) {
-  /* 狭い画面では2列にして、押せる面積を保つ */
-  .shortcut-card { width: calc(50% - 8px); }
-}
 @media (max-width: 480px) {
-  .shortcut-card { min-height: 148px; }
+  .home-shortcuts { padding: 0 0 2rem; }
+  .shortcut-grid { gap: 12px; }
+  .shortcut-card { min-height: 148px; padding: 14px 10px; }
   .shortcut-icon-wrap { width: 42px; height: 42px; }
   .shortcut-icon-wrap svg { width: 22px; height: 22px; }
 }
@@ -925,20 +936,20 @@ main {
 }
 
 .card-title {
-  font-size: 0.98rem;
-  font-weight: 400;
-  line-height: 1.45;
+  font-size: 1.0625rem;
+  font-weight: 600;
+  line-height: 1.4;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  margin-bottom: 0.4rem;
-  color: var(--accent);
-  text-decoration: underline;
+  margin-bottom: 0.35rem;
+  color: var(--text);
+  text-decoration: none;
 }
 
 .card-meta {
-  font-size: 0.8rem;
+  font-size: 0.875rem;
   color: var(--muted);
   display: flex;
   flex-direction: column;
@@ -990,8 +1001,9 @@ main {
 
 .card-stats {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.6rem;
-  font-size: 0.78rem;
+  font-size: 0.875rem;
   color: var(--muted);
 }
 
@@ -1744,3 +1756,19 @@ body.page-home .vip-url-btn { color: var(--on-accent); }
   background: rgba(255,255,255,.25); z-index: 2;
 }
 .card-progress > span { display: block; height: 100%; background: var(--accent); }
+
+/* v2.34: ヘッダーアイコンにラベル（iPad横以上。主要3件は861pxから、
+   全件は1280pxから。検索欄の幅を圧迫しない範囲で出す） */
+.header-shortcut-label { display: none; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; }
+@media (min-width: 861px) {
+  .header-shortcut { width: auto; min-width: 44px; padding: 0 10px; gap: 6px; }
+  .header-shortcut-label { display: inline; }
+  .header-shortcut.hs-optional { display: none; }
+}
+@media (min-width: 1280px) {
+  .header-shortcut.hs-optional { display: inline-flex; }
+}
+.header-shortcut:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}

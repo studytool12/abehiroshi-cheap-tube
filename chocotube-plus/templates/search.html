@@ -5,14 +5,14 @@
 <style>
   /* お知らせバナー（v1.26・owner が設定） */
   .announcement-banner {
-    max-width: 1100px;
+    max-width: 960px;
     margin: 0.9rem auto 0;
-    padding: 0.6rem 1rem;
+    padding: 0.6rem 16px;
     background: var(--card-bg);
     border: 1px solid var(--border);
     border-left: 4px solid #0e7490;
     color: var(--text);
-    font-size: 0.85rem;
+    font-size: 0.875rem;
     line-height: 1.5;
     text-align: center;
   }
@@ -135,103 +135,111 @@
   </div>
 </div>
 
-<div class="filter-bar" id="filterBar" data-search-source="invidious">
+<div class="filter-bar filter-collapsed" id="filterBar" data-search-source="invidious">
     <div class="filter-bar-inner">
-
-      <div class="filter-group" data-source="invidious">
-        <label class="filter-label">並び順</label>
-        <select id="sortSelect" class="filter-select">
-          <option value="relevance">関連度順</option>
-          <option value="rating">評価順</option>
-          <option value="upload_date">投稿日順</option>
-          <option value="view_count">再生回数順</option>
-        </select>
+      <!-- v2.34: フィルター2段化。種別が2つあるのは検索ソース別
+           （invidious / youtubei）で、data-source 切替により
+           常に片方だけが表示される -->
+      <div class="filter-row filter-row--main">
+        <div class="filter-group" data-source="invidious">
+                <label class="filter-label">並び順</label>
+                <select id="sortSelect" class="filter-select">
+                  <option value="relevance">関連度順</option>
+                  <option value="rating">評価順</option>
+                  <option value="upload_date">投稿日順</option>
+                  <option value="view_count">再生回数順</option>
+                </select>
+              </div>
+        <div class="filter-group" data-source="invidious">
+                <label class="filter-label">投稿日</label>
+                <select id="dateSelect" class="filter-select">
+                  <option value="">すべて</option>
+                  <option value="hour">1時間以内</option>
+                  <option value="today">今日</option>
+                  <option value="week">今週</option>
+                  <option value="month">今月</option>
+                  <option value="year">今年</option>
+                </select>
+              </div>
+        <div class="filter-group" data-source="invidious">
+                <label class="filter-label">動画長</label>
+                <select id="durationSelect" class="filter-select">
+                  <option value="">すべて</option>
+                  <option value="short">短い（4分未満）</option>
+                  <option value="medium">普通（4〜20分）</option>
+                  <option value="long">長い（20分以上）</option>
+                </select>
+              </div>
+        <div class="filter-group" data-source="invidious">
+                <label class="filter-label">種別</label>
+                <select id="typeSelect" class="filter-select">
+                  <option value="all">すべて</option>
+                  <option value="video">動画</option>
+                  <option value="channel">チャンネル</option>
+                  <option value="playlist">再生リスト</option>
+                  <option value="movie">映画</option>
+                  <option value="show">番組</option>
+                </select>
+              </div>
+        <div class="filter-group" data-source="youtubei">
+                <label class="filter-label">種別</label>
+                <select id="yjFilterSelect" class="filter-select">
+                  <option value="all">すべて</option>
+                  <option value="videos">動画</option>
+                  <option value="shorts">ショート</option>
+                  <option value="channels">チャンネル</option>
+                  <option value="playlists">再生リスト</option>
+                </select>
+              </div>
+        <button type="button" class="filter-collapse-btn" id="filterCollapseBtn" aria-expanded="false" aria-controls="filterRowSub">フィルター</button>
       </div>
-
-      <div class="filter-group" data-source="invidious">
-        <label class="filter-label">投稿日</label>
-        <select id="dateSelect" class="filter-select">
-          <option value="">すべて</option>
-          <option value="hour">1時間以内</option>
-          <option value="today">今日</option>
-          <option value="week">今週</option>
-          <option value="month">今月</option>
-          <option value="year">今年</option>
-        </select>
+      <div class="filter-row filter-row--sub" id="filterRowSub">
+        <div class="filter-group" data-source="invidious">
+                <label class="filter-label">地域</label>
+                <select id="regionSelect" class="filter-select region-select-sm"></select>
+              </div>
+        <div class="filter-group" data-source="invidious">
+                <label class="filter-label">機能</label>
+                <div class="features-wrap">
+                  <button type="button" class="features-toggle" id="featuresToggle">
+                    <span id="featuresLabel">すべて</span>
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><polyline points="6 9 12 15 18 9"/></svg>
+                  </button>
+                  <div class="features-dropdown" id="featuresDropdown" hidden>
+                    <label class="feature-item"><input type="checkbox" value="hd" /> HD</label>
+                    <label class="feature-item"><input type="checkbox" value="4k" /> 4K</label>
+                    <label class="feature-item"><input type="checkbox" value="live" /> ライブ配信</label>
+                    <label class="feature-item"><input type="checkbox" value="subtitles" /> 字幕あり</label>
+                    <label class="feature-item"><input type="checkbox" value="hdr" /> HDR</label>
+                    <label class="feature-item"><input type="checkbox" value="360" /> 360度</label>
+                    <label class="feature-item"><input type="checkbox" value="vr180" /> VR180</label>
+                    <label class="feature-item"><input type="checkbox" value="3d" /> 3D</label>
+                    <label class="feature-item"><input type="checkbox" value="creative_commons" /> CC</label>
+                  </div>
+                </div>
+              </div>
+        <div class="filter-group">
+                <label class="filter-label">プリセット</label>
+                <button type="button" class="preset-chip" id="presetAnime" title="アニメの公式動画を検索">アニメ</button>
+              </div>
       </div>
-
-      <div class="filter-group" data-source="invidious">
-        <label class="filter-label">動画長</label>
-        <select id="durationSelect" class="filter-select">
-          <option value="">すべて</option>
-          <option value="short">短い（4分未満）</option>
-          <option value="medium">普通（4〜20分）</option>
-          <option value="long">長い（20分以上）</option>
-        </select>
-      </div>
-
-      <div class="filter-group" data-source="invidious">
-        <label class="filter-label">種別</label>
-        <select id="typeSelect" class="filter-select">
-          <option value="all">すべて</option>
-          <option value="video">動画</option>
-          <option value="channel">チャンネル</option>
-          <option value="playlist">再生リスト</option>
-          <option value="movie">映画</option>
-          <option value="show">番組</option>
-        </select>
-      </div>
-
-      <div class="filter-group" data-source="invidious">
-        <label class="filter-label">機能</label>
-        <div class="features-wrap">
-          <button type="button" class="features-toggle" id="featuresToggle">
-            <span id="featuresLabel">すべて</span>
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          <div class="features-dropdown" id="featuresDropdown" hidden>
-            <label class="feature-item"><input type="checkbox" value="hd" /> HD</label>
-            <label class="feature-item"><input type="checkbox" value="4k" /> 4K</label>
-            <label class="feature-item"><input type="checkbox" value="live" /> ライブ配信</label>
-            <label class="feature-item"><input type="checkbox" value="subtitles" /> 字幕あり</label>
-            <label class="feature-item"><input type="checkbox" value="hdr" /> HDR</label>
-            <label class="feature-item"><input type="checkbox" value="360" /> 360度</label>
-            <label class="feature-item"><input type="checkbox" value="vr180" /> VR180</label>
-            <label class="feature-item"><input type="checkbox" value="3d" /> 3D</label>
-            <label class="feature-item"><input type="checkbox" value="creative_commons" /> CC</label>
-          </div>
-        </div>
-      </div>
-
-      <div class="filter-group" data-source="invidious">
-        <label class="filter-label">地域</label>
-        <select id="regionSelect" class="filter-select region-select-sm"></select>
-      </div>
-
-      <!-- YouTubei.js-specific filters -->
-      <div class="filter-group" data-source="youtubei">
-        <label class="filter-label">種別</label>
-        <select id="yjFilterSelect" class="filter-select">
-          <option value="all">すべて</option>
-          <option value="videos">動画</option>
-          <option value="shorts">ショート</option>
-          <option value="channels">チャンネル</option>
-          <option value="playlists">再生リスト</option>
-        </select>
-      </div>
-
-      <!-- v1.66: 検索プリセット（アニメの公式動画） -->
-      <div class="filter-group">
-        <label class="filter-label">プリセット</label>
-        <button type="button" class="preset-chip" id="presetAnime" title="アニメの公式動画を検索">アニメ</button>
-      </div>
-
     </div>
   </div>
+  <script>
+  (function() {
+    var bar = document.getElementById('filterBar');
+    var btn = document.getElementById('filterCollapseBtn');
+    if (!bar || !btn) return;
+    btn.addEventListener('click', function() {
+      var collapsed = bar.classList.toggle('filter-collapsed');
+      btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    });
+  })();
+  </script>
 
   <!-- v2.28 保存した検索 -->
   <style>
-    .saved-search-bar { max-width:1100px; margin:10px auto 0; padding:0 16px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    .saved-search-bar { max-width:1440px; margin:10px auto 0; padding:0 16px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
     .saved-search-title { color:var(--muted); font-size:.85rem; }
     .saved-search-chip { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:999px; padding:4px 6px 4px 12px; background:var(--card-bg); }
     .saved-search-chip a { color:var(--text); text-decoration:none; font-size:.85rem; }
@@ -252,7 +260,7 @@
       <span id="resultInfo"></span>
       <span id="searchSourceBadge" class="search-source-badge" hidden></span>
     </div>
-    <div id="resultGrid" class="video-grid"></div>
+    <div id="resultGrid" class="video-grid video-grid--cards"></div>
     <div class="pagination" id="pagination" hidden>
       <button id="prevBtn" class="page-btn" disabled>
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="15 18 9 12 15 6"/></svg>

@@ -12,7 +12,7 @@ import core
 from routers.pages import CURRENT_VERSION
 from routers import links_data
 check("version sync", json.loads(read("version.json"))["ver"] == core.APP_VERSION == CURRENT_VERSION)
-check("version 2.33", core.APP_VERSION == "2.33")
+check("version >= 2.33", tuple(int(x) for x in core.APP_VERSION.split(".")) >= (2, 33))
 check("readme badge", f"version-{core.APP_VERSION}-blue" in read("README.md"))
 check("about changelog", "v2.33 — 時間表示・細かい速度・シーク目安・画面保存" in read("templates/about.html"))
 check("links 186", len(links_data.DISTRIBUTION_LINKS) == 186)
