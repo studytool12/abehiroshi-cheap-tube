@@ -28,10 +28,165 @@ function extractChapters(description, durationSec) {
   return sorted.length >= 3 ? sorted : [];
 }
 
+/* v2.31 チャプターパック: 現在チャプター追従・前/次・一覧コピー。
+   判定は純粋関数に切り出し、DOM更新は現在チャプター（と前/次の
+   有効・無効）が変わった時だけ行う。通信は増やさない。 */
+function currentChapterIndex(chapters, secs) {
+  if (!Array.isArray(chapters) || !chapters.length) return -1;
+  const t = Number(secs);
+  if (!Number.isFinite(t) || t < chapters[0].secs) return -1;
+  let lo = 0, hi = chapters.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (chapters[mid].secs <= t) lo = mid; else hi = mid - 1;
+  }
+  return lo;
+}
+
+/* 前ボタン: 現在チャプター開始から3秒超ならその開始へ、
+   3秒以内なら1つ前へ。先頭（開始直後）や開始前は null（無効）。 */
+function prevChapterTarget(chapters, secs) {
+  const idx = currentChapterIndex(chapters, secs);
+  if (idx < 0) return null;
+  if (Number(secs) - chapters[idx].secs > 3) return chapters[idx].secs;
+  return idx > 0 ? chapters[idx - 1].secs : null;
+}
+
+/* 次ボタン: 次の開始へ。開始前は先頭へ。末尾は null（無効）。 */
+function nextChapterTarget(chapters, secs) {
+  if (!Array.isArray(chapters) || !chapters.length) return null;
+  const idx = currentChapterIndex(chapters, secs);
+  if (idx < 0) return chapters[0].secs;
+  return idx < chapters.length - 1 ? chapters[idx + 1].secs : null;
+}
+
+function chapterListText(chapters) {
+  const fmt = (typeof formatTs === 'function') ? formatTs : (secs) => {
+    secs = Math.max(0, Math.floor(Number(secs) || 0));
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${m}:${String(s).padStart(2, '0')}`;
+  };
+  return (chapters || []).map(ch => `${fmt(ch.secs)} ${ch.title}`).join('\n');
+}
+
+let _chapters = [];
+let _chapterBtns = [];
+let _chapterIdx = -2; // -2=未確定（次回必ずDOM更新）、-1=開始前
+let _chapterNavState = '';
+
+function _updateChapterNow() {
+  const player = document.getElementById('videoPlayer');
+  if (!player || !_chapters.length) return;
+  const t = player.currentTime || 0;
+  const idx = currentChapterIndex(_chapters, t);
+  if (idx !== _chapterIdx) {
+    _chapterIdx = idx;
+    _chapterBtns.forEach((btn, i) => {
+      const on = i === idx;
+      btn.classList.toggle('current', on);
+      if (on) btn.setAttribute('aria-current', 'true');
+      else btn.removeAttribute('aria-current');
+    });
+    const now = document.getElementById('chapterNow');
+    if (now) {
+      now.textContent = idx >= 0
+        ? `いま: ${_chapters[idx].title}（${idx + 1}/${_chapters.length}）`
+        : '';
+    }
+  }
+  // 前/次の有効・無効も変わった時だけDOMを触る
+  const prev = prevChapterTarget(_chapters, t);
+  const next = nextChapterTarget(_chapters, t);
+  const state = `${prev === null ? 0 : 1}${next === null ? 0 : 1}`;
+  if (state !== _chapterNavState) {
+    _chapterNavState = state;
+    const prevBtn = document.getElementById('chapterPrevBtn');
+    const nextBtn = document.getElementById('chapterNextBtn');
+    if (prevBtn) prevBtn.disabled = prev === null;
+    if (nextBtn) nextBtn.disabled = next === null;
+  }
+}
+
+function _bindChapterTools() {
+  const prevBtn = document.getElementById('chapterPrevBtn');
+  const nextBtn = document.getElementById('chapterNextBtn');
+  const copyBtn = document.getElementById('chapterCopyBtn');
+  const player = document.getElementById('videoPlayer');
+  if (player && !player.dataset.chapterBound) {
+    player.dataset.chapterBound = '1';
+    player.addEventListener('timeupdate', _updateChapterNow);
+    player.addEventListener('seeked', _updateChapterNow);
+  }
+  const seekTo = (targetFn) => {
+    const p = document.getElementById('videoPlayer');
+    const target = targetFn(_chapters, p ? p.currentTime || 0 : 0);
+    if (target !== null) seekPlayerToSeconds(target);
+  };
+  if (prevBtn && !prevBtn.dataset.bound) {
+    prevBtn.dataset.bound = '1';
+    prevBtn.addEventListener('click', () => seekTo(prevChapterTarget));
+  }
+  if (nextBtn && !nextBtn.dataset.bound) {
+    nextBtn.dataset.bound = '1';
+    nextBtn.addEventListener('click', () => seekTo(nextChapterTarget));
+  }
+  if (copyBtn && !copyBtn.dataset.bound) {
+    copyBtn.dataset.bound = '1';
+    copyBtn.addEventListener('click', async () => {
+      const text = chapterListText(_chapters);
+      const msg = document.getElementById('chapterCopyMsg');
+      const fallback = document.getElementById('chapterCopyFallback');
+      let ok = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch (_e) {
+        // クリップボードAPI不可時は旧来の選択コピーを試す
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          ok = document.execCommand('copy');
+          ta.remove();
+        } catch (_e2) { ok = false; }
+      }
+      if (fallback) {
+        fallback.hidden = ok;
+        if (!ok) { fallback.value = text; fallback.select(); }
+      }
+      if (msg) {
+        msg.textContent = ok
+          ? 'コピーしました'
+          : 'コピーできませんでした。下の一覧を選択してコピーしてください';
+        clearTimeout(msg._clearTimer);
+        msg._clearTimer = setTimeout(() => { msg.textContent = ''; }, 4000);
+      }
+    });
+  }
+}
+
 function renderChapters(meta) {
   const section = document.getElementById('chapterSection');
   const list = document.getElementById('chapterList');
   const markers = document.getElementById('chapterMarkers');
+  // 動画切替で前動画の状態を持ち越さない
+  _chapters = [];
+  _chapterBtns = [];
+  _chapterIdx = -2;
+  _chapterNavState = '';
+  const now = document.getElementById('chapterNow');
+  if (now) now.textContent = '';
+  const copyMsg = document.getElementById('chapterCopyMsg');
+  if (copyMsg) copyMsg.textContent = '';
+  const copyFallback = document.getElementById('chapterCopyFallback');
+  if (copyFallback) { copyFallback.hidden = true; copyFallback.value = ''; }
   if (!section || !list) return;
   let desc = meta.description || '';
   if (!desc && meta.descriptionHtml) {
@@ -45,6 +200,7 @@ function renderChapters(meta) {
   if (markers) markers.innerHTML = '';
   if (!chapters.length) { section.hidden = true; return; }
   section.hidden = false;
+  _chapters = chapters;
   chapters.forEach(ch => {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -56,7 +212,10 @@ function renderChapters(meta) {
     btn.appendChild(document.createTextNode(ch.title));
     btn.addEventListener('click', () => seekPlayerToSeconds(ch.secs));
     list.appendChild(btn);
+    _chapterBtns.push(btn);
   });
+  _bindChapterTools();
+  _updateChapterNow();
   // シークバーへの目印（尺が分かる場合のみ。クリックは透過）
   const drawMarkers = (dur) => {
     if (!markers || !dur) return;
@@ -187,6 +346,17 @@ function renderVideoInfo(meta, videoId) {
     descWrap.hidden = true;
   } else {
     descEl.innerHTML = formattedDesc;
+    // v2.31 説明文中の時刻ボタン（コメントの .comment-ts-link とは別系統）
+    if (!descEl.dataset.tsBound) {
+      descEl.dataset.tsBound = '1';
+      descEl.addEventListener('click', e => {
+        const btn = e.target.closest('.desc-ts-link');
+        if (!btn) return;
+        e.preventDefault();
+        const secs = Number(btn.dataset.secs);
+        if (Number.isFinite(secs) && secs >= 0) seekPlayerToSeconds(secs);
+      });
+    }
     toggleEl.hidden = true;
     requestAnimationFrame(() => {
       if (descEl.scrollHeight > descEl.clientHeight + 4) {

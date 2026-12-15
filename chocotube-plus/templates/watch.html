@@ -117,6 +117,33 @@
   }
   body.page-watch .chapter-btn:hover { border-color: var(--accent); }
   body.page-watch .chapter-btn .chapter-ts { color: var(--accent-bright, #2dd4bf); font-weight: 700; margin-right: 0.35rem; }
+  /* v2.31 チャプターパック＋説明文の時刻ボタン（テーマ共通・変数のみ使用） */
+  body.page-watch .chapter-head { display: flex; flex-wrap: wrap; gap: 0.3rem 0.7rem; align-items: center; }
+  body.page-watch .chapter-head .transcript-title { margin: 0; }
+  body.page-watch .chapter-now { font-size: 0.82rem; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+  body.page-watch .chapter-tools { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: center; margin-left: auto; }
+  body.page-watch .chapter-tool-btn {
+    border: 1px solid var(--border, rgba(255,255,255,0.18)); background: transparent; color: inherit;
+    border-radius: var(--radius-pill, 999px); font-size: 0.8rem; padding: 4px 11px; cursor: pointer; white-space: nowrap;
+  }
+  body.page-watch .chapter-tool-btn:hover:not(:disabled) { border-color: var(--accent); }
+  body.page-watch .chapter-tool-btn:disabled { opacity: 0.4; cursor: default; }
+  body.page-watch .chapter-copy-msg { font-size: 0.78rem; color: var(--muted); }
+  body.page-watch .chapter-btn.current {
+    border-color: var(--accent); font-weight: 700;
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+  body.page-watch .chapter-copy-fallback {
+    width: 100%; min-height: 7em; margin-top: 0.5rem; box-sizing: border-box;
+    border: 1px solid var(--border, rgba(255,255,255,0.18)); border-radius: 10px;
+    background: var(--surface, rgba(255,255,255,0.06)); color: inherit; font-size: 0.85rem; padding: 0.5rem;
+  }
+  body.page-watch .desc-ts-link {
+    display: inline; background: none; border: none; padding: 0; margin: 0;
+    font: inherit; font-weight: 700; color: var(--accent-bright, #2dd4bf);
+    cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+  }
+  body.page-watch .desc-ts-link:hover { opacity: 0.75; }
   body.page-watch .vctrls-seek-track { position: relative; }
   body.page-watch .chapter-marker {
     position: absolute; top: 50%; width: 3px; height: 10px; transform: translate(-50%,-50%);
@@ -640,10 +667,20 @@
           </div>
         </div>
 
-        <!-- v2.02 チャプター（説明文のタイムスタンプから抽出） -->
+        <!-- v2.02 チャプター（説明文のタイムスタンプから抽出）／v2.31 現在追従・前/次・コピー -->
         <div class="chapter-section" id="chapterSection" hidden>
-          <h3 class="transcript-title">チャプター</h3>
+          <div class="chapter-head">
+            <h3 class="transcript-title">チャプター</h3>
+            <span class="chapter-now" id="chapterNow" aria-live="polite"></span>
+            <div class="chapter-tools">
+              <button type="button" class="chapter-tool-btn" id="chapterPrevBtn" aria-label="前のチャプターへ">⏮前</button>
+              <button type="button" class="chapter-tool-btn" id="chapterNextBtn" aria-label="次のチャプターへ">次⏭</button>
+              <button type="button" class="chapter-tool-btn" id="chapterCopyBtn">一覧をコピー</button>
+              <span class="chapter-copy-msg" id="chapterCopyMsg" role="status"></span>
+            </div>
+          </div>
           <div class="chapter-list" id="chapterList"></div>
+          <textarea class="chapter-copy-fallback" id="chapterCopyFallback" readonly hidden aria-label="チャプター一覧（手動コピー用）"></textarea>
         </div>
 
         <!-- Transcript section -->

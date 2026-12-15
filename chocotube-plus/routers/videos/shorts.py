@@ -9,18 +9,6 @@ from core import INNERTUBE_BASE, get_client
 
 router = APIRouter()
 
-# v2.14: ショート検索も検索結果JSONとしてキャッシュする（帯域節約・高速化）。
-# 中身があるときだけ共有キャッシュ、空は一時的な取得失敗の可能性があるため
-# 短い private のみ、エラーは残さない（v1.86/v1.88 と同じ考え方）。
-_SHORTS_CACHE = {"Cache-Control": "public, max-age=300, s-maxage=3600"}
-_SHORTS_EMPTY_CACHE = {"Cache-Control": "private, max-age=30"}
-_NO_STORE = {"Cache-Control": "no-store"}
-
-
-def _shorts_response(payload: dict) -> JSONResponse:
-    items = payload.get("items") or []
-    return JSONResponse(payload, headers=_SHORTS_CACHE if items else _SHORTS_EMPTY_CACHE)
-
 # ── Innertube shorts search ───────────────────────────────────────────────────
 
 def _parse_innertube_search_shorts(data: dict) -> tuple:
@@ -109,9 +97,9 @@ async def innertube_shorts_search(q: str = Query(...)):
         )
         resp.raise_for_status()
         shorts, cont_key = _parse_innertube_search_shorts(resp.json())
-        return _shorts_response({"items": shorts, "contKey": cont_key})
+        return JSONResponse({"items": shorts, "contKey": cont_key})
     except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=502, headers=_NO_STORE)
+        return JSONResponse({"error": str(e)}, status_code=502)
 
 
 @router.get("/api/innertube-shorts-search-cont")
@@ -125,9 +113,9 @@ async def innertube_shorts_search_cont(contKey: str = Query(...)):
         )
         resp.raise_for_status()
         shorts, cont_key = _parse_innertube_search_shorts(resp.json())
-        return _shorts_response({"items": shorts, "contKey": cont_key})
+        return JSONResponse({"items": shorts, "contKey": cont_key})
     except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=502, headers=_NO_STORE)
+        return JSONResponse({"error": str(e)}, status_code=502)
 
 
 # ── XeroxYT shorts search (SSE) ───────────────────────────────────────────────
@@ -365,7 +353,7 @@ async def choco_shorts_search(q: str = Query(...), page: int = Query(1, ge=1, le
         resp.raise_for_status()
         raw = resp.json()
     except Exception as e:
-        return JSONResponse({"error": str(e), "items": []}, status_code=502, headers=_NO_STORE)
+        return JSONResponse({"error": str(e), "items": []}, status_code=502)
 
     items_raw = raw if isinstance(raw, list) else (
         (raw.get("shorts") or raw.get("items") or raw.get("results")
@@ -374,7 +362,7 @@ async def choco_shorts_search(q: str = Query(...), page: int = Query(1, ge=1, le
     if not isinstance(items_raw, list):
         items_raw = []
     items = [n for item in items_raw if (n := _normalize_choco_item(item))]
-    return _shorts_response({"items": items, "page": page})
+    return JSONResponse({"items": items, "page": page})
 
 
 @router.get("/api/xeroxyt-shorts-search-stream")

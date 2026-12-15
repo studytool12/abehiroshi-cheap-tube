@@ -198,16 +198,110 @@ function initBackgroundPlayback(player, streamData) {
   });
 }
 
+/* v2.31 説明文の時刻シーク＋YouTubeリンクの開始時刻保持。
+   時刻は 1:23 / 1:02:03 形式のみ（分・秒は00-59）。URLや長い数字列の
+   中、12:345 のような続きがあるものは対象にしない。判定は純粋関数。 */
+function findDescTimestamps(text) {
+  const s = String(text || '');
+  const out = [];
+  const re = /\d{1,3}:[0-5]\d(?::[0-5]\d)?/g;
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    const start = m.index;
+    const end = start + m[0].length;
+    const prev = start > 0 ? s[start - 1] : '';
+    const next = end < s.length ? s[end] : '';
+    // 直前が英数字・_・:・/・. ならURLや長い数字列・時刻の続きの一部
+    if (/[\w:\/.]/.test(prev)) continue;
+    // 直後が英数字・_・: なら 12:345 / 1:23:45:67 等の続き
+    if (/[\w:]/.test(next)) continue;
+    // 1:23.5 のような小数の続きも除外
+    if (next === '.' && /\d/.test(s[end + 1] || '')) continue;
+    const parts = m[0].split(':').map(Number);
+    const secs = parts.length === 3
+      ? parts[0] * 3600 + parts[1] * 60 + parts[2]
+      : parts[0] * 60 + parts[1];
+    out.push({ start, end, text: m[0], secs });
+  }
+  return out;
+}
+
+/* t= の値（90 / 90s / 1m30s / 1h2m3s）を秒へ。不正・0以下は null。
+   URLの t= 解釈（page-watch.js parseStartTimeParam）と文法を揃える。 */
+function parseYtStartSeconds(raw) {
+  if (raw === null || raw === undefined) return null;
+  let v = String(raw).trim();
+  try { v = decodeURIComponent(v); } catch (_e) { return null; }
+  let secs = null;
+  if (/^\d+$/.test(v)) {
+    secs = parseInt(v, 10);
+  } else {
+    const m = v.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    if (!m || (!m[1] && !m[2] && !m[3])) return null;
+    secs = (+(m[1] || 0)) * 3600 + (+(m[2] || 0)) * 60 + (+(m[3] || 0));
+  }
+  if (!Number.isSafeInteger(secs) || secs <= 0 || secs > 9999999) return null;
+  return secs;
+}
+
+/* YouTube動画リンクなら自サイトの /watch?v=ID（t= が正しければ &t=秒）。
+   動画リンクでなければ null。不正な t= は捨てる。 */
+function ytWatchHref(href) {
+  const s = String(href || '').replace(/&amp;/g, '&');
+  // Invidious由来の相対リンク /watch?v=... も対象にする
+  const m = s.match(/(?:youtube\.com\/watch\?[^#\s"']*[?&]v=|youtube\.com\/watch\?v=|youtu\.be\/|^\/watch\?[^#\s"']*[?&]v=|^\/watch\?v=)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])/);
+  if (!m) return null;
+  const tMatch = s.match(/[?&#]t=([^&#\s"']+)/);
+  const secs = tMatch ? parseYtStartSeconds(tMatch[1]) : null;
+  return `/watch?v=${m[1]}` + (secs ? `&t=${secs}` : '');
+}
+
+/* プレーンテキスト説明文: escape済み文字列に対して、URL・ハッシュタグ・
+   時刻を1パスで置換する。URLを先に消費するのでURL内の時刻は触らない。
+   時刻ボタンの中身は数字とコロンだけなのでHTML注入にならない。 */
+function linkifyDescriptionText(rawText) {
+  const escaped = escapeHtml(String(rawText || ''));
+  const re = /(https?:\/\/[^\s<>"]+)|((?:www\.|m\.)?youtube\.com\/watch\?[^\s<>"]+|youtu\.be\/[^\s<>"]+)|#(\w+)/g;
+  let out = '';
+  let last = 0;
+  const pushPlain = (chunk) => {
+    // chunk は escape 済み。時刻ボタン化だけを行う（改行は後で一括）
+    let pos = 0;
+    for (const ts of findDescTimestamps(chunk)) {
+      out += chunk.slice(pos, ts.start);
+      out += `<button type="button" class="desc-ts-link" data-secs="${ts.secs}">${ts.text}</button>`;
+      pos = ts.end;
+    }
+    out += chunk.slice(pos);
+  };
+  let m;
+  while ((m = re.exec(escaped)) !== null) {
+    pushPlain(escaped.slice(last, m.index));
+    if (m[3] !== undefined) {
+      out += `<a href="/hashtag?tag=${m[3]}">#${m[3]}</a>`;
+    } else {
+      const url = m[1] || m[2];
+      const internal = ytWatchHref(url);
+      if (internal) {
+        out += `<a href="${internal}">${url}</a>`;
+      } else if (m[1]) {
+        out += `<a href="${url}">${url}</a>`;
+      } else {
+        pushPlain(url); // 動画リンクでない裸ドメインは素のテキストのまま
+      }
+    }
+    last = m.index + m[0].length;
+  }
+  pushPlain(escaped.slice(last));
+  return out.replace(/\n/g, '<br>');
+}
+
 function formatDescription(rawHtml, rawText) {
   let html = rawHtml.trim();
 
   if (!html) {
     if (!rawText.trim()) return '';
-    html = escapeHtml(rawText)
-      .replace(/\n/g, '<br>')
-      .replace(/(https?:\/\/[^\s<>"]+)/g, '<a href="$1">$1</a>')
-      .replace(/#(\w+)/g, '<a href="/hashtag?tag=$1">#$1</a>');
-    return html;
+    return linkifyDescriptionText(rawText);
   }
 
   const parser = new DOMParser();
@@ -231,9 +325,10 @@ function formatDescription(rawHtml, rawText) {
       return;
     }
 
-    const ytVideoMatch = href.match(/(?:youtube\.com\/watch[^"]*[?&]v=|youtu\.be\/)([A-Za-z0-9_-]{11})/);
-    if (ytVideoMatch) {
-      a.href = `/watch?v=${ytVideoMatch[1]}`;
+    // v2.31: t=（開始時刻）も保持して変換する
+    const ytHref = ytWatchHref(href);
+    if (ytHref) {
+      a.href = ytHref;
       a.removeAttribute('target');
       a.removeAttribute('rel');
       return;
@@ -261,7 +356,36 @@ function formatDescription(rawHtml, rawText) {
     a.setAttribute('rel', 'noopener noreferrer');
   });
 
-  return doc.querySelector('div').innerHTML;
+  // v2.31: リンクの中ではないテキスト中の時刻をシークボタンにする。
+  // 文字列置換ではなくDOM生成のみ（XSSを入れない）。
+  const root = doc.querySelector('div');
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+  while (walker.nextNode()) textNodes.push(walker.currentNode);
+  for (const node of textNodes) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest('a, button, script, style')) continue;
+    const stamps = findDescTimestamps(node.nodeValue || '');
+    if (!stamps.length) continue;
+    const frag = doc.createDocumentFragment();
+    let pos = 0;
+    for (const ts of stamps) {
+      if (ts.start > pos) frag.appendChild(doc.createTextNode(node.nodeValue.slice(pos, ts.start)));
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'desc-ts-link';
+      btn.dataset.secs = String(ts.secs);
+      btn.textContent = ts.text;
+      frag.appendChild(btn);
+      pos = ts.end;
+    }
+    if (pos < node.nodeValue.length) {
+      frag.appendChild(doc.createTextNode(node.nodeValue.slice(pos)));
+    }
+    parent.replaceChild(frag, node);
+  }
+
+  return root.innerHTML;
 }
 
 function updateWatchSubBtn(btn, authorId, subscribedOverride) {
