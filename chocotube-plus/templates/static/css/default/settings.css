@@ -955,3 +955,82 @@ body.page-settings .wallpaper-apply-btn:disabled:hover {
   background: var(--accent);
   border-color: var(--accent);
 }
+
+/* ===== v2.43 設定検索・データ管理 ===== */
+body.page-settings .settings-search {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.2rem;
+}
+body.page-settings .settings-search-input {
+  flex: 1;
+  min-width: 200px;
+  background: var(--surface2);
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 0.92rem;
+  padding: 0.55rem 0.8rem;
+}
+body.page-settings .settings-search-input:focus {
+  outline: none;
+  border-color: var(--accent-bright);
+}
+body.page-settings .settings-search-empty {
+  color: var(--muted);
+  font-size: 0.9rem;
+  padding: 1.2rem 0.2rem;
+}
+/* 検索中は全タブのパネルを開き、一致しない行・セクションを隠す */
+body.page-settings .settings-body.settings-searching .settings-tab-panel {
+  display: block;
+}
+body.page-settings .settings-row.settings-row--filtered,
+body.page-settings .settings-section.settings-section--filtered {
+  display: none;
+}
+body.page-settings .backup-preview {
+  margin-top: 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.8rem 1rem;
+  background: rgba(var(--accent-rgb), 0.05);
+}
+body.page-settings .backup-preview .wallpaper-custom-row {
+  margin-top: 0.6rem;
+}
+body.page-settings .storage-usage-row {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.3rem 0;
+}
+body.page-settings .storage-usage-name {
+  flex: 0 0 11em;
+  color: var(--text);
+}
+body.page-settings .storage-usage-bar {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--surface2);
+  overflow: hidden;
+}
+body.page-settings .storage-usage-fill {
+  height: 100%;
+  background: var(--accent-bright);
+  border-radius: 4px;
+}
+body.page-settings .storage-usage-size {
+  flex: 0 0 auto;
+  min-width: 9em;
+  text-align: right;
+}
+body.page-settings .settings-changelog-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.25rem 0;
+}

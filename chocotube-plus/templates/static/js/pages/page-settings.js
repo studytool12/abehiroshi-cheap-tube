@@ -4,6 +4,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
   initTabs();
   initSettings();
+  initSettingsTools();
   initWallpaper();
   initVip();
   initBlocker();
@@ -383,22 +384,69 @@ function initSettings() {
     showToast();
   });
 
+  /* v2.43: 取り込む前に中身（件数・バージョン・日時）をプレビューして確認する。
+     不正ファイルは理由を表示して取り込まない。取り込み自体は従来通り
+     importLibrary の統合（既存データを消さない） */
   if (backupImportBtn && backupImportInput) {
+    const previewBox = document.getElementById('backupPreview');
+    const previewText = document.getElementById('backupPreviewText');
+    const previewApply = document.getElementById('backupPreviewApplyBtn');
+    const previewCancel = document.getElementById('backupPreviewCancelBtn');
+    let pendingFile = null;
+    const hidePreview = () => {
+      pendingFile = null;
+      if (previewBox) previewBox.hidden = true;
+    };
     backupImportBtn.addEventListener('click', () => backupImportInput.click());
     backupImportInput.addEventListener('change', async () => {
       const file = backupImportInput.files[0];
+      backupImportInput.value = '';
       if (!file) return;
+      hidePreview();
+      if (backupImportMsg) backupImportMsg.textContent = '確認中...';
+      let preview;
+      try {
+        preview = abeBackupPreview(await file.text());
+      } catch {
+        preview = { ok: false, error: 'ファイルを読めませんでした' };
+      }
+      if (!preview.ok) {
+        if (backupImportMsg) backupImportMsg.textContent = '取り込めません：' + preview.error;
+        return;
+      }
+      pendingFile = file;
+      const lines = [];
+      if (preview.kind === 'opml') lines.push('OPML（登録チャンネルのみ）');
+      if (preview.version != null) lines.push('バックアップ形式 v' + preview.version);
+      if (preview.exportedAt) {
+        lines.push('書き出し日時：' + new Date(preview.exportedAt).toLocaleString('ja-JP'));
+      }
+      const parts = preview.counts.filter(c => c.count > 0)
+        .map(c => c.label + ' ' + c.count + '件');
+      lines.push(parts.length ? parts.join('／') : '中身は空です');
+      lines.push('今あるデータは消えず、足りない分だけ追加されます');
+      if (previewText) previewText.textContent = lines.join('。');
+      if (previewBox) previewBox.hidden = false;
+      if (backupImportMsg) backupImportMsg.textContent = '';
+    });
+    if (previewCancel) previewCancel.addEventListener('click', () => {
+      hidePreview();
+      if (backupImportMsg) backupImportMsg.textContent = '取り込みをやめました';
+    });
+    if (previewApply) previewApply.addEventListener('click', async () => {
+      if (!pendingFile) return;
+      const file = pendingFile;
+      hidePreview();
       if (backupImportMsg) backupImportMsg.textContent = '読み込み中...';
       try {
         const summary = await importLibrary(file);
         const added = summary && summary.subscriptions ? `（登録チャンネル ${summary.subscriptions}件追加）` : '';
         if (backupImportMsg) backupImportMsg.textContent = '復元しました' + added + '。設定は再読み込みで反映されます';
         showToast();
+        if (typeof window.__abeRefreshStorageUsage === 'function') window.__abeRefreshStorageUsage();
       } catch {
         if (backupImportMsg) backupImportMsg.textContent = '読み込みに失敗しました。JSON／OPMLファイルか確認してください';
       }
-      backupImportInput.value = '';
-      setTimeout(() => { if (backupImportMsg) backupImportMsg.textContent = ''; }, 4000);
     });
   }
 }
@@ -2230,6 +2278,189 @@ function initBlocker() {
     if (!v) return;
     AbeBlocker.addKeyword(v);
     kwInput.value = '';
+    render();
+  });
+  render();
+}
+
+
+/* ===== v2.43 設定検索・端末データ使用量・変更履歴（UI配線） =====
+   純粋関数は core/settings-tools.js。端末内処理のみで通信は増えない。 */
+function initSettingsTools() {
+  initSettingsSearch();
+  initStorageUsage();
+  initSettingsChangeLog();
+}
+
+function initSettingsSearch() {
+  const input = document.getElementById('settingsSearchInput');
+  const clearBtn = document.getElementById('settingsSearchClearBtn');
+  const countEl = document.getElementById('settingsSearchCount');
+  const emptyEl = document.getElementById('settingsSearchEmpty');
+  const body = document.querySelector('.settings-body');
+  if (!input || !body) return;
+  const tabLabel = {};
+  document.querySelectorAll('.settings-tab').forEach(t => {
+    tabLabel[t.dataset.tab] = t.textContent.trim();
+  });
+  const rows = [...body.querySelectorAll('.settings-row')];
+  /* 元から隠れている行（owner専用・条件表示）は検索でも出さない */
+  const searchable = rows.filter(r => !r.closest('[hidden]'));
+  const rowText = new Map(searchable.map(r => {
+    const panel = r.closest('.settings-tab-panel');
+    const tab = panel ? (tabLabel[panel.dataset.panel] || '') : '';
+    return [r, tab + ' ' + r.textContent];
+  }));
+  let timer = null;
+  function apply() {
+    const q = input.value;
+    const searching = abeSettingsTerms(q).length > 0;
+    body.classList.toggle('settings-searching', searching);
+    if (clearBtn) clearBtn.hidden = !input.value;
+    let hit = 0;
+    for (const r of searchable) {
+      const match = !searching || abeSettingsMatches(rowText.get(r), q);
+      r.classList.toggle('settings-row--filtered', !match);
+      if (searching && match) hit++;
+    }
+    body.querySelectorAll('.settings-section').forEach(sec => {
+      const any = [...sec.querySelectorAll('.settings-row')]
+        .some(r => !r.classList.contains('settings-row--filtered') && !r.closest('[hidden]'));
+      sec.classList.toggle('settings-section--filtered', searching && !any);
+    });
+    body.querySelectorAll('.settings-tab-panel').forEach(panel => {
+      const any = [...panel.querySelectorAll('.settings-row')]
+        .some(r => !r.classList.contains('settings-row--filtered') && !r.closest('[hidden]'));
+      panel.style.display = (searching && !any) ? 'none' : '';
+    });
+    if (countEl) countEl.textContent = searching ? hit + '件の設定が見つかりました' : '';
+    if (emptyEl) emptyEl.hidden = !(searching && hit === 0);
+  }
+  input.addEventListener('input', () => {
+    clearTimeout(timer);
+    timer = setTimeout(apply, 120);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && input.value) {
+      e.stopPropagation();
+      input.value = '';
+      apply();
+    }
+  });
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    input.value = '';
+    apply();
+    input.focus();
+  });
+}
+
+function initStorageUsage() {
+  const listEl = document.getElementById('storageUsageList');
+  const refreshBtn = document.getElementById('storageUsageRefreshBtn');
+  if (!listEl) return;
+  /* 既存の削除導線があるカテゴリだけ、そのボタンを押す形で連携する */
+  const deleteBtnFor = {
+    '視聴履歴': 'clearHistBtn',
+    'お気に入り・あとで見る': 'clearFavBtn',
+    'プレイリスト': 'clearPlaylistsBtn',
+    '登録チャンネル': 'clearSubsBtn',
+    '設定・表示': 'resetSettingsBtn',
+  };
+  function render() {
+    const entries = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k != null) entries.push({ key: k, value: localStorage.getItem(k) || '' });
+      }
+    } catch (_) {}
+    const usage = abeStorageUsage(entries);
+    listEl.textContent = '';
+    const total = document.createElement('div');
+    total.textContent = '合計 約' + abeFormatBytes(usage.total)
+      + '（' + entries.length + '種類のデータ）';
+    listEl.appendChild(total);
+    for (const cat of usage.categories) {
+      const row = document.createElement('div');
+      row.className = 'storage-usage-row';
+      const name = document.createElement('span');
+      name.className = 'storage-usage-name';
+      name.textContent = cat.name;
+      const bar = document.createElement('span');
+      bar.className = 'storage-usage-bar';
+      const fill = document.createElement('span');
+      fill.className = 'storage-usage-fill';
+      fill.style.display = 'block';
+      fill.style.width = Math.max(cat.percent, 1) + '%';
+      bar.appendChild(fill);
+      const size = document.createElement('span');
+      size.className = 'storage-usage-size';
+      size.textContent = '約' + abeFormatBytes(cat.bytes) + '（' + cat.percent + '%）';
+      row.append(name, bar, size);
+      const btnId = deleteBtnFor[cat.name];
+      const target = btnId && document.getElementById(btnId);
+      if (target && cat.bytes > 0) {
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'settings-danger-btn';
+        del.textContent = '削除…';
+        del.addEventListener('click', () => { target.click(); setTimeout(render, 300); });
+        row.appendChild(del);
+      }
+      listEl.appendChild(row);
+    }
+  }
+  window.__abeRefreshStorageUsage = render;
+  if (refreshBtn) refreshBtn.addEventListener('click', render);
+  render();
+}
+
+const ABE_SETTINGS_LOG_KEY = 'abe_settings_change_log_v1';
+function initSettingsChangeLog() {
+  const listEl = document.getElementById('settingsChangeLogList');
+  const clearBtn = document.getElementById('settingsChangeLogClearBtn');
+  const body = document.querySelector('.settings-body');
+  function load() {
+    try { return abeSettingsLogParse(localStorage.getItem(ABE_SETTINGS_LOG_KEY)); }
+    catch (_) { return []; }
+  }
+  function render() {
+    if (!listEl) return;
+    const list = load();
+    listEl.textContent = '';
+    if (!list.length) { listEl.textContent = 'まだ記録がありません'; return; }
+    for (const item of list) {
+      const row = document.createElement('div');
+      row.className = 'settings-changelog-row';
+      const label = document.createElement('span');
+      label.textContent = item.label;
+      const when = document.createElement('span');
+      when.textContent = new Date(item.at).toLocaleString('ja-JP',
+        { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      row.append(label, when);
+      listEl.appendChild(row);
+    }
+  }
+  if (body) body.addEventListener('change', (e) => {
+    const el = e.target;
+    if (!el || !el.closest) return;
+    /* パスワード・自由入力・ファイル・owner管理操作は記録しない */
+    if (el.closest('[data-panel="owner"]')) return;
+    const type = (el.getAttribute && el.getAttribute('type')) || '';
+    if (['password', 'text', 'number', 'file', 'color', 'url', 'search'].includes(type)) return;
+    const row = el.closest('.settings-row');
+    const labelEl = row && row.querySelector('.settings-row-label');
+    if (!labelEl) return;
+    const secret = (typeof isSecretMode === 'function') && isSecretMode();
+    const next = abeSettingsLogPush(load(),
+      { label: labelEl.textContent.trim(), at: Date.now() }, secret);
+    if (!secret) {
+      try { localStorage.setItem(ABE_SETTINGS_LOG_KEY, JSON.stringify(next)); } catch (_) {}
+      render();
+    }
+  });
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    try { localStorage.removeItem(ABE_SETTINGS_LOG_KEY); } catch (_) {}
     render();
   });
   render();

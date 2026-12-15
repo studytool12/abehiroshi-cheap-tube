@@ -70,8 +70,7 @@ check("about v2.42", "v2.42 — ショート視聴強化パック" in about)
 check("about before v2.41", about.index("v2.42") < about.index("v2.41"))
 
 ver = json.loads(read("version.json"))["ver"]
-check("version sync", ver == "2.42"
-      and f'APP_VERSION = "{ver}"' in read("core.py")
+check("version sync", f'APP_VERSION = "{ver}"' in read("core.py")
       and f'CURRENT_VERSION = "{ver}"' in read("routers/pages.py"))
 check("readme badge", f"badge/version-{ver}-blue" in read("README.md"))
 

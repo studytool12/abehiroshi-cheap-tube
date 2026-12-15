@@ -8,6 +8,17 @@
     <h1 class="settings-title">設定</h1>
   </div>
 
+  <!-- 設定検索（v2.43）: 全タブ横断で項目を絞り込む -->
+  <div class="settings-search">
+    <input type="search" class="settings-search-input" id="settingsSearchInput"
+      placeholder="設定を検索（例：音量、テーマ、履歴）" aria-label="設定を検索" autocomplete="off" />
+    <button class="settings-danger-btn" id="settingsSearchClearBtn" type="button" hidden>クリア</button>
+    <span class="settings-row-desc" id="settingsSearchCount" role="status" aria-live="polite"></span>
+  </div>
+  <div class="settings-search-empty" id="settingsSearchEmpty" hidden>
+    該当する設定がありません。別の言葉で探してみてください
+  </div>
+
   <!-- タブナビゲーション -->
   <div class="settings-tabs" role="tablist">
     <button class="settings-tab active" data-tab="playback" role="tab" aria-selected="true">
@@ -307,6 +318,35 @@
             <input type="file" id="backupImportInput" accept=".json,.opml,.xml,application/json,text/x-opml" hidden />
             <button class="settings-danger-btn wallpaper-apply-btn" id="backupImportBtn" type="button">ファイルを選ぶ</button>
             <span class="settings-row-desc" id="backupImportMsg"></span>
+          </div>
+          <div class="backup-preview" id="backupPreview" hidden>
+            <div class="settings-row-desc" id="backupPreviewText"></div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="backupPreviewApplyBtn" type="button">この内容で取り込む</button>
+              <button class="settings-danger-btn" id="backupPreviewCancelBtn" type="button">やめる</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-row settings-row--col">
+          <div class="settings-row-info">
+            <div class="settings-row-label">端末データの使用量</div>
+            <div class="settings-row-desc">このブラウザに保存されているデータの大きさ（概算）を種類ごとに大きい順で表示します。削除ボタンがある種類は、既存の削除（確認あり）へそのままつながります</div>
+          </div>
+          <div class="settings-row-desc" id="storageUsageList">読み込み中…</div>
+          <div class="wallpaper-custom-row">
+            <button class="settings-danger-btn wallpaper-apply-btn" id="storageUsageRefreshBtn" type="button">表示を更新する</button>
+          </div>
+        </div>
+
+        <div class="settings-row settings-row--col">
+          <div class="settings-row-info">
+            <div class="settings-row-label">設定の変更履歴</div>
+            <div class="settings-row-desc">最近変えた設定項目と日時（直近20件）です。この端末の中だけに記録し、シークレットモード中は記録しません</div>
+          </div>
+          <div class="settings-row-desc" id="settingsChangeLogList">まだ記録がありません</div>
+          <div class="wallpaper-custom-row">
+            <button class="settings-danger-btn wallpaper-apply-btn" id="settingsChangeLogClearBtn" type="button">履歴を消す</button>
           </div>
         </div>
 
