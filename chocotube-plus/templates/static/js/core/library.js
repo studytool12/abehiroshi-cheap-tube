@@ -501,6 +501,211 @@ function exportOpml() {
   URL.revokeObjectURL(url);
 }
 
+/* ===== 書き出し・整理パック (v2.37) =====
+   履歴CSV／保存一覧テキストの書き出しと、重複整理・古い履歴の削除。
+   すべて端末内処理のみ（サーバー・Workerへの変更なし）。 */
+
+/* 動画IDとして安全な文字だけか（URLに埋め込んでよいか） */
+function _isSafeVideoId(id) {
+  return typeof id === 'string' && /^[A-Za-z0-9_-]+$/.test(id);
+}
+function _videoWatchUrl(videoId) {
+  return _isSafeVideoId(videoId)
+    ? 'https://www.youtube.com/watch?v=' + videoId : '';
+}
+/* watchedAt（ms数値・数値文字列・日付文字列）をISO文字列へ。不正・欠落は空 */
+function _watchedAtIso(value) {
+  let ms = NaN;
+  if (typeof value === 'number') ms = value;
+  else if (typeof value === 'string' && value.trim()) {
+    ms = /^-?\d+(\.\d+)?$/.test(value.trim()) ? Number(value) : Date.parse(value);
+  }
+  if (!Number.isFinite(ms) || ms <= 0) return '';
+  const d = new Date(ms);
+  return Number.isNaN(d.getTime()) ? '' : d.toISOString();
+}
+/* CSVセル: 数式インジェクション対策（先頭が = + - @ タブ CR なら ' を付ける）
+   ＋ カンマ・引用符・改行を含む場合は引用符で囲む */
+function _csvCell(value) {
+  let s = String(value == null ? '' : value);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+  return s;
+}
+function buildHistoryCsv(history) {
+  const rows = [['見た日時', 'タイトル', 'チャンネル', '動画ID', 'URL', '長さ(秒)']];
+  for (const h of (Array.isArray(history) ? history : [])) {
+    if (!h || typeof h !== 'object') continue;
+    const len = (typeof h.lengthSeconds === 'number'
+      || (typeof h.lengthSeconds === 'string' && h.lengthSeconds.trim()))
+      ? Number(h.lengthSeconds) : NaN;
+    rows.push([
+      _watchedAtIso(h.watchedAt),
+      h.title == null ? '' : String(h.title),
+      h.author == null ? '' : String(h.author),
+      h.videoId == null ? '' : String(h.videoId),
+      _videoWatchUrl(h.videoId),
+      Number.isFinite(len) && len >= 0 ? String(len) : '',
+    ]);
+  }
+  return rows.map(r => r.map(_csvCell).join(',')).join('\r\n') + '\r\n';
+}
+/* テキスト一覧用に改行・タブを空白へ寄せる（1動画=タイトル行+URL行） */
+function _textLine(value) {
+  return String(value == null ? '' : value).replace(/[\r\n\t]+/g, ' ').trim();
+}
+function buildVideoListText(title, videos) {
+  const lines = ['# ' + (_textLine(title) || '一覧'), ''];
+  for (const v of (Array.isArray(videos) ? videos : [])) {
+    if (!v || typeof v !== 'object') continue;
+    const label = _textLine(v.title) || _textLine(v.videoId);
+    if (!label) continue;
+    lines.push(label);
+    const url = _videoWatchUrl(v.videoId);
+    if (url) lines.push(url);
+    lines.push('');
+  }
+  while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  return lines.join('\n') + '\n';
+}
+function buildPlaylistsText(playlists) {
+  const sections = [];
+  for (const pl of (Array.isArray(playlists) ? playlists : [])) {
+    if (!pl || typeof pl !== 'object') continue;
+    const name = _textLine(pl.name) || '名前のないプレイリスト';
+    sections.push(buildVideoListText('マイプレイリスト: ' + name,
+      Array.isArray(pl.videos) ? pl.videos : []));
+  }
+  return sections.join('\n');
+}
+function _downloadTextFile(content, filename, type) {
+  const blob = new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+  return true;
+}
+/* 視聴履歴をCSVで書き出す。空なら何もせず false（呼び出し側で案内） */
+function exportHistoryCsv() {
+  const history = getHistory();
+  if (!history.length) return false;
+  // BOM付きでExcelの文字化けを防ぐ
+  return _downloadTextFile('\uFEFF' + buildHistoryCsv(history),
+    `abehiroshi-cheap-history-${new Date().toISOString().slice(0, 10)}.csv`,
+    'text/csv;charset=utf-8');
+}
+/* お気に入り・あとで見る・マイプレイリストをテキストで書き出す */
+function exportSavedListsText() {
+  const favorites = getFavorites();
+  const watchLater = getWatchLater();
+  const playlists = getPlaylists();
+  const playlistVideos = playlists.reduce((n, pl) =>
+    n + (pl && Array.isArray(pl.videos) ? pl.videos.length : 0), 0);
+  if (!favorites.length && !watchLater.length && !playlistVideos) return false;
+  const sections = [];
+  if (favorites.length) sections.push(buildVideoListText('お気に入り', favorites));
+  if (watchLater.length) sections.push(buildVideoListText('あとで見る', watchLater));
+  if (playlistVideos) sections.push(buildPlaylistsText(playlists));
+  return _downloadTextFile(sections.join('\n'),
+    `abehiroshi-cheap-saved-lists-${new Date().toISOString().slice(0, 10)}.txt`,
+    'text/plain;charset=utf-8');
+}
+/* 先頭（新しい方）を残して重複を除く。キー欠落の項目は消さない */
+function _dedupeByKey(list, key) {
+  const seen = new Set();
+  const out = [];
+  let removed = 0;
+  for (const item of (Array.isArray(list) ? list : [])) {
+    const id = item && typeof item === 'object' ? item[key] : null;
+    if (id) {
+      if (seen.has(id)) { removed++; continue; }
+      seen.add(id);
+    }
+    out.push(item);
+  }
+  return { list: out, removed };
+}
+/* ライブラリ全体の重複を整理し、除去件数の内訳を返す。
+   同じIDが1件残るため墓標は付けない。変更があったものだけ保存する */
+function dedupeLibrary() {
+  const counts = { history: 0, shorts: 0, favorites: 0, watchLater: 0,
+    subscriptions: 0, playlistVideos: 0, total: 0 };
+  const targets = [
+    ['history', LIB_HIST_KEY, getHistory(), 'videoId'],
+    ['shorts', LIB_SHORTS_HIST_KEY, getShortsHistory(), 'videoId'],
+    ['favorites', LIB_FAV_KEY, getFavorites(), 'videoId'],
+    ['watchLater', LIB_WL_KEY, getWatchLater(), 'videoId'],
+    ['subscriptions', LIB_SUBS_KEY, getSubscriptions(), 'authorId'],
+  ];
+  let changed = false;
+  for (const [name, storageKey, list, idKey] of targets) {
+    const { list: deduped, removed } = _dedupeByKey(list, idKey);
+    counts[name] = removed;
+    if (removed) {
+      localStorage.setItem(storageKey, JSON.stringify(deduped));
+      changed = true;
+    }
+  }
+  const playlists = getPlaylists();
+  let playlistsChanged = false;
+  const nextPlaylists = playlists.map(pl => {
+    if (!pl || !Array.isArray(pl.videos)) return pl;
+    const { list: videos, removed } = _dedupeByKey(pl.videos, 'videoId');
+    if (!removed) return pl;
+    counts.playlistVideos += removed;
+    playlistsChanged = true;
+    // updatedAtを進めて、同期先の古いコピーで重複が戻らないようにする
+    return { ...pl, videos, updatedAt: Date.now() };
+  });
+  if (playlistsChanged) {
+    localStorage.setItem(LIB_PL_KEY, JSON.stringify(nextPlaylists));
+    changed = true;
+  }
+  counts.total = counts.history + counts.shorts + counts.favorites
+    + counts.watchLater + counts.subscriptions + counts.playlistVideos;
+  if (changed) _libSyncDirty();
+  return counts;
+}
+/* days日より古い履歴・ショート履歴を削除し、件数の内訳を返す。
+   watchedAt が不正・未来のものは消さない。削除分は墓標を付け、
+   同期先の古いコピーで復活させない */
+function pruneOldHistory(days, now) {
+  const counts = { history: 0, shorts: 0, total: 0 };
+  const d = Number(days);
+  const nowMs = Number(now) || Date.now();
+  if (!Number.isFinite(d) || d <= 0 || !Number.isFinite(nowMs)) return counts;
+  const cutoff = nowMs - d * 24 * 60 * 60 * 1000;
+  const targets = [
+    ['history', LIB_HIST_KEY, getHistory()],
+    ['shorts', LIB_SHORTS_HIST_KEY, getShortsHistory()],
+  ];
+  for (const [name, storageKey, list] of targets) {
+    const keep = [];
+    const removed = [];
+    for (const item of list) {
+      const raw = item && item.watchedAt;
+      const at = (typeof raw === 'number'
+        || (typeof raw === 'string' && /^-?\d+(\.\d+)?$/.test(raw.trim())))
+        ? Number(raw) : NaN;
+      if (Number.isFinite(at) && at > 0 && at < cutoff && at <= nowMs) {
+        removed.push(item);
+      } else {
+        keep.push(item);
+      }
+    }
+    if (removed.length) {
+      localStorage.setItem(storageKey, JSON.stringify(keep));
+      removed.forEach(item => { if (item.videoId) _libTombstone(name, item.videoId); });
+      counts[name] = removed.length;
+    }
+  }
+  counts.total = counts.history + counts.shorts;
+  return counts;
+}
+
 function exportLibrary() {
   let positions = {}; let blocker = null; const prefs = {};
   try { positions = JSON.parse(localStorage.getItem(LIB_POSITIONS_KEY) || '{}') || {}; } catch {}
@@ -1189,11 +1394,13 @@ function mergeLibraryData(local, remote) {
   }
   return {
     subs: _mergeById(local.subs, r.subs, 'authorId', 'subscribedAt', tomb.subs, 0, 0),
-    history: _mergeById(local.history, r.history, 'videoId', 'watchedAt', null,
-                        tomb.historyClearedAt || 0, LIB_HIST_MAX),
+    // v2.37: 古い履歴削除の個別墓標（tomb.history / tomb.shorts）も見る。
+    // 再視聴して watchedAt が墓標より新しくなれば通常どおり残る
+    history: _mergeById(local.history, r.history, 'videoId', 'watchedAt',
+                        tomb.history, tomb.historyClearedAt || 0, LIB_HIST_MAX),
     shortsHistory: _mergeById(local.shortsHistory, r.shortsHistory, 'videoId',
-                              'watchedAt', null, tomb.shortsClearedAt || 0,
-                              LIB_SHORTS_HIST_MAX),
+                              'watchedAt', tomb.shorts,
+                              tomb.shortsClearedAt || 0, LIB_SHORTS_HIST_MAX),
     favorites: _mergeById(local.favorites, r.favorites, 'videoId', 'favoritedAt',
                           tomb.favorites, 0, 0),
     favPlaylists: _mergeById(local.favPlaylists, r.favPlaylists, 'playlistId',

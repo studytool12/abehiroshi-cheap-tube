@@ -564,10 +564,74 @@ function initNewPlaylistModal() {
 }
 
 /* ===== IMPORT / EXPORT ===== */
+/* v2.37 整理・削除のあとに画面全体を描き直す（開いているプレイリスト詳細は保つ） */
+function renderAllLibrary() {
+  renderSubs();
+  renderHistory();
+  renderShortsHistory();
+  renderPlaylistList();
+  if (currentPlId && getPlaylist(currentPlId)) openPlaylistDetail(currentPlId);
+  renderFavorites();
+  renderWatchLater();
+  renderResumeShelf();
+  renderStatsPanel();
+}
+
 function initImportExport() {
   document.getElementById('exportBtn').addEventListener('click', () => {
     exportLibrary();
   });
+
+  // v2.37 書き出し・整理パック（端末内処理のみ）
+  const libMsg = document.getElementById('importMsg');
+  const showLibMsg = (text) => {
+    if (!libMsg) return;
+    libMsg.textContent = text;
+    libMsg.className = 'lib-import-msg lib-import-ok';
+  };
+  const csvBtn = document.getElementById('exportHistoryCsvBtn');
+  if (csvBtn && typeof exportHistoryCsv === 'function') {
+    csvBtn.addEventListener('click', () => {
+      showLibMsg(exportHistoryCsv()
+        ? '履歴をCSVで書き出しました'
+        : '視聴履歴が空のため、書き出すものがありません');
+    });
+  }
+  const savedBtn = document.getElementById('exportSavedListsBtn');
+  if (savedBtn && typeof exportSavedListsText === 'function') {
+    savedBtn.addEventListener('click', () => {
+      showLibMsg(exportSavedListsText()
+        ? '保存一覧をテキストで書き出しました'
+        : 'お気に入り・あとで見る・マイプレイリストが空のため、書き出すものがありません');
+    });
+  }
+  const dedupeBtn = document.getElementById('dedupeLibraryBtn');
+  if (dedupeBtn && typeof dedupeLibrary === 'function') {
+    dedupeBtn.addEventListener('click', () => {
+      if (!confirm('履歴・お気に入り・あとで見る・登録チャンネル・マイプレイリストの中の重複を取り除きますか？（新しい方を残します）')) return;
+      const c = dedupeLibrary();
+      const parts = [
+        ['視聴履歴', c.history], ['ショート履歴', c.shorts],
+        ['お気に入り', c.favorites], ['あとで見る', c.watchLater],
+        ['登録チャンネル', c.subscriptions], ['プレイリスト内', c.playlistVideos],
+      ].filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n}件`);
+      showLibMsg(c.total
+        ? `重複を ${c.total} 件取り除きました（${parts.join('・')}）`
+        : '重複はありませんでした');
+      renderAllLibrary();
+    });
+  }
+  const pruneBtn = document.getElementById('pruneOldHistoryBtn');
+  if (pruneBtn && typeof pruneOldHistory === 'function') {
+    pruneBtn.addEventListener('click', () => {
+      if (!confirm('90日より古い視聴履歴とショート履歴を削除しますか？この操作は戻せません。')) return;
+      const c = pruneOldHistory(90);
+      showLibMsg(c.total
+        ? `90日より古い履歴を ${c.total} 件削除しました（視聴履歴 ${c.history}件・ショート履歴 ${c.shorts}件）`
+        : '90日より古い履歴はありませんでした');
+      renderAllLibrary();
+    });
+  }
 
   // v2.19 アカウント同期（個人／owner のみ。対象外なら理由を表示）
   const syncBtn = document.getElementById('syncNowBtn');
