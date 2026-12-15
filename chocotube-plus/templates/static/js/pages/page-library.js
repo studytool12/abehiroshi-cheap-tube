@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderFavorites();
   renderWatchLater();
   renderResumeShelf();
+  renderStatsPanel();
   document.addEventListener('abe:watchlater-changed', () => renderWatchLater());
   initImportExport();
   initNewPlaylistModal();
@@ -804,5 +805,122 @@ function renderResumeShelf() {
     card.appendChild(rm);
     scroll.appendChild(card);
   });
+}
+
+/* ===== v2.28 視聴統計・保存した検索・検索履歴 ===== */
+function _statsChip(href, text, sub, onDelete, deleteLabel) {
+  const chip = document.createElement('span');
+  chip.className = 'stats-chip';
+  const a = document.createElement('a');
+  a.href = href;
+  a.textContent = text;
+  chip.appendChild(a);
+  if (sub) {
+    const sp = document.createElement('span');
+    sp.className = 'ss-filter';
+    sp.textContent = sub;
+    chip.appendChild(sp);
+  }
+  if (onDelete) {
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'stats-chip-del';
+    del.textContent = '×';
+    del.title = deleteLabel || '削除';
+    del.setAttribute('aria-label', deleteLabel || '削除');
+    del.addEventListener('click', onDelete);
+    chip.appendChild(del);
+  }
+  return chip;
+}
+
+function renderStatsPanel() {
+  const grid = document.getElementById('statsGrid');
+  if (!grid || typeof computeLibraryStats !== 'function') return;
+  const st = computeLibraryStats();
+  const hours = Math.floor(st.totalLengthSec / 3600);
+  const mins = Math.round((st.totalLengthSec % 3600) / 60);
+  const items = [
+    [st.history, '視聴履歴'],
+    [st.last7d, '直近7日に見た'],
+    [st.last30d, '直近30日に見た'],
+    [hours ? hours + '時間' + mins + '分' : mins + '分', '履歴の合計時間'],
+    [st.shorts, 'ショート履歴'],
+    [st.favorites, 'お気に入り'],
+    [st.watchLater, 'あとで見る'],
+    [st.subscriptions, '登録チャンネル'],
+    [st.savedSearches, '保存した検索'],
+  ];
+  grid.textContent = '';
+  for (const [num, label] of items) {
+    const box = document.createElement('div');
+    box.className = 'stats-item';
+    const n = document.createElement('div');
+    n.className = 'stats-num';
+    n.textContent = String(num);
+    const l = document.createElement('div');
+    l.className = 'stats-label';
+    l.textContent = label;
+    box.appendChild(n); box.appendChild(l);
+    grid.appendChild(box);
+  }
+  const top = document.getElementById('statsTopChannels');
+  if (top) {
+    top.textContent = '';
+    if (st.topChannels.length) {
+      const h = document.createElement('p');
+      h.className = 'stats-sub';
+      h.textContent = 'よく見るチャンネル';
+      top.appendChild(h);
+      for (const c of st.topChannels) {
+        top.appendChild(_statsChip(
+          '/search?q=' + encodeURIComponent(c.author), c.author, c.count + '本', null));
+      }
+    }
+  }
+  const saved = document.getElementById('statsSavedSearches');
+  if (saved) {
+    saved.textContent = '';
+    const list = getSavedSearches();
+    if (list.length) {
+      const h = document.createElement('p');
+      h.className = 'stats-sub';
+      h.textContent = '保存した検索';
+      saved.appendChild(h);
+      for (const entry of list) {
+        saved.appendChild(_statsChip(savedSearchUrl(entry), entry.q,
+          savedSearchFilterLabel(entry),
+          () => { removeSavedSearch(entry); renderStatsPanel(); },
+          '保存した検索を削除'));
+      }
+    }
+  }
+  const hist = document.getElementById('statsSearchHistory');
+  if (hist) {
+    hist.textContent = '';
+    const terms = getSearchHistory();
+    if (terms.length) {
+      const h = document.createElement('p');
+      h.className = 'stats-sub';
+      h.textContent = '検索履歴';
+      hist.appendChild(h);
+      for (const term of terms) {
+        hist.appendChild(_statsChip('/search?q=' + encodeURIComponent(term), term, '',
+          () => { removeSearchHistoryTerm(term); renderStatsPanel(); },
+          '検索履歴から削除'));
+      }
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'stats-clear';
+      clear.textContent = '検索履歴をすべて削除';
+      clear.addEventListener('click', () => {
+        if (confirm('検索履歴をすべて削除しますか？')) {
+          clearSearchHistory();
+          renderStatsPanel();
+        }
+      });
+      hist.appendChild(clear);
+    }
+  }
 }
 })();

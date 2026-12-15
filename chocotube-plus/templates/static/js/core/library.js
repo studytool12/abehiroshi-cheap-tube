@@ -27,6 +27,183 @@ function clearSearchHistory() {
   _libTombstoneClear('search');
 }
 
+function removeSearchHistoryTerm(term) {
+  const t = String(term || '').trim();
+  if (!t) return false;
+  const hist = getSearchHistory();
+  const next = hist.filter(h => h !== t);
+  if (next.length === hist.length) return false;
+  localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(next));
+  _libSyncDirty();
+  return true;
+}
+
+/* ===== SAVED SEARCHES (v2.28) =====
+   検索語＋絞り込みを名前付きで保存し、ワンタップで再実行できる。
+   端末内のみ（完全バックアップには含める）。値はホワイトリストで正規化し、
+   壊れた保存値・取り込みデータで画面が壊れないようにする。 */
+const SAVED_SEARCH_KEY = 'abe_saved_searches_v1';
+const SAVED_SEARCH_MAX = 30;
+const _SAVED_SEARCH_FILTERS = {
+  sort_by: ['relevance', 'rating', 'upload_date', 'view_count'],
+  date: ['', 'hour', 'today', 'week', 'month', 'year'],
+  duration: ['', 'short', 'medium', 'long'],
+  type: ['all', 'video', 'channel', 'playlist', 'movie', 'show'],
+};
+const _SAVED_SEARCH_FEATURES = ['hd', '4k', 'live', 'subtitles', 'hdr', '360', 'vr180', '3d', 'creative_commons'];
+
+function normalizeSavedSearch(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const q = String(entry.q || '').trim().slice(0, 200);
+  if (!q) return null;
+  const raw = (entry.filters && typeof entry.filters === 'object') ? entry.filters : entry;
+  const filters = {};
+  for (const [key, allowed] of Object.entries(_SAVED_SEARCH_FILTERS)) {
+    const v = String(raw[key] || '');
+    filters[key] = allowed.includes(v) ? v : allowed[0];
+  }
+  const feats = String(raw.features || '').split(',')
+    .map(s => s.trim()).filter(s => _SAVED_SEARCH_FEATURES.includes(s));
+  filters.features = [...new Set(feats)].join(',');
+  const region = String(raw.region || '').trim().toUpperCase();
+  filters.region = /^[A-Z]{2}$/.test(region) ? region : 'JP';
+  const savedAt = Number(entry.savedAt);
+  return { q, filters, savedAt: Number.isFinite(savedAt) && savedAt > 0 ? savedAt : 0 };
+}
+
+function savedSearchSignature(entry) {
+  const e = normalizeSavedSearch(entry);
+  if (!e) return '';
+  const f = e.filters;
+  return [e.q, f.sort_by, f.date, f.duration, f.type, f.features, f.region].join('\u0001');
+}
+
+function getSavedSearches() {
+  let list = [];
+  try {
+    const v = JSON.parse(localStorage.getItem(SAVED_SEARCH_KEY) || '[]');
+    if (Array.isArray(v)) list = v;
+  } catch { list = []; }
+  const seen = new Set(); const out = [];
+  for (const item of list) {
+    const e = normalizeSavedSearch(item);
+    if (!e) continue;
+    const sig = savedSearchSignature(e);
+    if (seen.has(sig)) continue;
+    seen.add(sig); out.push(e);
+    if (out.length >= SAVED_SEARCH_MAX) break;
+  }
+  return out;
+}
+
+function _storeSavedSearches(list) {
+  localStorage.setItem(SAVED_SEARCH_KEY, JSON.stringify(list.slice(0, SAVED_SEARCH_MAX)));
+}
+
+function saveSearch(q, filters) {
+  if (isSecretMode()) return null;
+  const entry = normalizeSavedSearch({ q, filters, savedAt: Date.now() });
+  if (!entry) return null;
+  const sig = savedSearchSignature(entry);
+  const list = getSavedSearches().filter(e => savedSearchSignature(e) !== sig);
+  list.unshift(entry);
+  _storeSavedSearches(list);
+  return entry;
+}
+
+function removeSavedSearch(entry) {
+  const sig = savedSearchSignature(entry);
+  if (!sig) return false;
+  const list = getSavedSearches();
+  const next = list.filter(e => savedSearchSignature(e) !== sig);
+  if (next.length === list.length) return false;
+  _storeSavedSearches(next);
+  return true;
+}
+
+function isSavedSearch(q, filters) {
+  const sig = savedSearchSignature({ q, filters });
+  return !!sig && getSavedSearches().some(e => savedSearchSignature(e) === sig);
+}
+
+function mergeSavedSearches(incoming) {
+  if (!Array.isArray(incoming)) return 0;
+  const bySig = new Map();
+  for (const e of [...getSavedSearches(), ...incoming]) {
+    const n = normalizeSavedSearch(e);
+    if (!n) continue;
+    const sig = savedSearchSignature(n);
+    const cur = bySig.get(sig);
+    if (!cur || n.savedAt > cur.savedAt) bySig.set(sig, n);
+  }
+  const merged = [...bySig.values()].sort((a, b) => b.savedAt - a.savedAt);
+  _storeSavedSearches(merged);
+  return merged.length;
+}
+
+function savedSearchUrl(entry) {
+  const e = normalizeSavedSearch(entry);
+  if (!e) return '/search';
+  const p = new URLSearchParams();
+  p.set('q', e.q);
+  const f = e.filters;
+  if (f.sort_by !== 'relevance') p.set('sort_by', f.sort_by);
+  if (f.date) p.set('date', f.date);
+  if (f.duration) p.set('duration', f.duration);
+  if (f.type !== 'all') p.set('type', f.type);
+  if (f.features) p.set('features', f.features);
+  if (f.region !== 'JP') p.set('region', f.region);
+  return '/search?' + p.toString();
+}
+
+function savedSearchFilterLabel(entry) {
+  const e = normalizeSavedSearch(entry);
+  if (!e) return '';
+  const f = e.filters; const parts = [];
+  const sort = { rating: '評価順', upload_date: '投稿日順', view_count: '再生回数順' }[f.sort_by];
+  if (sort) parts.push(sort);
+  const date = { hour: '1時間以内', today: '今日', week: '今週', month: '今月', year: '今年' }[f.date];
+  if (date) parts.push(date);
+  const dur = { short: '短い', medium: '普通の長さ', long: '長い' }[f.duration];
+  if (dur) parts.push(dur);
+  const type = { video: '動画', channel: 'チャンネル', playlist: '再生リスト', movie: '映画', show: '番組' }[f.type];
+  if (type) parts.push(type);
+  if (f.features) parts.push(f.features.split(',').join('・'));
+  if (f.region !== 'JP') parts.push(f.region);
+  return parts.join(' / ');
+}
+
+/* ===== LIBRARY STATS (v2.28) =====
+   端末内の履歴だけから集計する（サーバー送信なし）。 */
+function computeLibraryStats(now) {
+  const ts = Number(now) || Date.now();
+  const hist = getHistory(); const shorts = getShortsHistory();
+  const day = 24 * 60 * 60 * 1000;
+  let last7d = 0; let last30d = 0; let totalLengthSec = 0;
+  const byAuthor = new Map();
+  for (const h of hist) {
+    const at = Number(h.watchedAt) || 0;
+    if (at && ts - at <= 7 * day && at <= ts) last7d++;
+    if (at && ts - at <= 30 * day && at <= ts) last30d++;
+    const len = Number(h.lengthSeconds);
+    if (Number.isFinite(len) && len > 0 && len <= 24 * 3600) totalLengthSec += len;
+    const author = String(h.author || '').trim();
+    if (author) byAuthor.set(author, (byAuthor.get(author) || 0) + 1);
+  }
+  const topChannels = [...byAuthor.entries()]
+    .map(([author, count]) => ({ author, count }))
+    .sort((a, b) => b.count - a.count || a.author.localeCompare(b.author))
+    .slice(0, 5);
+  return {
+    history: hist.length, shorts: shorts.length,
+    favorites: getFavorites().length, watchLater: getWatchLater().length,
+    subscriptions: getSubscriptions().length, playlists: getPlaylists().length,
+    savedSearches: getSavedSearches().length,
+    searchHistory: getSearchHistory().length,
+    last7d, last30d, totalLengthSec, topChannels,
+  };
+}
+
 function getSubscriptions() {
   try { const v = JSON.parse(localStorage.getItem(LIB_SUBS_KEY) || '[]'); return Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : []; } catch { return []; }
 }
@@ -238,6 +415,7 @@ function exportLibrary() {
     watchLater: getWatchLater(),
     settings: getSettings(),
     searchHistory: getSearchHistory(),
+    savedSearches: getSavedSearches(),
     positions: (positions && typeof positions === 'object' && !Array.isArray(positions)) ? positions : {},
     blocker,
     prefs
@@ -282,6 +460,9 @@ function importLibrary(file) {
             const dedup = [...new Set(merged)].slice(0, SEARCH_HIST_MAX);
             localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(dedup));
             summary.searchHistory = dedup.length;
+          }
+          if (Array.isArray(data.savedSearches)) {
+            summary.savedSearches = mergeSavedSearches(data.savedSearches);
           }
           if (data.positions && typeof data.positions === 'object' && !Array.isArray(data.positions)) {
             let cur = {};

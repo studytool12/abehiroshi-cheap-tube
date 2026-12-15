@@ -596,6 +596,7 @@ async function doSearch(resetPage = false) {
 
   const filters = getFilters();
   pushState(filters);
+  renderSavedSearches();
 
   const isNewQuery = !shortsShelfEl && (resetPage || currentSearchQuery !== q);
 
@@ -911,10 +912,65 @@ function bindEvents() {
   });
 }
 
+// v2.28 保存した検索: チップ表示と現在の検索の保存/解除。
+// q は textContent で入れる（HTMLとして解釈させない）。
+function renderSavedSearches() {
+  const bar = document.getElementById('savedSearchBar');
+  const chips = document.getElementById('savedSearchChips');
+  const btn = document.getElementById('saveSearchBtn');
+  if (!bar || !chips || typeof getSavedSearches !== 'function') return;
+  const list = getSavedSearches();
+  chips.textContent = '';
+  for (const entry of list) {
+    const chip = document.createElement('span');
+    chip.className = 'saved-search-chip';
+    const a = document.createElement('a');
+    a.href = savedSearchUrl(entry);
+    a.textContent = entry.q;
+    chip.appendChild(a);
+    const label = savedSearchFilterLabel(entry);
+    if (label) {
+      const s = document.createElement('span');
+      s.className = 'ss-filter';
+      s.textContent = label;
+      chip.appendChild(s);
+    }
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'saved-search-del';
+    del.textContent = '×';
+    del.title = 'この保存を削除';
+    del.setAttribute('aria-label', `保存した検索「${entry.q}」を削除`);
+    del.addEventListener('click', () => { removeSavedSearch(entry); renderSavedSearches(); });
+    chip.appendChild(del);
+    chips.appendChild(chip);
+  }
+  const filters = getFilters();
+  const hasQ = !!filters.q;
+  bar.hidden = !hasQ && !list.length;
+  if (btn) {
+    btn.hidden = !hasQ;
+    const saved = hasQ && isSavedSearch(filters.q, filters);
+    btn.setAttribute('aria-pressed', saved ? 'true' : 'false');
+    btn.textContent = saved ? '保存済み（押すと解除）' : 'この検索を保存';
+  }
+}
+
 function init() {
   populateRegionSelect();
   restoreFilters();
   bindEvents();
+  const saveBtn = document.getElementById('saveSearchBtn');
+  if (saveBtn) {
+    saveBtn.addEventListener('click', () => {
+      const filters = getFilters();
+      if (!filters.q) return;
+      if (isSavedSearch(filters.q, filters)) removeSavedSearch({ q: filters.q, filters });
+      else saveSearch(filters.q, filters);
+      renderSavedSearches();
+    });
+  }
+  renderSavedSearches();
   initHeaderSearch({ onSubmit: () => doSearch(true) });
   // v1.47 体感速度改善：検索バックエンドの設定（/api/search-config）を
   // ページ表示直後に先読みしておく。doSearch はこの設定の確定を待って

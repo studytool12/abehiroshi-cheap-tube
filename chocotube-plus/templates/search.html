@@ -229,6 +229,23 @@
     </div>
   </div>
 
+  <!-- v2.28 保存した検索 -->
+  <style>
+    .saved-search-bar { max-width:1100px; margin:10px auto 0; padding:0 16px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    .saved-search-title { color:var(--muted); font-size:.85rem; }
+    .saved-search-chip { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:999px; padding:4px 6px 4px 12px; background:var(--card-bg); }
+    .saved-search-chip a { color:var(--text); text-decoration:none; font-size:.85rem; }
+    .saved-search-chip .ss-filter { color:var(--muted); font-size:.75rem; }
+    .saved-search-del { border:none; background:transparent; color:var(--muted); cursor:pointer; font-size:.9rem; line-height:1; padding:2px 4px; }
+    .saved-search-save { border:1px solid var(--border); border-radius:999px; padding:5px 14px; background:var(--card-bg); color:var(--text); cursor:pointer; font-size:.85rem; }
+    .saved-search-save[aria-pressed="true"] { border-color:var(--accent, #0e7490); color:var(--accent, #0e7490); }
+  </style>
+  <div class="saved-search-bar" id="savedSearchBar" hidden>
+    <span class="saved-search-title">保存した検索</span>
+    <span id="savedSearchChips" style="display:contents"></span>
+    <button type="button" class="saved-search-save" id="saveSearchBtn" aria-pressed="false">この検索を保存</button>
+  </div>
+
   <main>
     <div id="shortsSection" hidden></div>
     <div class="result-header" id="resultHeader" hidden>

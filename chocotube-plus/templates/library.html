@@ -112,6 +112,29 @@
       <div id="recPanelBody"></div>
     </section>
 
+    <!-- v2.28 視聴統計・保存した検索・検索履歴 -->
+    <style>
+      .stats-panel { border:1px solid var(--border); border-radius:var(--radius-card,12px); background:var(--card-bg); padding:14px 16px; margin:14px 0; }
+      .stats-title { font-size:1rem; margin:0 0 10px; color:var(--text); }
+      .stats-grid { display:flex; flex-wrap:wrap; gap:8px; }
+      .stats-item { border:1px solid var(--border); border-radius:10px; padding:8px 12px; min-width:96px; }
+      .stats-num { font-size:1.15rem; font-weight:700; color:var(--text); }
+      .stats-label { color:var(--muted); font-size:.78rem; }
+      .stats-sub { color:var(--muted); font-size:.85rem; margin:12px 0 6px; }
+      .stats-chip { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--border); border-radius:999px; padding:3px 6px 3px 12px; margin:0 6px 6px 0; }
+      .stats-chip a { color:var(--text); text-decoration:none; font-size:.85rem; }
+      .stats-chip .ss-filter { color:var(--muted); font-size:.75rem; }
+      .stats-chip-del { border:none; background:transparent; color:var(--muted); cursor:pointer; line-height:1; padding:2px 4px; }
+      .stats-clear { border:1px solid var(--border); border-radius:999px; padding:3px 12px; background:transparent; color:var(--muted); cursor:pointer; font-size:.8rem; }
+    </style>
+    <section class="stats-panel" id="statsPanel" aria-label="視聴統計と保存した検索">
+      <h2 class="stats-title">視聴の記録（この端末だけ）</h2>
+      <div class="stats-grid" id="statsGrid"></div>
+      <div id="statsTopChannels"></div>
+      <div id="statsSavedSearches"></div>
+      <div id="statsSearchHistory"></div>
+    </section>
+
     <!-- 登録チャンネル -->
     <div class="lib-content" id="subsPanel">
       <!-- v1.60: 新着フィードは登録チャンネルページに集約。ここは管理用の一覧に絞る -->
