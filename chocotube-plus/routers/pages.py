@@ -7,7 +7,7 @@ import re
 import time
 
 from fastapi import APIRouter, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from starlette.responses import RedirectResponse
 
 import core
@@ -112,7 +112,7 @@ async def _check_password(password: str) -> bool:
         return False
     return hmac.compare_digest(password, expected)
 WELCOME_COOKIE_NAME = "choco_welcome_seen"
-CURRENT_VERSION = "2.47"
+CURRENT_VERSION = "2.48"
 
 router = APIRouter()
 
@@ -386,7 +386,7 @@ async def about_page(request: Request):
     is_first_visit = not request.cookies.get(WELCOME_COOKIE_NAME)
     resp = templates.TemplateResponse(
         request, "about.html",
-        {"active": "about", "current_version": CURRENT_VERSION, "is_first_visit": is_first_visit},
+        {"active": "about", "current_version": core.DISPLAY_VERSION, "is_first_visit": is_first_visit},
     )
     resp.set_cookie(WELCOME_COOKIE_NAME, "1", httponly=True, samesite="lax", max_age=86400 * 365, secure=request.url.scheme == "https")
     return resp
@@ -495,4 +495,4 @@ async def chat_page():
     # 独自チャット（旧「ちょこちゃっと」は外部サービス依存のため廃止）。
     # メッセージの読み書きはブラウザから Cloudflare Worker へ直接行い、
     # このサーバーはページ表示だけを担う。
-    return FileResponse("templates/chat.html")
+    return HTMLResponse(core.render_static_html("templates/chat.html"))

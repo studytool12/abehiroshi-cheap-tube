@@ -38,7 +38,7 @@ function renderPlaylist(data, page) {
   videosPerPage = data.videos ? data.videos.length : 100;
   const videos = data.videos || [];
 
-  document.title = `${data.title || '再生リスト'} — abehiroshi-cheap`;
+  document.title = `${data.title || '再生リスト'} — ${window.__SITE_NAME__ || 'abehiroshi-cheap'}`;
 
   renderHeader(data);
   renderGrid(videos, data);

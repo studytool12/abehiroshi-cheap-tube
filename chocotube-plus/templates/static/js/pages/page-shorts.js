@@ -395,7 +395,7 @@ function abeShortsFilterQueue(items, channels, keepVideoId) {
     const chAvatar = document.getElementById('sfChAvatar');
     const chName = document.getElementById('sfChName');
     if (titleEl) titleEl.textContent = data.title || '';
-    document.title = (data.title ? data.title + ' - ' : '') + 'abehiroshi-cheap Shorts';
+    document.title = (data.title ? data.title + ' - ' : '') + (window.__SITE_NAME__ || 'abehiroshi-cheap') + ' Shorts';
     const parts = [];
     if (data.viewCount) parts.push(formatViews(data.viewCount) + ' 回視聴');
     if (data.publishedText) parts.push(formatPublishedText(data.publishedText));

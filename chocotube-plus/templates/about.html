@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}abehiroshi-cheap について{% endblock %}
+{% block title %}{{ site_name|default("abehiroshi-cheap") }} について{% endblock %}
 {% block body_class %}about-page{% endblock %}
 {% block head %}
 <style>
@@ -205,12 +205,12 @@ body.about-page {
   {% if is_first_visit %}
   <div class="first-login-banner" id="firstLoginBanner">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
-    <span><strong>ようこそ！</strong> abehiroshi-cheap へ初めてログインしました。このページはいつでも「概要」から再確認できます。</span>
+    <span><strong>ようこそ！</strong> {{ site_name|default("abehiroshi-cheap") }} へ初めてログインしました。このページはいつでも「概要」から再確認できます。</span>
   </div>
   {% endif %}
 
   <div class="about-hero">
-    <span class="about-logo">abehiroshi-cheap</span>
+    <span class="about-logo">{{ site_name|default("abehiroshi-cheap") }}</span>
     <h1 class="about-hero-title">自分のペースで動画を楽しむ</h1>
     <div class="about-tagline">プライバシー重視の動画プレーヤー</div>
     <span class="about-version-badge">現在のバージョン <strong id="verCurrent">v{{ current_version }}</strong></span>
@@ -220,7 +220,7 @@ body.about-page {
   <div class="about-card">
     <div class="about-card-eyebrow">ABOUT</div>
     <h2 class="about-card-title">このサイトについて</h2>
-    <div class="about-desc-text">abehiroshi-cheap は、動画を自分のペースで楽しむためのフロントエンドです。検索、再生、ショート、ライブラリ、ダウンロード、チャット、サイト内ブラウザまで、ひとつの画面で使えます。現在は本家から独立して運用しています。</div>
+    <div class="about-desc-text">{{ site_name|default("abehiroshi-cheap") }} は、動画を自分のペースで楽しむためのフロントエンドです。検索、再生、ショート、ライブラリ、ダウンロード、チャット、サイト内ブラウザまで、ひとつの画面で使えます。現在は本家から独立して運用しています。</div>
   </div>
 
   <!-- プライバシー -->
@@ -259,6 +259,28 @@ body.about-page {
       <div class="title-line"></div>
     </div>
     <div class="changelog-wrap" id="changelogWrap">
+      {% if site_name|default("abehiroshi-cheap") != "abehiroshi-cheap" %}
+      <h3>v{{ site_version|default("") }} — {{ site_name|default("abehiroshi-cheap") }}として再出発</h3>
+      <ul>
+        <li>abehiroshi-cheap から移転し、{{ site_name|default("abehiroshi-cheap") }}として再出発しました。バージョンは v{{ site_version|default("") }} から数え直し、以降は0.01刻みで更新します</li>
+        <li>機能・レベル仕様・アカウントは従来通りです。過去の更新履歴は下にそのまま残しています</li>
+      </ul>
+      {% endif %}
+      <h3>v2.48 — チャンネルページ強化パック</h3>
+      <ul>
+        <li>チャンネルページの動画一覧に絞り込みを追加しました。取得済みの動画をタイトル検索（空白で区切るとAND検索、全角・半角やカタカナ・ひらがなの違いは気にせず探せます）、長さ（すべて／4分未満／4〜20分／20分以上）、「視聴済みを除外」でその場で絞り込めます。再取得はせず、件数は「○件表示（全○件）」と表示され、合うものが無いときは絞り込みの解除ボタンが出ます。動画・最新・ショート・ライブ・チャンネル内検索の各タブで使えます</li>
+        <li>表示順（新着順（既定）／再生回数順／短い順／長い順／取得順）を選べるようになりました。取得済みの分だけの並び替え表示で、選んだ並びと長さ・視聴済み除外の好みはこの端末に覚えます。上の「並び順」で人気順・古い順に切り替えたときは、その取得順を壊さないよう表示順が「取得順」に寄ります</li>
+        <li>チャンネルのメモを追加しました。チャンネルページでメモを付けるとこの端末だけに保存され、登録チャンネル一覧にも表示されて、登録一覧の絞り込みでもメモの言葉で探せます。完全バックアップにも含まれます。シークレットモード中はメモを表示も記録もしないため、保存できません</li>
+        <li>「上位10件をキューへ」「上位10件をあとで見るへ」で、表示中の上位をまとめて追加できるようになりました。すでに入っているものは重複として飛ばし、上限を超える分は追加せず、結果を通知で知らせます</li>
+        <li>チャンネルページに「このチャンネルをブロック／ブロック中（解除する）」を追加しました。既存のチャンネル／キーワードブロッカーと共通で、ブロックすると検索・トレンドなどの一覧では今後表示されなくなります（明示的に開いているこのページの表示はそのままです）。解除はこのボタンか設定のブロッカーからできます</li>
+        <li>シークレットモード中は視聴履歴と照合しないため、「視聴済みを除外」は使えません</li>
+        <li>いずれもこの端末の中だけの処理で、追加の通信は増えません。既定の表示と操作は変わりません</li>
+      </ul>
+      <h3>v2.48 — 移転先サイトの表示名・バージョン切替の準備</h3>
+      <ul>
+        <li>同じコードを別サービスで動かすとき、そのサービスだけ表示名と表示バージョンを切り替えられる仕組みを追加しました（環境変数 SITE_NAME / SITE_VERSION）。移転先では新しい名前と v1.00 表示になります</li>
+        <li>このサイト（従来のURL）では設定していないため、名前もバージョン表示も今まで通りです。移転先の準備が整うまでは、このサイトが本番です</li>
+      </ul>
       <h3>v2.47 — 検索強化パック</h3>
       <ul>
         <li>検索結果に「取得済みの並び替え」を追加しました。表示中の結果を関連度順（既定）／再生回数順／新しい順／短い順／長い順にその場で並び替えられます。再取得はせず、選んだ並びはこの端末に覚えます。上のフィルターの並び順（取得時の並び替え）とは別に使えます</li>

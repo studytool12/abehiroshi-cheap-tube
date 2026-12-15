@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}ワークスペース — abehiroshi-cheap{% endblock %}
+{% block title %}ワークスペース — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}workspace-page{% endblock %}
 {% block content %}
 <div class="ws-wrap">

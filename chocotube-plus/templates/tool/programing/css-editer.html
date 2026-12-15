@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}CSS エディター — abehiroshi-cheap{% endblock %}
+{% block title %}CSS エディター — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}css-editor-page{% endblock %}
 {% block content %}
 <div class="ce-wrap">

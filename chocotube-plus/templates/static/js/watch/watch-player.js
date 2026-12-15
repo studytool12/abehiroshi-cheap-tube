@@ -172,8 +172,8 @@ function initBackgroundPlayback(player, streamData) {
   // 継続手段になる（画面オフの完全な継続は iOS の制約で「保留」）。
   if ('mediaSession' in navigator) {
     try {
-      const title = (streamData && streamData.title) || document.title || 'abehiroshi-cheap';
-      navigator.mediaSession.metadata = new MediaMetadata({ title: title, artist: 'abehiroshi-cheap', album: 'abehiroshi-cheap' });
+      const title = (streamData && streamData.title) || document.title || (window.__SITE_NAME__ || 'abehiroshi-cheap');
+      navigator.mediaSession.metadata = new MediaMetadata({ title: title, artist: (window.__SITE_NAME__ || 'abehiroshi-cheap'), album: (window.__SITE_NAME__ || 'abehiroshi-cheap') });
       navigator.mediaSession.setActionHandler('play', () => player.play().catch(() => {}));
       navigator.mediaSession.setActionHandler('pause', () => player.pause());
       navigator.mediaSession.setActionHandler('previoustrack', () => { player.currentTime = Math.max(0, player.currentTime - 10); });

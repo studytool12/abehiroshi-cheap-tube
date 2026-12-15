@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import html as _html
 import hmac
 import ipaddress
 import secrets
@@ -38,8 +39,43 @@ APP_NAME = "choco-tube-plus"
 # 表示専用のブランド名・バージョン（abehiroshi-cheap として独立）。
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
-DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "2.47"
+APP_VERSION = "2.48"
+
+
+def _site_name_from_env() -> str:
+    """環境変数 SITE_NAME で表示名だけを差し替える（移転先サービス用）。
+
+    未設定・不正値（長すぎる、HTML/JS に混ざる記号を含む）なら従来名。
+    旧サイトは未設定のため表示は完全に従来通り。
+    """
+    raw = (os.environ.get("SITE_NAME") or "").strip()
+    if not raw or len(raw) > 40:
+        return "abehiroshi-cheap"
+    if any(c in raw for c in '<>&"\'/\\') or any(ord(c) < 0x20 for c in raw):
+        return "abehiroshi-cheap"
+    return raw
+
+
+def _site_version_from_env() -> str:
+    """環境変数 SITE_VERSION で表示バージョンだけを差し替える。
+
+    コード内の版数（APP_VERSION 等）は従来通りで、これは表示上の上書き。
+    未設定・形式不正なら APP_VERSION。
+    """
+    raw = (os.environ.get("SITE_VERSION") or "").strip()
+    if re.fullmatch(r"\d{1,3}\.\d{1,3}", raw):
+        return raw
+    return APP_VERSION
+
+
+DISPLAY_NAME = _site_name_from_env()
+DISPLAY_VERSION = _site_version_from_env()
+
+
+def render_static_html(path) -> str:
+    """FileResponse で配っていた静的HTMLの __SITE_NAME__ を表示名に置換する。"""
+    text = pathlib.Path(path).read_text(encoding="utf-8")
+    return text.replace("__SITE_NAME__", _html.escape(DISPLAY_NAME))
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1177,6 +1213,8 @@ def _get_static_ver() -> str:
 
 _STATIC_VER = _get_static_ver()
 templates.env.globals["static_ver"] = _STATIC_VER
+templates.env.globals["site_name"] = DISPLAY_NAME
+templates.env.globals["site_version"] = DISPLAY_VERSION
 
 # ── Instance cache ────────────────────────────────────────────────────────────
 

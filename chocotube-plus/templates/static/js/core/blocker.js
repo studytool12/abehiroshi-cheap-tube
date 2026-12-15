@@ -85,6 +85,29 @@
     return save(data);
   }
 
+  /* v2.48: チャンネルページのブロック/解除導線用。ID一致を優先し、
+     IDが無い登録は名前一致で判定する（isBlocked と同じ規則）。 */
+  function isChannelBlocked(id, name) {
+    var cid = String(id || '').trim();
+    var cname = normalize(name);
+    if (!cid && !cname) return false;
+    return load().channels.some(function (c) {
+      return (cid && c.id === cid) || (cname && normalize(c.name) === cname);
+    });
+  }
+
+  function removeChannelById(id, name) {
+    var cid = String(id || '').trim();
+    var cname = normalize(name);
+    var data = load();
+    var before = data.channels.length;
+    data.channels = data.channels.filter(function (c) {
+      return !((cid && c.id === cid) || (cname && normalize(c.name) === cname));
+    });
+    if (data.channels.length !== before) save(data);
+    return before - data.channels.length;
+  }
+
   function addKeyword(keyword) {
     var data = load();
     data.keywords.push(String(keyword || '').trim());
@@ -112,6 +135,8 @@
     isBlocked: isBlocked,
     addChannel: addChannel,
     removeChannel: removeChannel,
+    isChannelBlocked: isChannelBlocked,
+    removeChannelById: removeChannelById,
     addKeyword: addKeyword,
     removeKeyword: removeKeyword,
     hiddenCard: hiddenCard,

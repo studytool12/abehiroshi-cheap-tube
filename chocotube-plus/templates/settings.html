@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}設定 — abehiroshi-cheap{% endblock %}
+{% block title %}設定 — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}page-settings{% endblock %}
 {% set active = "settings" %}
 {% block content %}

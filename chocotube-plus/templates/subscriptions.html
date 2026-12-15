@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}登録チャンネル — abehiroshi-cheap{% endblock %}
+{% block title %}登録チャンネル — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}page-subscriptions{% endblock %}
 {% set active = "subscriptions" %}
 {% block content %}
@@ -29,7 +29,7 @@
       <!-- v2.39: 絞り込み・並び替え（端末内処理のみ） -->
       <div class="subs-toolbar">
         <input type="search" class="subs-filter-input" id="subsFilterInput"
-               placeholder="チャンネル名・新着タイトルで絞り込み" autocomplete="off" />
+               placeholder="チャンネル名・メモ・新着タイトルで絞り込み" autocomplete="off" />
         <label class="subs-sort-label" for="subsSortSelect">並び替え
           <select class="subs-sort-select" id="subsSortSelect">
             <option value="added">登録順</option>

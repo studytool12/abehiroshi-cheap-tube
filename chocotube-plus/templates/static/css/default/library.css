@@ -2106,3 +2106,9 @@ body.page-library .lib-main.lib-cross-searching .rec-panel,
 body.page-library .lib-main.lib-cross-searching .stats-panel,
 body.page-library .lib-main.lib-cross-searching .notes-panel,
 body.page-library .lib-main.lib-cross-searching .lib-content { display: none !important; }
+
+/* v2.48: 登録一覧のチャンネルメモ */
+body.page-subscriptions .subs-channel-note {
+  margin-top: 0.3rem; color: var(--muted); font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}

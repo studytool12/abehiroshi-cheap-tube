@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}ブラウジング — abehiroshi-cheap{% endblock %}
+{% block title %}ブラウジング — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}browse-page{% endblock %}
 {% block head %}
 <style>

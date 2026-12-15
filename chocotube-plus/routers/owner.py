@@ -515,7 +515,7 @@ async def api_owner_meta_stats(request: Request):
             worker_stats = result.get("stats") or {}
     return {
         "ok": True,
-        "version": core.APP_VERSION,
+        "version": core.DISPLAY_VERSION,
         "since": core.BANDWIDTH_STARTED_ISO,
         "bandwidth": {
             "bytes": int(bw.get("bytes") or 0),

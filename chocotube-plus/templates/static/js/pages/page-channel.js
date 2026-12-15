@@ -10,6 +10,196 @@ let isLoading = false;
 let chSearchPage = 1;
 let loadGen = 0;
 
+/* v2.48 チャンネルページ強化: 取得済み動画を保持し、絞り込み・
+   並び替え表示・一括操作は再取得なしで端末内だけで行う。
+   元の取得順（chItems）は書き換えない。 */
+const CH_VIDEO_TABS = ['videos', 'latest', 'shorts', 'streams', 'search'];
+let chItems = [];
+let chDisplayed = [];
+let chViewPrefs = loadChViewPrefs();
+let chViewQuery = '';
+
+function loadChViewPrefs() {
+  try {
+    return abeChannelNormalizePrefs(
+      JSON.parse(localStorage.getItem(ABE_CHANNEL_PREFS_KEY) || 'null'));
+  } catch (e) { return abeChannelNormalizePrefs(null); }
+}
+function saveChViewPrefs() {
+  try {
+    localStorage.setItem(ABE_CHANNEL_PREFS_KEY, JSON.stringify(chViewPrefs));
+  } catch (e) {}
+}
+function chSecretMode() {
+  try { return typeof isSecretMode === 'function' && isSecretMode(); }
+  catch (e) { return false; }
+}
+function syncChViewBar() {
+  const bar = document.getElementById('chViewBar');
+  if (!bar) return;
+  bar.hidden = !(CH_VIDEO_TABS.includes(currentTab) && chItems.length);
+  const sel = document.getElementById('chLocalSort');
+  if (sel) sel.value = chViewPrefs.sort;
+  bar.querySelectorAll('[data-ch-length]').forEach(btn => {
+    btn.setAttribute('aria-pressed',
+      btn.dataset.chLength === chViewPrefs.length ? 'true' : 'false');
+  });
+  const secret = chSecretMode();
+  const hideBtn = document.getElementById('chHideWatched');
+  if (hideBtn) {
+    hideBtn.setAttribute('aria-pressed',
+      chViewPrefs.hideWatched && !secret ? 'true' : 'false');
+    hideBtn.disabled = secret;
+  }
+  const note = document.getElementById('chViewNote');
+  if (note) note.hidden = !secret;
+  const count = document.getElementById('chViewCount');
+  if (count) {
+    count.textContent = chItems.length
+      ? `${chDisplayed.length}件表示（全${chItems.length}件）` : '';
+  }
+  const hasVideo = chDisplayed.some(v => v && v.videoId);
+  ['chBulkQueue', 'chBulkWatchLater'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = !hasVideo;
+  });
+}
+function renderChItems() {
+  const grid = document.getElementById('contentGrid');
+  const secret = chSecretMode();
+  const watchedIds = secret ? [] : [
+    ...(typeof getHistory === 'function' ? getHistory() : []),
+    ...(typeof getShortsHistory === 'function' ? getShortsHistory() : []),
+  ].map(v => v && v.videoId).filter(Boolean);
+  chDisplayed = abeChannelApply(chItems, {
+    query: chViewQuery,
+    sort: chViewPrefs.sort,
+    length: chViewPrefs.length,
+    hideWatched: chViewPrefs.hideWatched,
+    watchedIds,
+    secretMode: secret,
+  });
+  grid.innerHTML = '';
+  grid.classList.toggle('shorts-mode', currentTab === 'shorts');
+  if (!chDisplayed.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    const msg = document.createElement('p');
+    msg.textContent = chItems.length
+      ? '絞り込みに合う動画はありません。'
+      : 'コンテンツが見つかりませんでした。';
+    empty.appendChild(msg);
+    if (chItems.length) {
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'ch-view-chip';
+      clear.textContent = '絞り込みを解除';
+      clear.addEventListener('click', () => {
+        chViewQuery = '';
+        const input = document.getElementById('chViewSearch');
+        if (input) input.value = '';
+        chViewPrefs.length = 'all';
+        chViewPrefs.hideWatched = false;
+        saveChViewPrefs();
+        renderChItems();
+      });
+      empty.appendChild(clear);
+    }
+    grid.appendChild(empty);
+  } else {
+    const isShortTab = currentTab === 'shorts';
+    chDisplayed.forEach(item => {
+      if (!item.authorThumbnails && channelInfo && channelInfo.authorThumbnails) {
+        item.authorThumbnails = channelInfo.authorThumbnails;
+      }
+      grid.appendChild(isShortTab
+        ? createShortsCard(item, { channelId: channelInfo?.authorId })
+        : createVideoCard(item));
+    });
+  }
+  syncChViewBar();
+}
+/* 取得分を保持リストへ足す（継続取得の重複は先勝ちで除く） */
+function appendChItems(items) {
+  const seen = new Set(chItems.map(v => v && v.videoId).filter(Boolean));
+  (items || []).forEach(item => {
+    if (item && item.videoId && seen.has(item.videoId)) return;
+    if (item && item.videoId) seen.add(item.videoId);
+    chItems.push(item);
+  });
+}
+function bulkAddChItems(kind) {
+  const isQueue = kind === 'queue';
+  const existing = isQueue
+    ? (typeof getPlayQueue === 'function' ? getPlayQueue() : [])
+    : (typeof getWatchLater === 'function' ? getWatchLater() : []);
+  const maxTotal = isQueue
+    ? (typeof PLAY_QUEUE_MAX !== 'undefined' ? PLAY_QUEUE_MAX : 50)
+    : (typeof LIB_WL_MAX !== 'undefined' ? LIB_WL_MAX : 500);
+  const plan = abeChannelBulkPlan(
+    chDisplayed, existing.map(v => v && v.videoId).filter(Boolean),
+    { limit: ABE_CHANNEL_BULK_MAX, maxTotal, currentCount: existing.length });
+  if (isQueue) {
+    plan.add.forEach(v => addToPlayQueue(v));
+  } else {
+    // あとで見るは先頭へ積む方式のため、表示順を保つよう逆順に追加する
+    [...plan.add].reverse().forEach(v => {
+      if (!isWatchLater(v.videoId)) toggleWatchLater(v);
+    });
+  }
+  const label = isQueue ? 'キュー' : 'あとで見る';
+  let msg = plan.add.length
+    ? `${label}に${plan.add.length}件追加しました`
+    : `${label}に追加できる新しい動画はありませんでした`;
+  if (plan.skippedDup) msg += `（重複${plan.skippedDup}件を除く）`;
+  if (plan.skippedCap) msg += `（上限のため${plan.skippedCap}件は追加せず）`;
+  if (typeof showCopyToast === 'function') showCopyToast(msg);
+  renderChItems();
+}
+function bindChViewBar() {
+  const bar = document.getElementById('chViewBar');
+  if (!bar || bar.dataset.bound) return;
+  bar.dataset.bound = '1';
+  const search = document.getElementById('chViewSearch');
+  if (search) {
+    let timer = null;
+    search.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        chViewQuery = search.value;
+        renderChItems();
+      }, 120);
+    });
+  }
+  const sel = document.getElementById('chLocalSort');
+  if (sel) sel.addEventListener('change', () => {
+    chViewPrefs.sort = abeChannelNormalizePrefs(
+      { ...chViewPrefs, sort: sel.value }).sort;
+    saveChViewPrefs();
+    renderChItems();
+  });
+  bar.querySelectorAll('[data-ch-length]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      chViewPrefs.length = btn.dataset.chLength;
+      saveChViewPrefs();
+      renderChItems();
+    });
+  });
+  const hideBtn = document.getElementById('chHideWatched');
+  if (hideBtn) hideBtn.addEventListener('click', () => {
+    if (chSecretMode()) return;
+    chViewPrefs.hideWatched = !chViewPrefs.hideWatched;
+    saveChViewPrefs();
+    renderChItems();
+  });
+  const bulkQueue = document.getElementById('chBulkQueue');
+  if (bulkQueue) bulkQueue.addEventListener('click',
+    () => bulkAddChItems('queue'));
+  const bulkWl = document.getElementById('chBulkWatchLater');
+  if (bulkWl) bulkWl.addEventListener('click',
+    () => bulkAddChItems('watchLater'));
+}
+
 if (!channelId) {
   document.querySelector('main').innerHTML =
     `<div class="error-state"><div class="error-icon">⚠️</div><p>チャンネルIDが指定されていません。</p></div>`;
@@ -26,7 +216,7 @@ async function loadChannelInfo() {
     const data = await fetchMain(`/api/channels/${encodeURIComponent(channelId)}`);
     channelInfo = data;
     renderChannelHero(data);
-    document.title = `${data.author || 'チャンネル'} — abehiroshi-cheap`;
+    document.title = `${data.author || 'チャンネル'} — ${window.__SITE_NAME__ || 'abehiroshi-cheap'}`;
   } catch (e) {
     document.getElementById('channelHeroSkeleton').innerHTML =
       `<div class="error-state"><div class="error-icon">⚠️</div><p>チャンネル情報の取得に失敗しました。</p></div>`;
@@ -111,8 +301,91 @@ function renderChannelHero(data) {
         subCount: data.subCount || null
       });
       updateSubBtn(subBtn, data.authorId, subscribed);
+      syncChannelNoteHint(data.authorId);
     });
   }
+  initChannelBlockBtn(data);
+  initChannelNote(data);
+}
+
+/* v2.48: このチャンネルをブロック/解除（既存ブロッカー統合）。
+   ブロックしても明示的に開いているこのページの表示はそのままにし、
+   検索・トレンド等の一覧では今後表示されなくなる。解除時は
+   隠れていたカードを再描画で戻す。 */
+function initChannelBlockBtn(data) {
+  const btn = document.getElementById('channelBlockBtn');
+  if (!btn || !window.AbeBlocker) return;
+  const authorId = data.authorId || channelId;
+  const sync = () => {
+    const blocked = AbeBlocker.isChannelBlocked(authorId, data.author || '');
+    btn.textContent = blocked ? 'ブロック中（解除する）' : 'このチャンネルをブロック';
+    btn.setAttribute('aria-pressed', blocked ? 'true' : 'false');
+    btn.classList.toggle('is-blocked', blocked);
+  };
+  sync();
+  btn.hidden = false;
+  btn.addEventListener('click', () => {
+    const blocked = AbeBlocker.isChannelBlocked(authorId, data.author || '');
+    if (blocked) {
+      AbeBlocker.removeChannelById(authorId, data.author || '');
+      sync();
+      if (typeof showCopyToast === 'function') {
+        showCopyToast('ブロックを解除しました');
+      }
+      if (CH_VIDEO_TABS.includes(currentTab) && chItems.length) renderChItems();
+      return;
+    }
+    const name = data.author || 'このチャンネル';
+    if (!confirm(name + ' の動画を今後一覧に表示しませんか？\n'
+        + '（このページの表示はそのままです。設定のチャンネル／キーワード'
+        + 'ブロッカーでも解除できます）')) return;
+    AbeBlocker.addChannel(authorId, data.author || '');
+    sync();
+    if (typeof showCopyToast === 'function') {
+      showCopyToast('ブロックしました。今後の一覧では表示されません');
+    }
+  });
+}
+
+/* v2.48: チャンネルのメモ（端末内のみ）。シークレットモードでは
+   既存メモも出さず、記録もしない。 */
+function syncChannelNoteHint(authorId) {
+  const hint = document.getElementById('channelNoteHint');
+  if (!hint) return;
+  if (chSecretMode()) {
+    hint.textContent = 'シークレットモード中はメモを記録しません';
+    return;
+  }
+  hint.textContent = (authorId && isSubscribed(authorId))
+    ? 'この端末だけに保存され、登録チャンネル一覧にも表示されます'
+    : 'この端末だけに保存されます。登録すると登録チャンネル一覧にも表示されます';
+}
+function initChannelNote(data) {
+  const wrap = document.getElementById('channelNote');
+  const input = document.getElementById('channelNoteInput');
+  const saveBtn = document.getElementById('channelNoteSave');
+  if (!wrap || !input || !saveBtn) return;
+  const authorId = data.authorId || channelId;
+  const secret = chSecretMode();
+  input.value = secret ? '' : getChannelNote(authorId);
+  input.disabled = secret;
+  saveBtn.disabled = secret;
+  syncChannelNoteHint(authorId);
+  wrap.hidden = false;
+  const save = () => {
+    if (chSecretMode()) return;
+    const ok = setChannelNote(authorId, input.value);
+    input.value = getChannelNote(authorId);
+    if (typeof showCopyToast === 'function') {
+      showCopyToast(ok
+        ? (input.value ? 'メモを保存しました' : 'メモを削除しました')
+        : 'メモを保存できませんでした');
+    }
+  };
+  saveBtn.addEventListener('click', save);
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); save(); }
+  });
 }
 
 function updateSubBtn(btn, authorId, subscribedOverride) {
@@ -528,6 +801,9 @@ async function loadTab(tab, reset = true) {
   const loadMoreWrap = document.getElementById('loadMoreWrap');
 
   if (reset) {
+    chItems = [];
+    chDisplayed = [];
+    syncChViewBar();
     grid.innerHTML = '';
     communityArea.innerHTML = '';
     communityArea.hidden = true;
@@ -592,6 +868,9 @@ async function loadTab(tab, reset = true) {
       const posts = raw.comments || [];
       newContinuation = raw.continuation || null;
 
+      chItems = [];
+      chDisplayed = [];
+      syncChViewBar();
       grid.style.display = 'none';
       communityArea.hidden = false;
       if (reset) communityArea.innerHTML = '';
@@ -611,27 +890,22 @@ async function loadTab(tab, reset = true) {
       return;
     }
 
-    if (reset) grid.innerHTML = '';
-
-    if (!items.length && reset) {
-      grid.innerHTML = `<div class="empty-state"><p>コンテンツが見つかりませんでした。</p></div>`;
-    } else {
-      if (tab === 'playlists') {
-        items.forEach(item => grid.appendChild(createChannelPlaylistCard(item)));
+    if (tab === 'playlists') {
+      chItems = [];
+      chDisplayed = [];
+      syncChViewBar();
+      grid.classList.remove('shorts-mode');
+      if (reset) grid.innerHTML = '';
+      if (!items.length && reset) {
+        grid.innerHTML = `<div class="empty-state"><p>コンテンツが見つかりませんでした。</p></div>`;
       } else {
-        const isShortTab = tab === 'shorts';
-        if (isShortTab) {
-          grid.classList.add('shorts-mode');
-        } else {
-          grid.classList.remove('shorts-mode');
-        }
-        items.forEach(item => {
-          if (!item.authorThumbnails && channelInfo && channelInfo.authorThumbnails) {
-            item.authorThumbnails = channelInfo.authorThumbnails;
-          }
-          grid.appendChild(isShortTab ? createShortsCard(item, { channelId: channelInfo?.authorId }) : createVideoCard(item));
-        });
+        items.forEach(item => grid.appendChild(createChannelPlaylistCard(item)));
       }
+    } else {
+      // v2.48: 取得済みを保持し、絞り込み・表示順を当てて再描画する
+      if (reset) chItems = [];
+      appendChItems(items);
+      renderChItems();
     }
 
     continuation = newContinuation;
@@ -640,6 +914,9 @@ async function loadTab(tab, reset = true) {
   } catch (e) {
     if (myGen !== loadGen) return;
     if (reset) {
+      chItems = [];
+      chDisplayed = [];
+      syncChViewBar();
       grid.innerHTML = `<div class="error-state"><div class="error-icon">⚠️</div><p>コンテンツの取得に失敗しました。</p></div>`;
     }
     loadMoreWrap.hidden = true;
@@ -684,17 +961,16 @@ async function doChannelSearch(reset = true) {
     const raw = await fetchMain(`/api/channels/${encodeURIComponent(channelId)}/search?${p}`);
     const items = Array.isArray(raw) ? raw : (raw.results || []);
 
-    if (reset) grid.innerHTML = '';
-
-    if (!items.length && reset) {
+    // v2.48: チャンネル内検索の結果も取得済みとして保持し、
+    // 絞り込み・表示順・一括操作を当てられるようにする
+    if (reset) chItems = [];
+    appendChItems(items.filter(v => v && !v.errorMessage));
+    if (!chItems.length) {
+      chDisplayed = [];
+      syncChViewBar();
       grid.innerHTML = `<div class="empty-state"><p>「${escapeHtml(q)}」の検索結果が見つかりませんでした。</p></div>`;
     } else {
-      items.forEach(item => {
-        if (!item.authorThumbnails && channelInfo && channelInfo.authorThumbnails) {
-          item.authorThumbnails = channelInfo.authorThumbnails;
-        }
-        grid.appendChild(createVideoCard(item));
-      });
+      renderChItems();
     }
 
     const hasMore = items.length >= 10;
@@ -702,6 +978,9 @@ async function doChannelSearch(reset = true) {
 
   } catch (e) {
     if (reset) {
+      chItems = [];
+      chDisplayed = [];
+      syncChViewBar();
       grid.innerHTML = `<div class="error-state"><div class="error-icon">⚠️</div><p>検索に失敗しました。</p></div>`;
     }
     loadMoreWrap.hidden = true;
@@ -786,6 +1065,14 @@ function createChannelPlaylistCard(item) {
 
 function switchTab(tab) {
   currentTab = tab;
+  // v2.48: タイトル絞り込みはタブを移ったら消す（表示順・長さ・
+  // 視聴済み除外の好みは端末記憶のまま引き継ぐ）
+  chViewQuery = '';
+  const viewSearch = document.getElementById('chViewSearch');
+  if (viewSearch) viewSearch.value = '';
+  chItems = [];
+  chDisplayed = [];
+  syncChViewBar();
 
   document.querySelectorAll('.ch-tab').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.tab === tab);
@@ -831,7 +1118,13 @@ function bindEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   });
 
-  document.getElementById('sortSelect').addEventListener('change', () => {
+  bindChViewBar();
+  document.getElementById('sortSelect').addEventListener('change', (e) => {
+    // v2.48: 取得順を人気順・古い順にしたら表示順は「取得順」に寄せて
+    // その並びを壊さない（端末記憶は上書きしない）。新しい順に戻したら
+    // 覚えている表示順へ復帰する
+    chViewPrefs.sort = e.target.value === 'newest'
+      ? loadChViewPrefs().sort : 'fetched';
     if (['videos', 'shorts', 'streams'].includes(currentTab)) {
       loadTab(currentTab, true);
     }

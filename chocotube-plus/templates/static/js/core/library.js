@@ -279,6 +279,41 @@ function countAllVideoNotes() {
   return Object.values(getAllVideoNotes()).reduce((s, l) => s + l.length, 0);
 }
 
+/* ===== CHANNEL NOTES (v2.48) =====
+   チャンネルごとのメモ。端末内だけに保存しサーバーへ送らない
+   （完全バックアップには含める）。整形は channel-tools.js の
+   純粋関数に寄せ、シークレットモードでは記録しない。 */
+function getChannelNotes() {
+  try {
+    return abeChannelNotesSanitize(
+      JSON.parse(localStorage.getItem(ABE_CHANNEL_NOTES_KEY) || '{}'));
+  } catch { return {}; }
+}
+function getChannelNote(authorId) {
+  return abeChannelNoteGet(getChannelNotes(), authorId);
+}
+/* 保存できたら true。空文字は削除。シークレットモード・ID不正は false */
+function setChannelNote(authorId, text) {
+  if (isSecretMode()) return false;
+  const next = abeChannelNoteSet(
+    getChannelNotes(), authorId, text, Date.now(), false);
+  if (!next) return false;
+  try {
+    localStorage.setItem(ABE_CHANNEL_NOTES_KEY, JSON.stringify(next));
+  } catch { return false; }
+  return true;
+}
+/* バックアップ取り込み用: 統合して追加・更新件数を返す */
+function mergeChannelNotes(incoming) {
+  const merged = abeChannelNotesMerge(getChannelNotes(), incoming);
+  if (merged.changed) {
+    try {
+      localStorage.setItem(ABE_CHANNEL_NOTES_KEY, JSON.stringify(merged.notes));
+    } catch { return 0; }
+  }
+  return merged.changed;
+}
+
 /* ===== LIBRARY STATS (v2.28) =====
    端末内の履歴だけから集計する（サーバー送信なし）。 */
 function computeLibraryStats(now) {
@@ -729,6 +764,7 @@ function exportLibrary() {
     searchHistory: getSearchHistory(),
     savedSearches: getSavedSearches(),
     videoNotes: getAllVideoNotes(),
+    channelNotes: getChannelNotes(),
     positions: (positions && typeof positions === 'object' && !Array.isArray(positions)) ? positions : {},
     blocker,
     prefs
@@ -779,6 +815,10 @@ function importLibrary(file) {
           }
           if (data.videoNotes && typeof data.videoNotes === 'object') {
             summary.videoNotes = mergeVideoNotes(data.videoNotes);
+          }
+          if (data.channelNotes && typeof data.channelNotes === 'object'
+              && !Array.isArray(data.channelNotes)) {
+            summary.channelNotes = mergeChannelNotes(data.channelNotes);
           }
           if (data.positions && typeof data.positions === 'object' && !Array.isArray(data.positions)) {
             let cur = {};

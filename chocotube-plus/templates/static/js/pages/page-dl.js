@@ -712,7 +712,7 @@ async function fetchAndRender(videoId) {
     // v1.18：ダウンロード権限と残り回数を取ってから一覧を描く。
     // v1.79：取得自体は冒頭で並行開始済み。ここでは結果を待つだけ。
     const dlStatus = await statusPromise;
-    document.title = `${meta.title || '動画'} のダウンロード - abehiroshi-cheap`;
+    document.title = `${meta.title || '動画'} のダウンロード - ${window.__SITE_NAME__ || 'abehiroshi-cheap'}`;
     currentDlMeta = { videoId, title: meta.title || '', author: meta.author || '' };
 
     infoSk.setAttribute('hidden', '');

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ service.name }} — 埋め込み — abehiroshi-cheap{% endblock %}
+{% block title %}{{ service.name }} — 埋め込み — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}proxy-embed-page{% endblock %}
 {% block content %}
 <main class="pe-main">

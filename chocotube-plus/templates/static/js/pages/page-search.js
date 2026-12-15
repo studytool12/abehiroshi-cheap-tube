@@ -140,7 +140,7 @@ function pushState(filters) {
   if (filters.features) p.set('features', filters.features);
   if (filters.region && filters.region !== 'JP') p.set('region', filters.region);
   history.pushState(null, '', `/search?${p.toString()}`);
-  document.title = filters.q ? `${filters.q} — abehiroshi-cheap` : '検索 — abehiroshi-cheap';
+  document.title = filters.q ? `${filters.q} — ${window.__SITE_NAME__ || 'abehiroshi-cheap'}` : `検索 — ${window.__SITE_NAME__ || 'abehiroshi-cheap'}`;
 }
 
 function showResultLoading() {
@@ -1052,7 +1052,7 @@ function restoreFilters() {
     updateFeaturesLabel();
   }
 
-  if (q) document.title = `${q} — abehiroshi-cheap`;
+  if (q) document.title = `${q} — ${window.__SITE_NAME__ || 'abehiroshi-cheap'}`;
 }
 
 // v2.36: 選択中のフィルター条件チップ（個別解除＋すべて解除）

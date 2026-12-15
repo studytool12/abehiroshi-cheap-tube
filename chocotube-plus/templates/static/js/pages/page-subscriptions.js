@@ -4,11 +4,18 @@
 function abeSubsNormalize(s) {
   return String(s == null ? '' : s).normalize('NFKC').trim().toLowerCase();
 }
-function abeSubsFilterChannels(subs, query) {
+function abeSubsFilterChannels(subs, query, notes) {
   const list = Array.isArray(subs) ? subs.filter(c => c && c.authorId) : [];
   const q = abeSubsNormalize(query);
   if (!q) return list.slice();
-  return list.filter(c => abeSubsNormalize(c.author).includes(q));
+  // v2.48: チャンネルのメモ（notes: {authorId: 本文}）でも探せる
+  const noteOf = c => {
+    if (!notes || typeof notes !== 'object') return '';
+    const v = notes[c.authorId];
+    return typeof v === 'string' ? v : (v && v.text) || '';
+  };
+  return list.filter(c => abeSubsNormalize(c.author).includes(q)
+    || abeSubsNormalize(noteOf(c)).includes(q));
 }
 function abeSubsCountByChannel(items) {
   const counts = {};
@@ -165,8 +172,15 @@ function renderChannelList(subs) {
   const count = document.getElementById('subsCount');
   if (!list) return;
   // v2.39: 絞り込み＋並び替え（元の登録順データは書き換えない）
+  // v2.48: チャンネルのメモ（シークレットモードでは出さない・探さない）
+  const secret = (() => {
+    try { return typeof isSecretMode === 'function' && isSecretMode(); }
+    catch (_e) { return false; }
+  })();
+  const notes = (!secret && typeof getChannelNotes === 'function')
+    ? getChannelNotes() : {};
   const visible = abeSubsSortChannels(
-    abeSubsFilterChannels(subs, _subsQuery), _subsSort, _feedCounts);
+    abeSubsFilterChannels(subs, _subsQuery, notes), _subsSort, _feedCounts);
   count.textContent = !subs.length ? ''
     : visible.length === subs.length ? `${subs.length}件`
     : `${visible.length}件（全${subs.length}件）`;
@@ -195,6 +209,8 @@ function renderChannelList(subs) {
         <div class="subs-channel-info">
           <div class="subs-channel-name">${escapeHtml(ch.author || '')}</div>
           ${subsText ? `<div class="subs-channel-meta">${escapeHtml(subsText)}</div>` : ''}
+          ${notes[ch.authorId] && notes[ch.authorId].text
+            ? `<div class="subs-channel-note">メモ: ${escapeHtml(notes[ch.authorId].text)}</div>` : ''}
           ${_feedCounts[ch.authorId]
             ? `<div class="subs-fresh-badge">新着 ${_feedCounts[ch.authorId]}件</div>` : ''}
         </div>

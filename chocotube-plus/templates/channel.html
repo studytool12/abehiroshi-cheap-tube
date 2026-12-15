@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}チャンネル — abehiroshi-cheap{% endblock %}
+{% block title %}チャンネル — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}page-channel{% endblock %}
 {% block content %}
 <div id="channelHero" class="channel-hero" hidden>
@@ -15,7 +15,20 @@
         <div class="channel-sub-meta" id="channelSubMeta"></div>
         <p class="channel-desc" id="channelDesc"></p>
         <button class="channel-desc-toggle" id="channelDescToggle" hidden>もっと見る</button>
-        <button class="sub-btn" id="channelSubBtn" hidden></button>
+        <div class="channel-actions">
+          <button class="sub-btn" id="channelSubBtn" hidden></button>
+          <button type="button" class="channel-block-btn" id="channelBlockBtn" hidden aria-pressed="false"></button>
+        </div>
+        <!-- v2.48: チャンネルのメモ（端末内のみ。登録一覧にも表示） -->
+        <div class="channel-note" id="channelNote" hidden>
+          <label class="channel-note-label" for="channelNoteInput">このチャンネルのメモ</label>
+          <div class="channel-note-row">
+            <input type="text" class="channel-note-input" id="channelNoteInput"
+                   maxlength="200" placeholder="例: 作業用BGMが多い" autocomplete="off" />
+            <button type="button" class="channel-note-save" id="channelNoteSave">保存</button>
+          </div>
+          <div class="channel-note-hint" id="channelNoteHint"></div>
+        </div>
       </div>
     </div>
   </div>
@@ -65,6 +78,31 @@
           </button>
         </form>
       </div>
+    </div>
+
+    <!-- v2.48: 取得済み動画の絞り込み・並び替え表示・一括操作（端末内のみ） -->
+    <div class="ch-view-bar" id="chViewBar" hidden>
+      <input type="search" class="ch-view-search" id="chViewSearch"
+             placeholder="取得済みのタイトルで絞り込み" autocomplete="off" />
+      <label class="ch-view-label" for="chLocalSort">表示順</label>
+      <select class="ch-view-select" id="chLocalSort">
+        <option value="newest">新着順（既定）</option>
+        <option value="views">再生回数順</option>
+        <option value="shortest">短い順</option>
+        <option value="longest">長い順</option>
+        <option value="fetched">取得順</option>
+      </select>
+      <span class="ch-view-label">長さ</span>
+      <button type="button" class="ch-view-chip" data-ch-length="all" aria-pressed="true">すべて</button>
+      <button type="button" class="ch-view-chip" data-ch-length="short" aria-pressed="false">4分未満</button>
+      <button type="button" class="ch-view-chip" data-ch-length="medium" aria-pressed="false">4〜20分</button>
+      <button type="button" class="ch-view-chip" data-ch-length="long" aria-pressed="false">20分以上</button>
+      <button type="button" class="ch-view-chip" id="chHideWatched" aria-pressed="false">視聴済みを除外</button>
+      <span class="ch-view-count" id="chViewCount" role="status"></span>
+      <span class="ch-view-note" id="chViewNote" hidden>シークレットモード中は視聴済みを除外できません</span>
+      <span class="ch-view-spacer"></span>
+      <button type="button" class="ch-view-bulk" id="chBulkQueue">上位10件をキューへ</button>
+      <button type="button" class="ch-view-bulk" id="chBulkWatchLater">上位10件をあとで見るへ</button>
     </div>
 
     <div id="contentArea">

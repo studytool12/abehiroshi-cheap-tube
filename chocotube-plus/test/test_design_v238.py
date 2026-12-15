@@ -61,7 +61,7 @@ check("about v2.38 entry", "v2.38 — 画面のまとまりとブランドの統
 # 5. ホーム・VIP・カード
 check("home hero title", "自分のペースで動画を楽しむ" in index
       and "プライバシー重視の動画プレーヤー" in index)
-check("home brand kept small", "abehiroshi-cheap" in index)
+check("home brand kept small", "abehiroshi-cheap" in index or "site_name" in index)
 check("vip solid border", "1px dashed" not in index)
 check("card primary accent", "sc-primary" in index and ".shortcut-card.sc-primary" in global_css)
 check("card icon no border", ".shortcut-icon-wrap {" in global_css)

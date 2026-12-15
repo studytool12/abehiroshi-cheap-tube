@@ -31,10 +31,10 @@ const ABE_STORAGE_CATEGORIES = [
     'chocotube_fav_playlists', 'chocotube_fav_mixes']],
   ['プレイリスト', ['chocotube_playlists', 'abe_play_queue_v1', 'abe_lib_pl_sort', 'abePlVideoSort']],
   ['登録チャンネル', ['chocotube_subs', 'chocotube_subs_feed', 'chocotube_subs_fresh',
-    'chocotube_channel_icons']],
+    'chocotube_channel_icons', 'abe_channel_view_prefs_v1']],
   ['検索まわり', ['chocotube_search_history', 'abe_saved_searches_v1',
     'abe_search_view_prefs_v1']],
-  ['メモ', ['abe_video_notes_v1']],
+  ['メモ', ['abe_video_notes_v1', 'abe_channel_notes_v1']],
   ['設定・表示', ['chocotube_settings', 'ui-theme', 'choco_wallpaper', 'abe_blocker_v1',
     'abe_settings_change_log_v1', 'chocotube_sidebar_narrow', 'chocotube_caption_on',
     'chocotube_caption_lang', 'choco_pb_settings_open']],
@@ -137,6 +137,14 @@ function abeBackupPreview(text) {
     const n = Object.values(data.videoNotes)
       .reduce((sum, v) => sum + (Array.isArray(v) ? v.length : 0), 0);
     counts.push({ key: 'videoNotes', label: 'メモ', count: n });
+  }
+  if ('channelNotes' in data) {
+    known++;
+    if (!data.channelNotes || typeof data.channelNotes !== 'object' || Array.isArray(data.channelNotes)) {
+      return { ok: false, error: '「チャンネルのメモ」の形式が壊れています' };
+    }
+    counts.push({ key: 'channelNotes', label: 'チャンネルのメモ',
+                  count: Object.keys(data.channelNotes).length });
   }
   if ('positions' in data) {
     known++;

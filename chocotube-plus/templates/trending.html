@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}トレンド — abehiroshi-cheap{% endblock %}
+{% block title %}トレンド — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}page-trending{% endblock %}
 {% block content %}
 <main>

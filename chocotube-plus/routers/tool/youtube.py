@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, HTMLResponse
 
+import core
 from core import templates
 
 router = APIRouter()
@@ -51,7 +52,7 @@ async def tool_youtube_xerox():
 
 @router.get("/tool/youtube/light")
 async def tool_youtube_light():
-    return FileResponse("templates/tool/youtube/light.html", media_type="text/html")
+    return HTMLResponse(core.render_static_html("templates/tool/youtube/light.html"))
 
 
 @router.get("/tool/youtube/nakayosi")

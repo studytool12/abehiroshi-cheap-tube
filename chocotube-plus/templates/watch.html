@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{% if server_videoinfo %}{{ server_videoinfo.title }} - abehiroshi-cheap{% else %}視聴中 - abehiroshi-cheap{% endif %}{% endblock %}
+{% block title %}{% if server_videoinfo %}{{ server_videoinfo.title }} - {{ site_name|default("abehiroshi-cheap") }}{% else %}視聴中 - {{ site_name|default("abehiroshi-cheap") }}{% endif %}{% endblock %}
 {% block body_class %}page-watch{% endblock %}
 {% block head %}
 <!-- v1.47: 再生開始の高速化。動画情報の取得先（Worker）とポスター等の

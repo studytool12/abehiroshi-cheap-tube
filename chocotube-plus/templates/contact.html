@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}お問い合わせ — abehiroshi-cheap{% endblock %}
+{% block title %}お問い合わせ — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}contact-page{% endblock %}
 {% block head %}
 <style>

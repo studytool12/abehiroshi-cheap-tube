@@ -42,7 +42,9 @@ def _int_param(request: Request, name: str, default: int = 0) -> int:
 
 @router.get("/chat/room")
 async def chat_room_page():
-    return FileResponse(_PAGE_PATH, headers=_NO_STORE)
+    import core
+
+    return Response(core.render_static_html(_PAGE_PATH), media_type="text/html", headers=_NO_STORE)
 
 
 @router.get("/api/chatroom/messages")

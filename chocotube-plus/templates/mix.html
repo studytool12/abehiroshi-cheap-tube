@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}ミックス — abehiroshi-cheap{% endblock %}
+{% block title %}ミックス — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}page-playlist page-mix{% endblock %}
 {% block content %}
 <main>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}ゲーム — abehiroshi-cheap{% endblock %}
+{% block title %}ゲーム — {{ site_name|default("abehiroshi-cheap") }}{% endblock %}
 {% block body_class %}game-landing-page{% endblock %}
 {% block content %}
 <main class="gl-main">

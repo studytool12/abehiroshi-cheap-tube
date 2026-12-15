@@ -9,7 +9,7 @@ import segno
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse, Response
 
-from core import APP_VERSION, DISPLAY_NAME, get_client
+from core import DISPLAY_NAME, DISPLAY_VERSION, get_client
 
 router = APIRouter()
 
@@ -21,7 +21,7 @@ async def whats():
 
 @router.get("/version")
 async def version():
-    return {"ver": APP_VERSION}
+    return {"ver": DISPLAY_VERSION}
 
 
 # v1.59 (n7): クローラー・ブラウザ向けの公開ルート。ログイン不要。
