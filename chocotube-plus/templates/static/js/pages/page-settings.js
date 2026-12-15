@@ -49,6 +49,9 @@ function initSettings() {
   const savePositionToggle    = document.getElementById('savePositionToggle');
   const volumeSlider          = document.getElementById('defaultVolumeSlider');
   const volumeValue           = document.getElementById('defaultVolumeValue');
+  const channelSpeedMemoryToggle  = document.getElementById('channelSpeedMemoryToggle');
+  const channelVolumeMemoryToggle = document.getElementById('channelVolumeMemoryToggle');
+  const doubleTapSeekSelect       = document.getElementById('doubleTapSeekSelect');
   const resetBtn              = document.getElementById('resetSettingsBtn');
   const clearHistBtn          = document.getElementById('clearHistBtn');
   const clearFavBtn           = document.getElementById('clearFavBtn');
@@ -126,6 +129,11 @@ function initSettings() {
   savePositionToggle.checked   = !!settings.savePosition;
   volumeSlider.value           = String(settings.defaultVolume ?? 100);
   volumeValue.textContent      = `${settings.defaultVolume ?? 100}%`;
+  if (channelSpeedMemoryToggle) channelSpeedMemoryToggle.checked = settings.channelSpeedMemory === true;
+  if (channelVolumeMemoryToggle) channelVolumeMemoryToggle.checked = settings.channelVolumeMemory === true;
+  if (doubleTapSeekSelect) doubleTapSeekSelect.value = String(
+    typeof abeDoubleTapSeekSeconds === 'function'
+      ? abeDoubleTapSeekSeconds(settings.doubleTapSeekSec) : 10);
   thumbnailModeSelect.value    = settings.thumbnailMode || 'proxy';
   if (streamSourceSelect) streamSourceSelect.value = settings.streamSource || 'companion';
 
@@ -180,6 +188,13 @@ function initSettings() {
       autoplay:        autoplayToggle.checked,
       savePosition:    savePositionToggle.checked,
       defaultVolume:   parseInt(volumeSlider.value, 10),
+      channelSpeedMemory:  channelSpeedMemoryToggle ? channelSpeedMemoryToggle.checked : false,
+      channelVolumeMemory: channelVolumeMemoryToggle ? channelVolumeMemoryToggle.checked : false,
+      doubleTapSeekSec: doubleTapSeekSelect
+        ? (typeof abeDoubleTapSeekSeconds === 'function'
+            ? abeDoubleTapSeekSeconds(doubleTapSeekSelect.value)
+            : parseInt(doubleTapSeekSelect.value, 10) || 10)
+        : 10,
       thumbnailMode:   thumbnailModeSelect.value,
       streamSource:    streamSourceSelect ? streamSourceSelect.value : (getSettings().streamSource || 'companion'),
     });
@@ -248,6 +263,9 @@ function initSettings() {
     persistPlayback();
   });
   autoplayToggle.addEventListener('change', persistPlayback);
+  if (channelSpeedMemoryToggle) channelSpeedMemoryToggle.addEventListener('change', () => persistPlayback());
+  if (channelVolumeMemoryToggle) channelVolumeMemoryToggle.addEventListener('change', () => persistPlayback());
+  if (doubleTapSeekSelect) doubleTapSeekSelect.addEventListener('change', () => persistPlayback());
   savePositionToggle.addEventListener('change', persistPlayback);
   thumbnailModeSelect.addEventListener('change', persistPlayback);
   if (streamSourceSelect) streamSourceSelect.addEventListener('change', persistPlayback);
@@ -353,6 +371,9 @@ function initSettings() {
     savePositionToggle.checked   = !!def.savePosition;
     volumeSlider.value           = String(def.defaultVolume);
     volumeValue.textContent      = `${def.defaultVolume}%`;
+    if (channelSpeedMemoryToggle) channelSpeedMemoryToggle.checked = false;
+    if (channelVolumeMemoryToggle) channelVolumeMemoryToggle.checked = false;
+    if (doubleTapSeekSelect) doubleTapSeekSelect.value = '10';
     thumbnailModeSelect.value    = def.thumbnailMode || 'proxy';
     if (streamSourceSelect) streamSourceSelect.value = def.streamSource || 'companion';
     searchRegionSelect.value    = def.searchRegion   || 'JP';

@@ -238,6 +238,10 @@ function renderChapters(meta) {
 
 function renderVideoInfo(meta, videoId) {
   currentVideoMeta = meta;
+  // v2.50 チャンネル判明後に速度・音量のチャンネル別記憶を適用
+  if (typeof window.__abeApplyPlaybackMemory === 'function') {
+    try { window.__abeApplyPlaybackMemory(); } catch (_) {}
+  }
   document.title = `${meta.title || '動画'} - ${window.__SITE_NAME__ || 'abehiroshi-cheap'}`;
 
   document.getElementById('infoSkeleton').hidden = true;

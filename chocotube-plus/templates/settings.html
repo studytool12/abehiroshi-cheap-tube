@@ -127,6 +127,42 @@
           </div>
         </div>
 
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">再生速度を動画・チャンネルごとに覚える</div>
+            <div class="settings-row-desc">速度を変えた動画と、そのチャンネルの次の動画に同じ速度を自動で適用します（この端末だけに保存。既定はオフ）</div>
+          </div>
+          <label class="settings-toggle">
+            <input type="checkbox" id="channelSpeedMemoryToggle" />
+            <span class="settings-toggle-track"><span class="settings-toggle-thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">音量・ミュートを動画・チャンネルごとに覚える</div>
+            <div class="settings-row-desc">音量とミュート状態を動画・チャンネルごとに覚えて次回に復元します。ミュート解除で元の音量に戻ります（この端末だけに保存。既定はオフ）</div>
+          </div>
+          <label class="settings-toggle">
+            <input type="checkbox" id="channelVolumeMemoryToggle" />
+            <span class="settings-toggle-track"><span class="settings-toggle-thumb"></span></span>
+          </label>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
+            <div class="settings-row-label">ダブルタップのシーク秒数</div>
+            <div class="settings-row-desc">動画の左側・右側をダブルタップ（ダブルクリック）したときに進む／戻る秒数。中央は今まで通り全画面です</div>
+          </div>
+          <select class="settings-select" id="doubleTapSeekSelect" aria-label="ダブルタップのシーク秒数">
+            <option value="5">5秒</option>
+            <option value="10" selected>10秒</option>
+            <option value="15">15秒</option>
+            <option value="30">30秒</option>
+          </select>
+        </div>
+
         <div class="settings-row">
           <div class="settings-row-info">
             <div class="settings-row-label">自動再生</div>

@@ -114,6 +114,7 @@ async function initPlaylistPanel(playlistId, globalIndex) {
     }
 
     document.getElementById('videoPlayer').addEventListener('ended', () => {
+      if (window.__abeSleepEndArmed) return; // v2.50 スリープ「動画終了時」
       if (!getSettings().autoplayNext) return;
       const p = _plPrefs();
       const n = plNextIndex(total, activeIndex, p.shuffle, p.repeat);

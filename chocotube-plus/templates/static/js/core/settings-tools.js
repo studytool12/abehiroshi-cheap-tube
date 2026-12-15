@@ -36,6 +36,7 @@ const ABE_STORAGE_CATEGORIES = [
     'abe_search_view_prefs_v1']],
   ['メモ', ['abe_video_notes_v1', 'abe_channel_notes_v1']],
   ['設定・表示', ['chocotube_settings', 'ui-theme', 'choco_wallpaper', 'abe_blocker_v1',
+    'abe_speed_memory_v1', 'abe_volume_memory_v1',
     'abe_settings_change_log_v1', 'chocotube_sidebar_narrow', 'chocotube_caption_on',
     'chocotube_caption_lang', 'choco_pb_settings_open']],
   ['同期・再生の記録', ['abe_lib_tombstones_v1', 'abe_lib_sync_base', 'abe_lib_sync_at',

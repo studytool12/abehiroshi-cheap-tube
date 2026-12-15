@@ -1126,6 +1126,10 @@ function getSettings() {
        並び順はホームの上下ボタンで変え、ここに覚える */
     homeShelves: { recentFresh: false, watchLater: false, savedSearches: false },
     homeShelfOrder: ['recentFresh', 'watchLater', 'savedSearches'],
+    /* v2.50 再生速度・音量の動画別／チャンネル別記憶（既定OFF）／
+       ダブルタップ左右シークの秒数（既定10秒） */
+    channelSpeedMemory: false, channelVolumeMemory: false,
+    doubleTapSeekSec: 10,
     /* プライバシー: シークレットモード / タイトル偽装（v1.5追加） */
     secretMode: false,
     titleDisguise: 'off',

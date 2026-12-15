@@ -1,11 +1,13 @@
 // ── Mobile gestures (v1.34) ──
 // 視聴ページのモバイルジェスチャー（タッチ端末だけ）。
 // ・左右スワイプ：±10秒シーク（1回のスワイプで10秒）
+// ・左右ダブルタップ：設定秒数（5/10/15/30、既定10）シーク（v2.50）
 // ・右側（幅の右40%）の上下スワイプ：音量 ±10%（上＝上げる、下＝下げる）
 // タップ・ボタン操作・それ以外の場所の上下スワイプ（ページスクロール）は邪魔しない。
 // 動画（video要素）と埋め込み（iframe）の両方に対応する。
 
-let _gesture = null; // { startX, startY, mode: null | 'seek' | 'volume', lastX, lastY }
+let _gesture = null;
+let _lastTap = null; // {at, side} ダブルタップ判定（v2.50） // { startX, startY, mode: null | 'seek' | 'volume', lastX, lastY }
 
 const _GESTURE_LOCK_PX = 12;   // 方向を決める移動量（ここを超えたらスクロールを止める）
 const _GESTURE_FIRE_PX = 40;   // 動作を発火させる合計の移動量
@@ -73,9 +75,27 @@ function _gestureEnd(e) {
   const mode = _gesture.mode;
   _gesture = null;
   if (mode === 'seek' && Math.abs(dx) >= _GESTURE_FIRE_PX) {
+    _lastTap = null;
     _gestureSeek(dx > 0 ? _GESTURE_SEEK_SEC : -_GESTURE_SEEK_SEC);
   } else if (mode === 'volume' && Math.abs(dy) >= _GESTURE_FIRE_PX) {
+    _lastTap = null;
     _gestureVolume(dy < 0 ? _GESTURE_VOL_STEP : -_GESTURE_VOL_STEP);
+  } else if (!mode && Math.abs(dx) < _GESTURE_LOCK_PX && Math.abs(dy) < _GESTURE_LOCK_PX) {
+    // v2.50 ダブルタップ: 350ms以内に同じ側（左1/3・右1/3）を2回
+    const wrap = document.getElementById('playerWrap');
+    const rect = wrap ? wrap.getBoundingClientRect() : null;
+    const side = (rect && typeof abeDoubleTapSide === 'function')
+      ? abeDoubleTapSide(touch.clientX - rect.left, rect.width) : null;
+    const now = Date.now();
+    if (side && _lastTap && _lastTap.side === side && now - _lastTap.at <= 350) {
+      _lastTap = null;
+      const sec = (typeof abeDoubleTapSeekSeconds === 'function'
+          && typeof getSettings === 'function')
+        ? abeDoubleTapSeekSeconds(getSettings().doubleTapSeekSec) : 10;
+      _gestureSeek(side === 'left' ? -sec : sec);
+    } else {
+      _lastTap = side ? { at: now, side } : null;
+    }
   }
 }
 
@@ -86,7 +106,7 @@ function _gestureSeek(sec) {
   player.currentTime = Math.max(0, Math.min(player.duration, player.currentTime + sec));
   const audio = document.getElementById('hqAudio');
   if (typeof hqActive !== 'undefined' && hqActive && audio) audio.currentTime = player.currentTime;
-  _gestureToast(sec > 0 ? '＋10秒' : '−10秒');
+  _gestureToast((sec > 0 ? '＋' : '−') + Math.abs(sec) + '秒');
 }
 
 // ── 音量 ±10% ──

@@ -631,6 +631,91 @@ function initCustomControls() {
     return (hqActive && document.getElementById('hqAudio')) || player;
   }
 
+  // ── v2.50 再生速度・音量の動画別／チャンネル別記憶（設定ON時のみ、既定OFF） ──
+  // シークレットモード中は読みも書きもしない。初期適用・記憶からの
+  // 復元では記録し直さない（_memApplying / _memInitDone で区別）。
+  const SPEED_MEMORY_KEY = 'abe_speed_memory_v1';
+  const VOLUME_MEMORY_KEY = 'abe_volume_memory_v1';
+  let _memApplying = false;
+  let _memInitDone = false;
+  let _memUserSpeed = false;
+  let _memUserVolume = false;
+  function _memEnabled(kind) {
+    try {
+      if (typeof isSecretMode === 'function' && isSecretMode()) return false;
+      const s = getSettings();
+      return kind === 'speed' ? s.channelSpeedMemory === true
+                              : s.channelVolumeMemory === true;
+    } catch (_) { return false; }
+  }
+  function _memChannelId() {
+    try {
+      return (typeof currentVideoMeta !== 'undefined' && currentVideoMeta)
+        ? (currentVideoMeta.authorId || '') : '';
+    } catch (_) { return ''; }
+  }
+  function _memRead(key) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null'); }
+    catch (_) { return null; }
+  }
+  function _memWrite(key, store) {
+    try { localStorage.setItem(key, JSON.stringify(store)); } catch (_) {}
+  }
+  function rememberSpeedMemory(speed) {
+    if (!_memInitDone || _memApplying || !_memEnabled('speed')) return;
+    if (typeof abeSpeedMemorySet !== 'function') return;
+    _memWrite(SPEED_MEMORY_KEY, abeSpeedMemorySet(
+      _memRead(SPEED_MEMORY_KEY), videoId, _memChannelId(), speed, Date.now()));
+  }
+  function rememberVolumeMemory() {
+    if (!_memInitDone || _memApplying || !_memEnabled('volume')) return;
+    if (typeof abeVolumeMemorySet !== 'function') return;
+    _memWrite(VOLUME_MEMORY_KEY, abeVolumeMemorySet(
+      _memRead(VOLUME_MEMORY_KEY), videoId, _memChannelId(),
+      { vol: volState.vol, muted: volState.muted }, Date.now()));
+  }
+  function applyPlaybackMemory() {
+    // 動画情報が取れた時点（チャンネル判明）でも呼ばれる。ユーザーが
+    // すでに手で変えた項目は上書きせず、チャンネル分も含めて記録する。
+    if (typeof abeSpeedMemoryGet === 'function' && _memEnabled('speed')) {
+      if (_memUserSpeed) {
+        rememberSpeedMemory(currentSpeed);
+      } else {
+        const savedSpeed = abeSpeedMemoryGet(
+          _memRead(SPEED_MEMORY_KEY), videoId, _memChannelId());
+        if (savedSpeed !== null) {
+          _memApplying = true;
+          try { setSpeed(savedSpeed); } finally { _memApplying = false; }
+        }
+      }
+    }
+    if (typeof abeVolumeMemoryGet === 'function' && _memEnabled('volume')) {
+      if (_memUserVolume) {
+        rememberVolumeMemory();
+      } else {
+        const savedVol = abeVolumeMemoryGet(
+          _memRead(VOLUME_MEMORY_KEY), videoId, _memChannelId());
+        if (savedVol) {
+          const plan = (typeof abeMuteRestorePlan === 'function')
+            ? abeMuteRestorePlan(savedVol, (getSettings().defaultVolume ?? 100) / 100)
+            : { vol: savedVol.vol, muted: savedVol.muted };
+          _memApplying = true;
+          try {
+            const ae = audioEl();
+            ae.volume = plan.vol;
+            ae.muted = plan.muted;
+            player.volume = plan.vol;
+            player.muted = plan.muted;
+            volState.vol = plan.vol;
+            volState.muted = plan.muted;
+            updateVolUI();
+          } finally { _memApplying = false; }
+        }
+      }
+    }
+  }
+  window.__abeApplyPlaybackMemory = applyPlaybackMemory;
+
   // ── Show / hide controls ──
   let hideTimer;
   let playerHovered = false;
@@ -724,7 +809,16 @@ function initCustomControls() {
     if (e.target === player) vcPlay.click();
   });
   player.addEventListener('dblclick', (e) => {
-    if (e.target === player) vcFs.click();
+    if (e.target !== player) return;
+    // v2.50 ダブルタップ／ダブルクリック: 左1/3=戻る、右1/3=進む、
+    // 中央は従来通り全画面。秒数は設定（5/10/15/30、既定10）。
+    const rect = player.getBoundingClientRect();
+    const side = (typeof abeDoubleTapSide === 'function')
+      ? abeDoubleTapSide(e.clientX - rect.left, rect.width) : null;
+    if (!side) { vcFs.click(); return; }
+    const sec = (typeof abeDoubleTapSeekSeconds === 'function')
+      ? abeDoubleTapSeekSeconds(getSettings().doubleTapSeekSec) : 10;
+    doSkip(side === 'left' ? -sec : sec);
   });
 
   // ── Skip ──
@@ -753,10 +847,24 @@ function initCustomControls() {
   }
   vcMute.addEventListener('click', () => {
     const ae = audioEl();
-    ae.muted = !ae.muted;
+    const nextMuted = !ae.muted;
+    if (!nextMuted && ae.volume === 0) {
+      // v2.50 ミュート解除で無音のままにならないよう、覚えている音量
+      // （無ければデフォルト音量）へ戻す。
+      const plan = (typeof abeMuteRestorePlan === 'function')
+        ? abeMuteRestorePlan({ vol: volState.vol, muted: true },
+            (getSettings().defaultVolume ?? 100) / 100)
+        : { vol: volState.vol > 0 ? volState.vol : 1 };
+      ae.volume = plan.vol;
+      if (!hqActive) player.volume = plan.vol;
+      volState.vol = plan.vol;
+    }
+    ae.muted = nextMuted;
     if (!hqActive) player.muted = ae.muted;
     volState.muted = ae.muted;
     updateVolUI();
+    _memUserVolume = true;
+    rememberVolumeMemory();
   });
   vcVol.addEventListener('input', () => {
     const val = parseFloat(vcVol.value);
@@ -764,10 +872,13 @@ function initCustomControls() {
     ae.volume = val;
     ae.muted = val === 0;
     if (!hqActive) { player.volume = val; player.muted = val === 0; }
-    volState.vol = val;
+    // v2.50 音量0（ミュート）でも直前の音量を覚えておき、解除で戻す
+    if (val > 0) volState.vol = val;
     volState.muted = val === 0;
     setSliderfill(vcVol);
     updateVolUI();
+    _memUserVolume = true;
+    rememberVolumeMemory();
   });
   player.addEventListener('volumechange', () => { if (!hqActive) updateVolUI(); });
 
@@ -827,9 +938,12 @@ function initCustomControls() {
     setSliderfill(vcSeek);
     const pct = vcSeek.value / 1000;
     if (player.duration) renderTime(pct * player.duration);
+    showSeekTip(pct); // v2.50 ドラッグ中もプレビューを出す
   });
   vcSeek.addEventListener('change', () => {
     isSeeking = false;
+    const _tip = document.getElementById('vcSeekTip');
+    if (_tip) _tip.hidden = true;
     const pct = vcSeek.value / 1000;
     if (player.duration) {
       player.currentTime = pct * player.duration;
@@ -841,14 +955,22 @@ function initCustomControls() {
   // ── v2.33 シークバーのホバー目安（時刻＋％） ──
   const vcSeekTip = document.getElementById('vcSeekTip');
   const vcProgressWrap = document.getElementById('vctrlsProgressWrap');
+  function showSeekTip(pct) {
+    if (!vcSeekTip) return;
+    // v2.50 時刻＋残り時間＋チャプター名（チャプターは取得済みの分だけ）
+    vcSeekTip.textContent = (typeof abeSeekPreviewText === 'function')
+      ? abeSeekPreviewText(pct, player.duration,
+          (typeof _chapters !== 'undefined' ? _chapters : []))
+      : seekHoverText(pct, player.duration);
+    vcSeekTip.style.left = (Math.min(96, Math.max(4, pct * 100))) + '%';
+    vcSeekTip.hidden = false;
+  }
   if (vcSeekTip && vcProgressWrap) {
     const moveTip = (e) => {
       const rect = vcSeek.getBoundingClientRect();
       if (!rect.width) return;
       const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
-      vcSeekTip.textContent = seekHoverText(pct, player.duration);
-      vcSeekTip.style.left = (Math.min(96, Math.max(4, pct * 100))) + '%';
-      vcSeekTip.hidden = false;
+      showSeekTip(pct);
     };
     vcProgressWrap.addEventListener('pointermove', moveTip);
     vcProgressWrap.addEventListener('pointerdown', moveTip);
@@ -906,6 +1028,10 @@ function initCustomControls() {
     if (!keepOpen) vcSpeedWrap.classList.remove('dd-open');
     // v1.4: 最後に使った速度を覚えておき、次に開く動画にも適用する
     try { localStorage.setItem('choco_last_speed', String(currentSpeed)); } catch (_) {}
+    if (_memInitDone && !_memApplying) {
+      _memUserSpeed = true;
+      rememberSpeedMemory(currentSpeed);
+    }
   }
   vcSpeedPanel.querySelectorAll('.vctrls-dd-opt').forEach(btn => {
     btn.addEventListener('click', (e) => { e.stopPropagation(); setSpeed(btn.dataset.speed); });
@@ -1150,6 +1276,10 @@ function initCustomControls() {
     setSliderfill(vcVol);
     updateVolUI();
   }
+  // v2.50 初期適用が終わってから記憶を有効化し、動画別の記録を適用
+  // （チャンネル別は動画情報取得後に __abeApplyPlaybackMemory で適用）
+  _memInitDone = true;
+  applyPlaybackMemory();
 
   // ── Fullscreen ──
   // v1.41: 全画面ボタンが効くようにする。
@@ -1736,6 +1866,7 @@ async function initWatch(videoId) {
     if (!listParam) {
       const _player = document.getElementById('videoPlayer');
       _player.addEventListener('ended', () => {
+        if (window.__abeSleepEndArmed) return; // v2.50 スリープ「動画終了時」
         const _currentSettings = getSettings();
         if (_player.loop) return;
         // v2.25: 明示的に積んだ再生キューが最優先（自動再生OFFでも進む）
