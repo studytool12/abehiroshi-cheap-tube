@@ -507,6 +507,82 @@ function fmtTime(s) {
   return `${m}:${String(sec).padStart(2, '0')}`;
 }
 
+/* v2.33 時間表示・細かい速度・シーク目安・画面保存の純粋関数 */
+const TIME_DISPLAY_MODES = ['elapsed', 'remaining', 'finish'];
+function normalizeTimeDisplayMode(m) {
+  return TIME_DISPLAY_MODES.includes(m) ? m : 'elapsed';
+}
+function nextTimeDisplayMode(m) {
+  const i = TIME_DISPLAY_MODES.indexOf(normalizeTimeDisplayMode(m));
+  return TIME_DISPLAY_MODES[(i + 1) % TIME_DISPLAY_MODES.length];
+}
+function _safeSpeed(s) {
+  const v = parseFloat(s);
+  return Number.isFinite(v) && v > 0 ? v : 1;
+}
+function remainingSeconds(cur, dur, speed) {
+  const d = parseFloat(dur), c = parseFloat(cur);
+  if (!Number.isFinite(d) || d <= 0) return 0;
+  const left = Math.max(0, d - (Number.isFinite(c) ? c : 0));
+  return left / _safeSpeed(speed);
+}
+function finishClockText(cur, dur, speed, nowMs) {
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  const end = new Date(now + remainingSeconds(cur, dur, speed) * 1000);
+  const hh = String(end.getHours()).padStart(2, '0');
+  const mm = String(end.getMinutes()).padStart(2, '0');
+  const sameDay = end.toDateString() === new Date(now).toDateString();
+  return (sameDay ? '' : '明日 ') + hh + ':' + mm;
+}
+function formatTimeDisplay(mode, cur, dur, speed, nowMs, paused) {
+  const m = normalizeTimeDisplayMode(mode);
+  if (m === 'remaining') {
+    return '-' + fmtTime(Math.ceil(remainingSeconds(cur, dur, speed)))
+      + ' / ' + fmtTime(dur);
+  }
+  if (m === 'finish') {
+    return fmtTime(cur) + ' · 終了 ' + finishClockText(cur, dur, speed, nowMs)
+      + (paused ? '（停止中）' : '');
+  }
+  return fmtTime(cur) + ' / ' + fmtTime(dur);
+}
+function timeDisplayTitle(mode) {
+  return {
+    elapsed: '経過時間／全体（押すと残り時間）',
+    remaining: '残り時間（再生速度込み。押すと終了時刻）',
+    finish: '終了予定時刻（再生速度込み。押すと経過時間）',
+  }[normalizeTimeDisplayMode(mode)];
+}
+function clampFineSpeed(v) {
+  const n = parseFloat(v);
+  if (!Number.isFinite(n)) return 1;
+  return Math.min(3, Math.max(0.25, Math.round(n * 20) / 20));
+}
+function formatSpeed(v) {
+  const n = clampFineSpeed(v);
+  return (Math.round(n * 100) / 100).toString().replace(/0$/, '').replace(/\.$/, '') + 'x';
+}
+function nearestSpeedStep(speeds, current, dir) {
+  const cur = parseFloat(current);
+  if (!Array.isArray(speeds) || !speeds.length || !Number.isFinite(cur)) return null;
+  if (dir > 0) {
+    const hit = speeds.find(s => s > cur + 1e-9);
+    return hit === undefined ? null : hit;
+  }
+  const below = speeds.filter(s => s < cur - 1e-9);
+  return below.length ? below[below.length - 1] : null;
+}
+function seekHoverText(pct, dur) {
+  const p = Math.min(1, Math.max(0, parseFloat(pct) || 0));
+  const d = parseFloat(dur);
+  if (!Number.isFinite(d) || d <= 0) return Math.round(p * 100) + '%';
+  return fmtTime(p * d) + ' · ' + Math.round(p * 100) + '%';
+}
+function screenshotFileName(videoId, cur) {
+  const id = /^[A-Za-z0-9_-]{6,20}$/.test(videoId || '') ? videoId : 'video';
+  return id + '-' + fmtTime(cur).replace(/:/g, '-') + '.png';
+}
+
 function setSliderfill(el) {
   const pct = ((parseFloat(el.value) - parseFloat(el.min)) / (parseFloat(el.max) - parseFloat(el.min)) * 100).toFixed(2) + '%';
   el.style.setProperty('--pct', pct);
@@ -702,6 +778,28 @@ function initCustomControls() {
     updateVolUI();
   });
 
+  // ── v2.33 時間表示（経過→残り→終了時刻、押して切替・端末記憶） ──
+  let timeDisplayMode = 'elapsed';
+  try { timeDisplayMode = normalizeTimeDisplayMode(localStorage.getItem('abe_time_display_mode')); } catch (_) {}
+  function renderTime(curOverride) {
+    const cur = curOverride === undefined ? player.currentTime : curOverride;
+    vcTime.textContent = formatTimeDisplay(
+      timeDisplayMode, cur, player.duration, player.playbackRate, Date.now(), player.paused);
+    vcTime.title = timeDisplayTitle(timeDisplayMode);
+  }
+  if (vcTime) {
+    vcTime.addEventListener('click', (e) => {
+      e.stopPropagation();
+      timeDisplayMode = nextTimeDisplayMode(timeDisplayMode);
+      try { localStorage.setItem('abe_time_display_mode', timeDisplayMode); } catch (_) {}
+      renderTime();
+      showCtrls();
+    });
+  }
+  player.addEventListener('pause', () => renderTime());
+  player.addEventListener('play', () => renderTime());
+  player.addEventListener('ratechange', () => renderTime());
+
   // ── Seek ──
   let isSeeking = false;
   function updateSeek() {
@@ -709,7 +807,7 @@ function initCustomControls() {
     const pct = player.currentTime / player.duration;
     vcSeek.value = Math.round(pct * 1000);
     setSliderfill(vcSeek);
-    vcTime.textContent = `${fmtTime(player.currentTime)} / ${fmtTime(player.duration)}`;
+    renderTime();
     if (vcBuf && player.buffered.length) {
       const bufEnd = player.buffered.end(player.buffered.length - 1);
       vcBuf.style.width = ((bufEnd / player.duration) * 100).toFixed(2) + '%';
@@ -727,7 +825,7 @@ function initCustomControls() {
   vcSeek.addEventListener('input', () => {
     setSliderfill(vcSeek);
     const pct = vcSeek.value / 1000;
-    if (player.duration) vcTime.textContent = `${fmtTime(pct * player.duration)} / ${fmtTime(player.duration)}`;
+    if (player.duration) renderTime(pct * player.duration);
   });
   vcSeek.addEventListener('change', () => {
     isSeeking = false;
@@ -738,6 +836,23 @@ function initCustomControls() {
       if (hqActive && audio) audio.currentTime = player.currentTime;
     }
   });
+
+  // ── v2.33 シークバーのホバー目安（時刻＋％） ──
+  const vcSeekTip = document.getElementById('vcSeekTip');
+  const vcProgressWrap = document.getElementById('vctrlsProgressWrap');
+  if (vcSeekTip && vcProgressWrap) {
+    const moveTip = (e) => {
+      const rect = vcSeek.getBoundingClientRect();
+      if (!rect.width) return;
+      const pct = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+      vcSeekTip.textContent = seekHoverText(pct, player.duration);
+      vcSeekTip.style.left = (Math.min(96, Math.max(4, pct * 100))) + '%';
+      vcSeekTip.hidden = false;
+    };
+    vcProgressWrap.addEventListener('pointermove', moveTip);
+    vcProgressWrap.addEventListener('pointerdown', moveTip);
+    vcProgressWrap.addEventListener('pointerleave', () => { vcSeekTip.hidden = true; });
+  }
 
   // ── Generic dropdown helper ──
   function initDropdown(wrap) {
@@ -764,7 +879,7 @@ function initCustomControls() {
 
   // ── Speed ──
   let currentSpeed = 1;
-  function setSpeed(s) {
+  function setSpeed(s, keepOpen) {
     const v = parseFloat(s);
     // 壊れた保存値（"999" 等）で再生速度が暴走しないよう範囲を絞る。
     if (!Number.isFinite(v) || v < 0.25 || v > 4) return;
@@ -779,17 +894,30 @@ function initCustomControls() {
       audio.defaultPlaybackRate = currentSpeed;
       if (hqActive) audio.playbackRate = currentSpeed;
     }
-    vcSpeedBtn.textContent = currentSpeed === 1 ? '1x' : currentSpeed + 'x';
+    vcSpeedBtn.textContent = formatSpeed(currentSpeed);
+    const fine = document.getElementById('vcSpeedFine');
+    const fineVal = document.getElementById('vcSpeedFineVal');
+    if (fine && document.activeElement !== fine) fine.value = clampFineSpeed(currentSpeed);
+    if (fineVal) fineVal.textContent = formatSpeed(currentSpeed);
     vcSpeedPanel.querySelectorAll('.vctrls-dd-opt').forEach(b => {
       b.classList.toggle('active', parseFloat(b.dataset.speed) === currentSpeed);
     });
-    vcSpeedWrap.classList.remove('dd-open');
+    if (!keepOpen) vcSpeedWrap.classList.remove('dd-open');
     // v1.4: 最後に使った速度を覚えておき、次に開く動画にも適用する
     try { localStorage.setItem('choco_last_speed', String(currentSpeed)); } catch (_) {}
   }
   vcSpeedPanel.querySelectorAll('.vctrls-dd-opt').forEach(btn => {
     btn.addEventListener('click', (e) => { e.stopPropagation(); setSpeed(btn.dataset.speed); });
   });
+  // v2.33 細かい速度スライダー（0.05刻み、開いたまま調整できる）
+  const vcSpeedFine = document.getElementById('vcSpeedFine');
+  if (vcSpeedFine) {
+    vcSpeedFine.addEventListener('input', (e) => {
+      e.stopPropagation();
+      setSpeed(clampFineSpeed(vcSpeedFine.value), true);
+    });
+    vcSpeedFine.addEventListener('click', (e) => e.stopPropagation());
+  }
 
   // Apply settings: default speed + loop + volume
   // 優先順位: 自由度設定 abe_pref_speed（明示的な既定値）→
@@ -1088,6 +1216,49 @@ function initCustomControls() {
     }
   }
 
+  // ── v2.33 画面保存（配信元が許す場合のみ。不可なら理由を表示） ──
+  function showShotMsg(text) {
+    let el = document.getElementById('vcShotMsg');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'vcShotMsg';
+      el.className = 'vc-shot-msg';
+      playerWrap.appendChild(el);
+    }
+    el.textContent = text;
+    el.hidden = false;
+    clearTimeout(showShotMsg._t);
+    showShotMsg._t = setTimeout(() => { el.hidden = true; }, 3500);
+  }
+  function captureScreenshot() {
+    if (!player.videoWidth || !player.videoHeight) {
+      showShotMsg('まだ映像が読み込まれていないため保存できません');
+      return;
+    }
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = player.videoWidth;
+      canvas.height = player.videoHeight;
+      canvas.getContext('2d').drawImage(player, 0, 0);
+      canvas.toBlob((blob) => {
+        if (!blob) { showShotMsg('画面を保存できませんでした'); return; }
+        const vid = (() => { try { return new URLSearchParams(location.search).get('v') || ''; } catch (_) { return ''; } })();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = screenshotFileName(vid, player.currentTime);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        showShotMsg('画面を保存しました');
+      }, 'image/png');
+    } catch (_) {
+      showShotMsg('この配信元ではブラウザの制限で画面保存できません');
+    }
+  }
+  const vcShotBtn = document.getElementById('vcShot');
+  if (vcShotBtn) vcShotBtn.addEventListener('click', (e) => { e.stopPropagation(); captureScreenshot(); });
+
   // ── Shortcut help modal ──
   function showKbModal() {
     if (kbBackdrop) kbBackdrop.removeAttribute('hidden');
@@ -1149,6 +1320,7 @@ function initCustomControls() {
           { keys: 'F', label: 'フルスクリーン',           stream: true,  fn: () => vcFs.click() },
           { keys: 'T', label: 'シアターモード',           stream: false, fn: () => toggleTheater() },
           { keys: 'P', label: 'ピクチャーインピクチャー', stream: true,  fn: () => togglePiP() },
+          { keys: 'S', label: '画面を保存（PNG）',        stream: true,  fn: () => captureScreenshot() },
         ],
       },
       {
@@ -1157,10 +1329,10 @@ function initCustomControls() {
           { keys: ',', label: '1フレーム戻る',   stream: true,  fn: () => { player.pause(); player.currentTime = Math.max(0, player.currentTime - FPS); } },
           { keys: '.', label: '1フレーム進む',   stream: true,  fn: () => { player.pause(); player.currentTime = Math.min(player.duration || 0, player.currentTime + FPS); } },
           { keys: '<', label: '再生速度を下げる', stream: false, fn: () => {
-            const i2 = SPEEDS.indexOf(currentSpeed); if (i2 > 0) setSpeed(SPEEDS[i2 - 1]);
+            const n2 = nearestSpeedStep(SPEEDS, currentSpeed, -1); if (n2 !== null) setSpeed(n2);
           }},
           { keys: '>', label: '再生速度を上げる', stream: false, fn: () => {
-            const i2 = SPEEDS.indexOf(currentSpeed); if (i2 < SPEEDS.length - 1) setSpeed(SPEEDS[i2 + 1]);
+            const n2 = nearestSpeedStep(SPEEDS, currentSpeed, 1); if (n2 !== null) setSpeed(n2);
           }},
         ],
       },
@@ -1287,6 +1459,10 @@ function initCustomControls() {
       case 'p': case 'P':
         togglePiP();
         break;
+      case 's': case 'S':
+        captureScreenshot();
+        showCtrls();
+        break;
       case ',':
         e.preventDefault();
         player.pause();
@@ -1299,11 +1475,11 @@ function initCustomControls() {
         break;
       case '<':
         e.preventDefault();
-        { const idx = SPEEDS.indexOf(currentSpeed); if (idx > 0) setSpeed(SPEEDS[idx - 1]); }
+        { const n = nearestSpeedStep(SPEEDS, currentSpeed, -1); if (n !== null) setSpeed(n); }
         break;
       case '>':
         e.preventDefault();
-        { const idx = SPEEDS.indexOf(currentSpeed); if (idx < SPEEDS.length - 1) setSpeed(SPEEDS[idx + 1]); }
+        { const n = nearestSpeedStep(SPEEDS, currentSpeed, 1); if (n !== null) setSpeed(n); }
         break;
       case '?':
         e.preventDefault();

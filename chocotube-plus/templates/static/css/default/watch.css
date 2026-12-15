@@ -448,6 +448,10 @@ body.page-watch .vctrls-vol-slider::-moz-range-thumb {
 
 /* ── Time ── */
 body.page-watch .vctrls-time {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
   color: rgba(255,255,255,0.85);
   font-size: 0.8rem;
   white-space: nowrap;
@@ -3708,3 +3712,50 @@ body.page-watch .comment-search-input {
 body.page-watch .comment-search-input:focus { border-color: var(--accent); }
 body.page-watch .comment-search-count { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 body.page-watch .comment-search-empty { color: var(--muted); font-size: 0.85rem; padding: 0.5rem 0; }
+
+/* v2.33 シーク目安・細かい速度・画面保存メッセージ */
+body.page-watch .vctrls-progress-wrap { position: relative; }
+body.page-watch .vctrls-seek-tip {
+  position: absolute;
+  bottom: 100%;
+  transform: translateX(-50%);
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(0,0,0,0.82);
+  color: #fff;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+body.page-watch .vctrls-speed-fine {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.6rem 0.35rem;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+body.page-watch .vctrls-speed-fine input[type="range"] { width: 110px; }
+body.page-watch .vctrls-speed-fine span {
+  min-width: 3.2em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+body.page-watch .vc-shot-msg {
+  position: absolute;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(0,0,0,0.82);
+  color: #fff;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
+}
