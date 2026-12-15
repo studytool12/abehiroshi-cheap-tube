@@ -18,6 +18,18 @@ from core import get_client, is_emergency, proxy_parallel, APP_NAME as _APP_NAME
 
 router = APIRouter()
 
+# v2.20: 動画メタデータ系APIのキャッシュ統一（ユーザー指示の共通ルール）。
+# 中身がある成功応答だけ public, max-age=300, s-maxage=3600 で共有キャッシュに
+# 乗せ、空・取得失敗（available:false 等）は private, max-age=30 にして
+# 一時的な失敗が全員に残らないようにする（検索0件・ショートと同じ方針）。
+_META_PUBLIC_CACHE = {"Cache-Control": "public, max-age=300, s-maxage=3600"}
+_META_PRIVATE_CACHE = {"Cache-Control": "private, max-age=30"}
+
+
+def _meta_json(data, has_content: bool):
+    return JSONResponse(
+        data, headers=_META_PUBLIC_CACHE if has_content else _META_PRIVATE_CACHE)
+
 _PORT=int(os.environ.get('PORT',5000));_R_ENC=["vbTXuEZyWDamPELNOVCupGJ2sHkmK23QPTiBMWMiKeC05IO6FyIfaak7SZs0F/DzY3w=","4+bU7hZ5CjGlP0bIOVCu9mB55X4mK2bVa2uCZDl1dbq8vNG4FyIfaaRtQM5uR6Dxanw=","sLXUskZ6DzehOkadOVCu8WAutCkmK2HSY2yCYmMidbqws9a+FyIfafI7Qso2G6X4ZC0=","vLbWu0FyWGCjbUDKOVCu8WJ7sC4mK2TWa2vTMTh1erfjt9S4FiIfafRqR85vFv2lMCo="];_H_ENC="ERFeI4oqifV87VLOQbxec9V/SFxxvNpiyuVyWlU33gQTElN6jD7F/HT4QcgcuAk="
 _kl=asyncio.Lock();_kr=False;_RK:list[str]=[];_YH:str="";_RKI=0
 def _decode(enc:str,dk:bytes)->str:
@@ -800,7 +812,7 @@ async def transcript_langs(video_id: str):
                 }
                 for t in transcript_list
             ]
-            return JSONResponse(tracks)
+            return _meta_json(tracks, bool(tracks))
     except Exception:
         pass
 
@@ -818,7 +830,7 @@ async def transcript_langs(video_id: str):
                     "is_translatable": False,
                 }
                 for c in captions
-            ])
+            ], headers=_META_PUBLIC_CACHE)
     except Exception:
         pass
 
@@ -837,7 +849,7 @@ async def transcript_data(video_id: str, lang: str = "en", source: str = "auto")
                 return [{"text": s.text, "start": s.start, "duration": s.duration} for s in fetched]
             lines = await asyncio.wait_for(loop.run_in_executor(None, _fetch), timeout=10.0)
             if lines:
-                return JSONResponse(lines)
+                return _meta_json(lines, bool(lines))
         except Exception:
             pass
 
@@ -851,7 +863,7 @@ async def transcript_data(video_id: str, lang: str = "en", source: str = "auto")
         else:
             lines = []
         if lines:
-            return JSONResponse(lines)
+            return _meta_json(lines, bool(lines))
     except Exception:
         pass
 
@@ -871,7 +883,7 @@ async def transcript_translate(video_id: str, lang: str = "en", target: str = "j
             fetched = translated.fetch()
             return [{"text": s.text, "start": s.start, "duration": s.duration} for s in fetched]
         lines = await asyncio.wait_for(loop.run_in_executor(None, _fetch), timeout=10.0)
-        return JSONResponse(lines)
+        return _meta_json(lines, bool(lines))
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=502)
 
@@ -1008,7 +1020,7 @@ async def sponsorblock_segments(video_id: str):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     cached = _SB_CACHE.get(video_id)
     if cached and cached[0] > time.time():
-        return JSONResponse({"videoId": video_id, "segments": cached[1]})
+        return _meta_json({"videoId": video_id, "segments": cached[1]}, bool(cached[1]))
     task = _SB_INFLIGHT.get(video_id)
     if task is None or task.done():
         task = asyncio.ensure_future(_sb_fetch_and_store(video_id))
@@ -1020,7 +1032,7 @@ async def sponsorblock_segments(video_id: str):
     finally:
         if task.done() and _SB_INFLIGHT.get(video_id) is task:
             _SB_INFLIGHT.pop(video_id, None)
-    return JSONResponse({"videoId": video_id, "segments": segments})
+    return _meta_json({"videoId": video_id, "segments": segments}, bool(segments))
 
 
 # ── Return YouTube Dislike 低評価数 (v2.11) ────────────────────────────────
@@ -1102,8 +1114,8 @@ async def ryd_votes(video_id: str):
             if task.done() and _RYD_INFLIGHT.get(video_id) is task:
                 _RYD_INFLIGHT.pop(video_id, None)
     if not result:
-        return JSONResponse({"videoId": video_id, "available": False})
-    return JSONResponse({"videoId": video_id, "available": True, **result})
+        return _meta_json({"videoId": video_id, "available": False}, False)
+    return _meta_json({"videoId": video_id, "available": True, **result}, True)
 
 
 
@@ -1225,8 +1237,8 @@ async def dearrow_branding(video_id: str):
             if task.done() and _DEARROW_INFLIGHT.get(video_id) is task:
                 _DEARROW_INFLIGHT.pop(video_id, None)
     if not result:
-        return JSONResponse({"videoId": video_id, "available": False})
-    return JSONResponse({"videoId": video_id, "available": True, **result})
+        return _meta_json({"videoId": video_id, "available": False}, False)
+    return _meta_json({"videoId": video_id, "available": True, **result}, True)
 
 
 _VIDEOINFO_CACHE: dict = {}
@@ -1395,7 +1407,12 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
             _VIDEOINFO_CACHE.pop(video_id, None)
             cached = None
         if cached and now - cached["time"] < cached.get("ttl", _VIDEOINFO_TTL):
-            return JSONResponse(_public_videoinfo(cached["data"]))
+            return JSONResponse(
+                _public_videoinfo(cached["data"]),
+                headers={"Cache-Control": (
+                    "public, max-age=60, s-maxage=60"
+                    if _is_thin_videoinfo(cached["data"])
+                    else "public, max-age=300, s-maxage=3600")})
 
         if video_id in _videoinfo_inflight:
             fut = _videoinfo_inflight[video_id]
@@ -1403,7 +1420,12 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
                 data = await asyncio.wait_for(
                     asyncio.shield(fut), timeout=max(0.1, _remain()))
                 if not _is_empty_videoinfo(data):
-                    return JSONResponse(_public_videoinfo(data))
+                    return JSONResponse(
+                        _public_videoinfo(data),
+                        headers={"Cache-Control": (
+                            "public, max-age=60, s-maxage=60"
+                            if _is_thin_videoinfo(data)
+                            else "public, max-age=300, s-maxage=3600")})
             except asyncio.TimeoutError:
                 # 所有者は9秒予算で必ず終わる。ここで二重取得せず、
                 # 次回（キャッシュが温まった状態）に回す。
