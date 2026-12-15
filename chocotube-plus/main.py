@@ -23,6 +23,8 @@ AUTH_COOKIE_NAME = "choco_auth"
 # 未認証公開（答えるのはハッシュの有効可否だけ。IP単位レート制限つき）。
 _PUBLIC_EXACT = {"/login", "/api/login", "/whats", "/version", "/api/site-settings", "/health", "/healthz", "/api/health", "/api/health/deep", "/api/health/proxy", "/api/feedback", "/robots.txt", "/favicon.ico",
                  "/api/chat/introspect",
+                 # v2.32: 別サービスが読む動画配信ブロックリスト（秘密なし）
+                 "/api/web-proxy/blocklist",
                  "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png"}
 # B10修正: /proxy/ を公開リストから外した（未認証で Invidious プロキシを
 # 使えてしまい、無料枠の帯域を消費される恐れがあった）。前端は同一オリジン
@@ -53,6 +55,8 @@ _ACCESS_ALLOW_EXACT = {
     "/login", "/api/login", "/logout", "/settings",
     "/api/vip/upgrade", "/api/vip/status", "/api/owner/status",
     "/api/site-settings", "/version",
+    # v2.32: 非公開中でも別サービスがブロックリストを読めるようにする
+    "/api/web-proxy/blocklist",
     # Worker の proof2 照会。非公開中・IPブロック中でも止まると
     # チャット認証が全滅するため videoinfo と同じく許可する
     # （サイト内容は出ず、有効可否だけを答える）。
