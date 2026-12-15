@@ -579,6 +579,8 @@ function getSettings() {
     dearrow: true, tvMode: false,
     /* v2.22 ミニプレイヤー（既定ON）／プレイリストのシャッフル・リピート */
     miniPlayer: true, playlistShuffle: false, playlistRepeat: 'off',
+    /* v2.26 字幕サイズ（s/m/l、既定ふつう） */
+    captionSize: 'm',
     searchRegion: 'JP', searchSort: 'relevance', searchDate: '', searchDuration: '',
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,

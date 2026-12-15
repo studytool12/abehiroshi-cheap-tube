@@ -133,6 +133,7 @@ function highlightTranscriptLine(player) {
 
 function renderTranscriptLines(content, lines) {
   setCaptionLines(lines); // v2.02: 字幕オーバーレイにも同じ行を渡す
+  _transcriptRenderedLines = abeTranscriptNormalize(lines); // v2.26 検索・書き出し用
   content.innerHTML = '';
   lines.forEach((line, i) => {
     const startSec = tsToSeconds(line.start);
@@ -163,6 +164,8 @@ function renderTranscriptLines(content, lines) {
     player.dataset.transcriptBound = '1';
     player.addEventListener('timeupdate', () => { highlightTranscriptLine(player); updateCaptionOverlay(player); });
   }
+  _tsHitPos = -1;
+  _applyTranscriptSearch(false); // v2.26 言語切替・翻訳後も検索を再適用
 }
 
 async function loadTranscript(videoId, lang, langBtns) {
@@ -225,6 +228,12 @@ async function initTranscript(videoId) {
   if (chevron) chevron.classList.remove('open');
   if (langsEl) langsEl.innerHTML = '';
   if (content) content.innerHTML = '';
+  _transcriptRenderedLines = []; // v2.26 前動画の検索・書き出し対象を残さない
+  _tsHits = []; _tsHitPos = -1;
+  const _tsInput = document.getElementById('transcriptSearchInput');
+  if (_tsInput) _tsInput.value = '';
+  const _tsCount = document.getElementById('transcriptSearchCount');
+  if (_tsCount) _tsCount.textContent = '';
 
   // 翻訳バーが残っていたら削除
   const oldBar = document.getElementById('transcriptTranslateBarWrap');
@@ -372,3 +381,178 @@ async function initTranscript(videoId) {
     if (e.name !== 'AbortError') console.error('captions error:', e);
   }
 }
+
+/* ===== v2.26 文字起こし内検索・コピー・書き出し＋字幕サイズ（自前実装） =====
+   検索・書き出しは読み込み済みの行だけを端末内で処理し、通信は増えない。 */
+let _transcriptRenderedLines = [];
+
+function abeTranscriptNormalize(lines) {
+  const src = Array.isArray(lines) ? lines : [];
+  return src.map((line, i) => {
+    const start = tsToSeconds(line && line.start);
+    const next = src[i + 1];
+    const end = next ? tsToSeconds(next.start)
+      : start + tsToSeconds((line && line.duration) || 5);
+    return { start, end: Math.max(end, start + 0.1),
+             text: String((line && line.text) || '').trim() };
+  }).filter(l => l.text);
+}
+
+/* 空白区切りAND・大小文字無視。一致した行番号の一覧を返す。 */
+function abeTranscriptSearch(lines, query) {
+  const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) return [];
+  const hits = [];
+  (lines || []).forEach((line, i) => {
+    const text = String((line && line.text) || '').toLowerCase();
+    if (terms.every(t => text.includes(t))) hits.push(i);
+  });
+  return hits;
+}
+
+function abeSrtTime(sec) {
+  const ms = Math.max(0, Math.round((Number(sec) || 0) * 1000));
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':'
+    + String(s).padStart(2, '0') + ',' + String(ms % 1000).padStart(3, '0');
+}
+
+function abeTranscriptText(lines) {
+  return abeTranscriptNormalize(lines)
+    .map(l => '[' + formatTs(l.start) + '] ' + l.text).join('\n');
+}
+
+function abeTranscriptSrt(lines) {
+  return abeTranscriptNormalize(lines).map((l, i) =>
+    (i + 1) + '\n' + abeSrtTime(l.start) + ' --> ' + abeSrtTime(l.end)
+    + '\n' + l.text).join('\n\n') + '\n';
+}
+
+function abeResolveCaptionSize(v) {
+  return (v === 's' || v === 'l') ? v : 'm';
+}
+
+let _tsHits = [];
+let _tsHitPos = -1;
+
+function _applyTranscriptSearch(jump) {
+  const input = document.getElementById('transcriptSearchInput');
+  const count = document.getElementById('transcriptSearchCount');
+  const query = input ? input.value : '';
+  _tsHits = abeTranscriptSearch(_transcriptRenderedLines, query);
+  const hitSet = new Set(_tsHits);
+  document.querySelectorAll('.transcript-line[data-start]').forEach((el, i) => {
+    el.classList.toggle('ts-match', hitSet.has(i));
+    el.classList.remove('ts-current');
+  });
+  if (!String(query).trim()) {
+    _tsHitPos = -1;
+    if (count) count.textContent = '';
+    return;
+  }
+  if (count) {
+    count.textContent = _tsHits.length
+      ? (_tsHitPos >= 0 ? (_tsHitPos + 1) + ' / ' : '') + _tsHits.length + '件'
+      : '一致なし';
+  }
+  if (jump && _tsHits.length) _jumpTranscriptHit(0);
+}
+
+function _jumpTranscriptHit(delta) {
+  if (!_tsHits.length) return;
+  _tsHitPos = ((_tsHitPos + delta) % _tsHits.length + _tsHits.length) % _tsHits.length;
+  const lineIdx = _tsHits[_tsHitPos];
+  const els = document.querySelectorAll('.transcript-line[data-start]');
+  els.forEach(el => el.classList.remove('ts-current'));
+  const el = els[lineIdx];
+  if (el) {
+    el.classList.add('ts-current');
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+  const count = document.getElementById('transcriptSearchCount');
+  if (count) count.textContent = (_tsHitPos + 1) + ' / ' + _tsHits.length + '件';
+}
+
+function _downloadTranscript(kind) {
+  if (!_transcriptRenderedLines.length) return;
+  const isSrt = kind === 'srt';
+  const body = isSrt ? abeTranscriptSrt(_transcriptRenderedLines)
+                     : abeTranscriptText(_transcriptRenderedLines);
+  const blob = new Blob([body], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'transcript-' + (_captionVideoId || 'video') + (isSrt ? '.srt' : '.txt');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+
+(function () {
+  if (typeof document === 'undefined') return;
+  const input = document.getElementById('transcriptSearchInput');
+  if (input) {
+    input.addEventListener('input', () => { _tsHitPos = -1; _applyTranscriptSearch(false); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (_tsHitPos < 0) _applyTranscriptSearch(true);
+        else _jumpTranscriptHit(e.shiftKey ? -1 : 1);
+      }
+    });
+  }
+  const prev = document.getElementById('transcriptSearchPrev');
+  const next = document.getElementById('transcriptSearchNext');
+  if (prev) prev.addEventListener('click', () => _jumpTranscriptHit(-1));
+  if (next) next.addEventListener('click', () => _jumpTranscriptHit(1));
+  const copyBtn = document.getElementById('transcriptCopyBtn');
+  if (copyBtn) copyBtn.addEventListener('click', async () => {
+    if (!_transcriptRenderedLines.length) return;
+    const text = abeTranscriptText(_transcriptRenderedLines);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch (_e) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch (_e2) {}
+      ta.remove();
+    }
+    const old = copyBtn.textContent;
+    copyBtn.textContent = 'コピーしました';
+    setTimeout(() => { copyBtn.textContent = old; }, 1600);
+  });
+  const txtBtn = document.getElementById('transcriptTxtBtn');
+  const srtBtn = document.getElementById('transcriptSrtBtn');
+  if (txtBtn) txtBtn.addEventListener('click', () => _downloadTranscript('txt'));
+  if (srtBtn) srtBtn.addEventListener('click', () => _downloadTranscript('srt'));
+
+  /* 字幕サイズ（再生設定パネル、端末に記憶） */
+  const sizeSelect = document.getElementById('captionSizeSelect');
+  const overlay = document.getElementById('captionOverlay');
+  function applyCaptionSize() {
+    let size = 'm';
+    try {
+      if (typeof getSettings === 'function') size = abeResolveCaptionSize(getSettings().captionSize);
+    } catch (_e) {}
+    if (overlay) {
+      overlay.classList.remove('caption-size-s', 'caption-size-m', 'caption-size-l');
+      overlay.classList.add('caption-size-' + size);
+    }
+    if (sizeSelect) sizeSelect.value = size;
+  }
+  if (sizeSelect) {
+    sizeSelect.addEventListener('change', () => {
+      try {
+        if (typeof getSettings === 'function' && typeof saveSettings === 'function') {
+          saveSettings({ ...getSettings(), captionSize: abeResolveCaptionSize(sizeSelect.value) });
+        }
+      } catch (_e) {}
+      applyCaptionSize();
+    });
+  }
+  applyCaptionSize();
+})();

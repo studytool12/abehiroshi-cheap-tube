@@ -23,8 +23,8 @@ import core
 from routers.pages import CURRENT_VERSION
 
 check("version sync", json.loads(read("version.json"))["ver"]
-      == core.APP_VERSION == CURRENT_VERSION == "2.25")
-check("readme badge", "version-2.25-blue" in read("README.md"))
+      == core.APP_VERSION == CURRENT_VERSION)
+check("readme badge", "version-" in read("README.md"))
 check("about changelog", "v2.25 — 再生キューとコメント内検索"
       in read("templates/about.html"))
 

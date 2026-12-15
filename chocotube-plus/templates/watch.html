@@ -81,6 +81,31 @@
     padding: 0.18em 0.55em; border-radius: 6px; white-space: pre-wrap;
   }
   body.page-watch .caption-overlay[hidden] { display: none; }
+  /* v2.26 字幕サイズ＋文字起こしツールバー＋A-Bリピート */
+  body.page-watch .caption-overlay.caption-size-s span { font-size: clamp(11px, 1.8vw, 16px); }
+  body.page-watch .caption-overlay.caption-size-l span { font-size: clamp(18px, 3.4vw, 30px); }
+  body.page-watch .transcript-tools {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0.5rem 0;
+  }
+  body.page-watch .transcript-tools input[type="search"] {
+    flex: 1 1 160px; min-width: 0; padding: 6px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: inherit; font-size: 0.85rem;
+  }
+  body.page-watch .transcript-tool-btn {
+    border: 1px solid var(--border); background: transparent; color: inherit;
+    border-radius: 999px; font-size: 0.8rem; padding: 5px 11px; cursor: pointer; white-space: nowrap;
+  }
+  body.page-watch .transcript-tool-btn:hover { border-color: var(--accent); }
+  body.page-watch .transcript-search-count { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+  body.page-watch .transcript-line.ts-match { background: rgba(var(--w-a1), 0.18); }
+  body.page-watch .transcript-line.ts-current { outline: 2px solid var(--accent); outline-offset: -2px; }
+  body.page-watch .ab-repeat-btn {
+    border: 1px solid var(--border); background: transparent; color: inherit;
+    border-radius: 999px; font-size: 0.82rem; padding: 5px 12px; cursor: pointer;
+  }
+  body.page-watch .ab-repeat-btn.on {
+    background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff);
+  }
   body.page-watch .vctrls-btn.vc-cc-on { color: var(--accent-bright, #2dd4bf); box-shadow: inset 0 -2px 0 currentColor; }
   /* v2.02 チャプター（FreeTube/Invidiousのアイデアを自前実装） */
   body.page-watch .chapter-section { margin-top: 0.75rem; }
@@ -598,6 +623,16 @@
           </div>
           <div class="transcript-body" id="transcriptBody" hidden>
             <div class="transcript-langs" id="transcriptLangs"></div>
+            <!-- v2.26 文字起こし内検索・コピー・書き出し -->
+            <div class="transcript-tools">
+              <input type="search" id="transcriptSearchInput" placeholder="文字起こし内を検索（Enterで次へ）" aria-label="文字起こし内を検索" autocomplete="off" />
+              <span class="transcript-search-count" id="transcriptSearchCount"></span>
+              <button type="button" class="transcript-tool-btn" id="transcriptSearchPrev" aria-label="前の一致へ">↑ 前</button>
+              <button type="button" class="transcript-tool-btn" id="transcriptSearchNext" aria-label="次の一致へ">↓ 次</button>
+              <button type="button" class="transcript-tool-btn" id="transcriptCopyBtn">全文コピー</button>
+              <button type="button" class="transcript-tool-btn" id="transcriptTxtBtn">.txt</button>
+              <button type="button" class="transcript-tool-btn" id="transcriptSrtBtn">.srt</button>
+            </div>
             <div class="transcript-content" id="transcriptContent"></div>
           </div>
         </div>
@@ -863,6 +898,22 @@
           </div>
           <p class="sb-attribution">自動では、この端末が確実に再生できる範囲で通信量の少ないコーデック（AV1 → VP9 → H.264）を同じ画質で優先します。変更は次に高画質ストリームを読み込むときから効きます。</p>
         </div>
+        <!-- v2.26 A-Bリピート＋字幕サイズ -->
+        <div class="pbset-section">
+          <div class="pbset-set-row">
+            <span class="pbset-set-label" id="abRepeatStatus">区間を繰り返します（キー A → B）</span>
+            <button type="button" class="ab-repeat-btn" id="abRepeatBtn" aria-pressed="false">A-Bリピート：開始点を設定</button>
+          </div>
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">字幕の大きさ</span>
+            <select class="codec-pref-select" id="captionSizeSelect">
+              <option value="s">小さい</option>
+              <option value="m">ふつう</option>
+              <option value="l">大きい</option>
+            </select>
+          </div>
+          <p class="sb-attribution">A-Bリピートは聞き取り・練習用に、指定した区間だけを繰り返します。動画を変えると自動で解除されます。字幕の大きさはこの端末に覚えます。</p>
+        </div>
         <!-- v2.10 ローカル推薦＋ホバー先読み -->
         <div class="pbset-section">
           <div class="pbset-set-row">
@@ -952,6 +1003,8 @@
           <div class="kb-row"><kbd>.</kbd><span>1フレーム進む</span></div>
           <div class="kb-row"><kbd>&lt;</kbd><span>再生速度を下げる</span></div>
           <div class="kb-row"><kbd>&gt;</kbd><span>再生速度を上げる</span></div>
+          <div class="kb-row"><kbd>A</kbd><span>A-Bリピートの開始点を設定／解除</span></div>
+          <div class="kb-row"><kbd>B</kbd><span>A-Bリピートの終了点を設定／解除</span></div>
           <div class="kb-row"><kbd>?</kbd><span>このヘルプを表示</span></div>
         </div>
       </div>
