@@ -1,6 +1,6 @@
 # abehiroshi-cheap
 
-![version](https://img.shields.io/badge/version-2.39-blue)
+![version](https://img.shields.io/badge/version-2.40-blue)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.136-009688?logo=fastapi&logoColor=white)
 
@@ -68,7 +68,8 @@
 - チャンネル登録、登録フィード、視聴履歴（日付グループ表示）、
   お気に入り、あとで見る、続きから見る棚
 - カスタムプレイリスト（並び替え対応）、視聴の記録（統計）、
-  メモ横断検索
+  メモ横断検索、ライブラリ横断検索
+  （お気に入り・履歴・登録・プレイリスト・メモを一括検索）
 - アカウント同期、完全バックアップ、
   OPML / FreeTube / NewPipe 取り込み
 

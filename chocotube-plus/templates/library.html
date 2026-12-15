@@ -26,6 +26,21 @@
       </div>
     </div>
 
+    <!-- v2.40 ライブラリ横断検索（端末内処理のみ・通信なし） -->
+    <div class="lib-cross-search">
+      <div class="lib-cross-row">
+        <input type="search" class="lib-cross-input" id="libCrossInput"
+               placeholder="ライブラリを横断検索（お気に入り・履歴・登録・プレイリスト・メモ）"
+               autocomplete="off" aria-label="ライブラリを横断検索" />
+        <button type="button" class="lib-cross-clear" id="libCrossClear" hidden>クリア</button>
+      </div>
+      <div class="lib-cross-chips" id="libCrossChips" hidden></div>
+      <section class="lib-cross-results" id="libCrossResults" aria-label="横断検索の結果" hidden>
+        <p class="lib-cross-summary" id="libCrossSummary" aria-live="polite"></p>
+        <div id="libCrossGroups"></div>
+      </section>
+    </div>
+
     <div class="lib-tabs">
       <button class="lib-tab active" data-tab="subs">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>

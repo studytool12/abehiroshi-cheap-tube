@@ -1,4 +1,7 @@
 /* v2.35 ライブラリ整理: マイプレイリスト並び替え＋視聴履歴の日付グループ。
+   v2.40 ライブラリ横断検索パック: お気に入り・あとで見る・履歴・
+   ショート履歴・登録チャンネル・マイプレイリスト・時刻付きメモを
+   端末内データだけで一括検索する。
    純粋関数はテストから読めるよう IIFE の外に置く。端末内処理のみ。 */
 
 /* 並び替えモードを正規化する（既定は現行順序のまま） */
@@ -64,11 +67,223 @@ function abeLibGroupHistory(items, nowMs) {
     .map(([key, label]) => ({ key, label, items: buckets[key] }));
 }
 
+/* ===== v2.40 ライブラリ横断検索（純粋関数・端末内処理のみ） =====
+   入力 data は localStorage 由来の素の配列／オブジェクトをそのまま渡す:
+   { favorites, favoritePlaylists, favoriteMixes, watchLater, history,
+     shortsHistory, subscriptions, playlists,
+     notes: [{videoId,t,text,ts,title}] か {videoId:[{t,text,ts}]} }
+   空白区切りAND・全角半角と大小文字を正規化して照合する。
+   シークレットモード（opts.secretMode）では視聴履歴・ショート履歴を
+   結果に出さない。戻り値は種類ごとのグループ（一致ゼロの種類は除く）で、
+   各グループは真の総件数 total と上限まで切り詰めた items を持つ。 */
+const ABE_LIB_CROSS_GROUPS = [
+  ['favorites', 'お気に入り'],
+  ['watchLater', 'あとで見る'],
+  ['playlists', 'マイプレイリスト'],
+  ['subscriptions', '登録チャンネル'],
+  ['history', '視聴履歴'],
+  ['shortsHistory', 'ショート履歴'],
+  ['notes', '時刻付きメモ'],
+];
+
+/* 全角→半角・大小文字・前後と連続空白をそろえる（NFKC） */
+function abeLibNormalize(s) {
+  return String(s == null ? '' : s).normalize('NFKC')
+    .trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/* 検索語を空白ANDの語リストにする（全角空白も区切り） */
+function abeLibSearchTerms(query) {
+  const q = abeLibNormalize(query);
+  return q ? q.split(' ').filter(Boolean) : [];
+}
+
+/* すべての語が、どれかの項目（タイトル・チャンネル名など）に含まれるか */
+function abeLibMatchAll(fields, terms) {
+  if (!terms.length) return false;
+  const hay = (Array.isArray(fields) ? fields : [fields])
+    .map(abeLibNormalize).filter(Boolean);
+  if (!hay.length) return false;
+  return terms.every(t => hay.some(h => h.includes(t)));
+}
+
+function abeLibValidVideoId(id) {
+  return /^[A-Za-z0-9_-]{6,20}$/.test(String(id || ''));
+}
+function abeLibValidChannelId(id) {
+  return /^[A-Za-z0-9_@.\-]{2,64}$/.test(String(id || ''));
+}
+
+/* 時刻付きメモの秒表示（例: 65 → "1:05"、3661 → "1:01:01"） */
+function abeLibFormatNoteTime(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const mm = h ? String(m).padStart(2, '0') : String(m);
+  return (h ? h + ':' : '') + mm + ':' + String(r).padStart(2, '0');
+}
+
+/* タイトル先頭一致を少しだけ上に。元の順序（新しい順）は同点で保つ */
+function _abeLibScore(title, terms) {
+  const t = abeLibNormalize(title);
+  let score = 0;
+  if (terms.length && t.startsWith(terms[0])) score += 2;
+  if (terms.every(term => t.includes(term))) score += 1;
+  return score;
+}
+function _abeLibSortScored(items, terms) {
+  return items
+    .map((item, i) => ({ item, i, score: _abeLibScore(item.title, terms) }))
+    .sort((a, b) => (b.score - a.score) || (a.i - b.i))
+    .map(d => d.item);
+}
+
+function _abeLibVideoItem(v, terms, href) {
+  if (!v || typeof v !== 'object' || !abeLibValidVideoId(v.videoId)) return null;
+  if (!abeLibMatchAll([v.title, v.author], terms)) return null;
+  return {
+    kind: 'video',
+    title: String(v.title || v.videoId),
+    sub: String(v.author || ''),
+    href: href || ('/watch?v=' + encodeURIComponent(v.videoId)),
+  };
+}
+
+function abeLibCrossSearch(data, query, opts) {
+  const d = (data && typeof data === 'object') ? data : {};
+  const o = (opts && typeof opts === 'object') ? opts : {};
+  const terms = abeLibSearchTerms(query);
+  const limitRaw = Number(o.limitPerGroup);
+  const limit = Number.isFinite(limitRaw)
+    ? Math.min(200, Math.max(1, Math.floor(limitRaw))) : 50;
+  if (!terms.length) return { query: '', total: 0, groups: [] };
+
+  const byKey = {};
+  const push = (key, item) => { if (item) (byKey[key] = byKey[key] || []).push(item); };
+  const videos = (key, list, hrefFn) => {
+    for (const v of (Array.isArray(list) ? list : [])) {
+      push(key, _abeLibVideoItem(v, terms, hrefFn ? hrefFn(v) : null));
+    }
+  };
+
+  videos('favorites', d.favorites);
+  for (const pl of (Array.isArray(d.favoritePlaylists) ? d.favoritePlaylists : [])) {
+    if (!pl || typeof pl !== 'object' || !pl.playlistId) continue;
+    if (!abeLibMatchAll([pl.title, pl.author], terms)) continue;
+    push('favorites', {
+      kind: 'fav-playlist',
+      title: String(pl.title || pl.playlistId),
+      sub: String(pl.author || 'お気に入りのプレイリスト'),
+      href: '/playlist?list=' + encodeURIComponent(pl.playlistId),
+    });
+  }
+  for (const mix of (Array.isArray(d.favoriteMixes) ? d.favoriteMixes : [])) {
+    if (!mix || typeof mix !== 'object' || !mix.mixId) continue;
+    if (!abeLibMatchAll([mix.title], terms)) continue;
+    push('favorites', {
+      kind: 'fav-mix',
+      title: String(mix.title || mix.mixId),
+      sub: 'お気に入りのミックス',
+      href: '/mix?id=' + encodeURIComponent(mix.mixId),
+    });
+  }
+
+  videos('watchLater', d.watchLater);
+
+  for (const pl of (Array.isArray(d.playlists) ? d.playlists : [])) {
+    if (!pl || typeof pl !== 'object' || !pl.id) continue;
+    const list = Array.isArray(pl.videos) ? pl.videos : [];
+    const matched = [];
+    list.forEach((v, idx) => {
+      const item = _abeLibVideoItem(v, terms,
+        v && abeLibValidVideoId(v.videoId)
+          ? '/watch?v=' + encodeURIComponent(v.videoId)
+            + '&list=' + encodeURIComponent(pl.id) + '&index=' + idx
+          : null);
+      if (item) matched.push(item);
+    });
+    const nameHit = abeLibMatchAll([pl.name], terms);
+    if (!nameHit && !matched.length) continue;
+    push('playlists', {
+      kind: 'playlist',
+      title: String(pl.name || 'プレイリスト'),
+      sub: list.length + '本'
+        + (matched.length ? '・一致する動画 ' + matched.length + '本' : ''),
+      href: '#playlist-' + encodeURIComponent(pl.id),
+      playlistId: String(pl.id),
+    });
+    for (const item of matched) {
+      push('playlists', {
+        ...item, kind: 'playlist-video',
+        sub: (item.sub ? item.sub + ' ／ ' : '') + String(pl.name || ''),
+      });
+    }
+  }
+
+  for (const ch of (Array.isArray(d.subscriptions) ? d.subscriptions : [])) {
+    if (!ch || typeof ch !== 'object' || !abeLibValidChannelId(ch.authorId)) continue;
+    if (!abeLibMatchAll([ch.author], terms)) continue;
+    push('subscriptions', {
+      kind: 'channel',
+      title: String(ch.author || ch.authorId),
+      sub: '登録チャンネル',
+      href: '/channel?id=' + encodeURIComponent(ch.authorId),
+    });
+  }
+
+  /* シークレットモード中は履歴系を出さない（既存の保存停止と対） */
+  if (!o.secretMode) {
+    videos('history', d.history);
+    videos('shortsHistory', d.shortsHistory,
+      v => (v && abeLibValidVideoId(v.videoId))
+        ? '/shorts/' + encodeURIComponent(v.videoId) : null);
+  }
+
+  const noteRows = [];
+  if (Array.isArray(d.notes)) {
+    for (const n of d.notes) if (n && typeof n === 'object') noteRows.push(n);
+  } else if (d.notes && typeof d.notes === 'object') {
+    for (const [videoId, list] of Object.entries(d.notes)) {
+      for (const n of (Array.isArray(list) ? list : [])) {
+        if (n && typeof n === 'object') noteRows.push({ ...n, videoId });
+      }
+    }
+  }
+  for (const n of noteRows) {
+    if (!abeLibValidVideoId(n.videoId)) continue;
+    const text = String(n.text || '').trim();
+    if (!text) continue;
+    if (!abeLibMatchAll([text, n.title], terms)) continue;
+    const t = Math.max(0, Math.floor(Number(n.t) || 0));
+    push('notes', {
+      kind: 'note',
+      title: text,
+      sub: abeLibFormatNoteTime(t) + (n.title ? ' ／ ' + String(n.title) : ''),
+      href: '/watch?v=' + encodeURIComponent(n.videoId) + '&t=' + t,
+    });
+  }
+
+  let total = 0;
+  const groups = [];
+  for (const [key, label] of ABE_LIB_CROSS_GROUPS) {
+    const items = byKey[key] || [];
+    if (!items.length) continue;
+    total += items.length;
+    groups.push({
+      key, label, total: items.length,
+      items: _abeLibSortScored(items, terms).slice(0, limit),
+    });
+  }
+  return { query: terms.join(' '), total, groups };
+}
+
 ;(() => {
   if (!document.body.classList.contains('page-library')) return;
 document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
   initLibSearch();
+  initCrossSearch();
   renderTabs();
   renderSubs();
   renderHistory();
@@ -175,6 +390,200 @@ function restoreLibEmptyText(emptyEl) {
     hint.style.display = hint.dataset.origDisplay;
     delete hint.dataset.origDisplay;
   }
+}
+
+/* ===== v2.40 ライブラリ横断検索（UI配線・端末内処理のみ） =====
+   入力中は通常表示（タブ・各パネル）を隠してグループ結果だけを出し、
+   空欄に戻すと通常表示へ戻る。表示はすべて textContent で行い、
+   保存データ由来の文字列を HTML として解釈させない。 */
+let libCrossTimer = null;
+
+function collectCrossSearchData(secret) {
+  const safe = fn => { try { return typeof fn === 'function' ? fn() : []; } catch { return []; } };
+  const favorites = safe(getFavorites);
+  const watchLater = safe(getWatchLater);
+  const history = secret ? [] : safe(getHistory);
+  const titles = {};
+  for (const v of [...favorites, ...watchLater, ...history]) {
+    if (v && v.videoId && v.title && !titles[v.videoId]) titles[v.videoId] = v.title;
+  }
+  const notes = [];
+  const allNotes = (() => {
+    try { return typeof getAllVideoNotes === 'function' ? getAllVideoNotes() : {}; }
+    catch { return {}; }
+  })();
+  for (const [videoId, list] of Object.entries(allNotes || {})) {
+    for (const n of (Array.isArray(list) ? list : [])) {
+      notes.push({ ...n, videoId, title: titles[videoId] || '' });
+    }
+  }
+  notes.sort((a, b) => (Number(b.ts) || 0) - (Number(a.ts) || 0));
+  return {
+    favorites,
+    favoritePlaylists: safe(getFavoritePlaylists),
+    favoriteMixes: safe(getFavoriteMixes),
+    watchLater,
+    history,
+    shortsHistory: secret ? [] : safe(getShortsHistory),
+    subscriptions: safe(getSubscriptions),
+    playlists: safe(getPlaylists),
+    notes,
+  };
+}
+
+function renderCrossChips() {
+  const box = document.getElementById('libCrossChips');
+  const input = document.getElementById('libCrossInput');
+  if (!box || !input) return;
+  box.textContent = '';
+  /* シークレットモード中は検索履歴・保存した検索のチップも出さない */
+  let secret = false;
+  try { secret = typeof isSecretMode === 'function' && isSecretMode(); } catch {}
+  if (secret) { box.hidden = true; return; }
+  const addChips = (label, terms) => {
+    if (!terms.length) return;
+    const lab = document.createElement('span');
+    lab.className = 'lib-cross-chip-label';
+    lab.textContent = label;
+    box.appendChild(lab);
+    for (const term of terms) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'lib-cross-chip';
+      chip.textContent = term;
+      chip.title = 'この語でライブラリを横断検索';
+      chip.addEventListener('click', () => {
+        input.value = term;
+        runCrossSearch();
+        input.focus();
+      });
+      box.appendChild(chip);
+    }
+  };
+  let histTerms = [];
+  try { histTerms = getSearchHistory().slice(0, 6); } catch {}
+  let savedTerms = [];
+  try {
+    savedTerms = getSavedSearches().map(e => e && e.q).filter(Boolean).slice(0, 6);
+  } catch {}
+  addChips('検索履歴', histTerms);
+  addChips('保存した検索', savedTerms);
+  box.hidden = !box.children.length;
+}
+
+function clearCrossSearch() {
+  const input = document.getElementById('libCrossInput');
+  if (input) input.value = '';
+  runCrossSearch();
+}
+
+function runCrossSearch() {
+  const input = document.getElementById('libCrossInput');
+  const section = document.getElementById('libCrossResults');
+  const summary = document.getElementById('libCrossSummary');
+  const groupsEl = document.getElementById('libCrossGroups');
+  const clearBtn = document.getElementById('libCrossClear');
+  const main = document.querySelector('.lib-main');
+  if (!input || !section || !summary || !groupsEl) return;
+  const query = input.value.trim();
+  if (clearBtn) clearBtn.hidden = !query;
+  if (!query) {
+    section.hidden = true;
+    summary.textContent = '';
+    groupsEl.textContent = '';
+    if (main) main.classList.remove('lib-cross-searching');
+    return;
+  }
+  let secret = false;
+  try { secret = typeof isSecretMode === 'function' && isSecretMode(); } catch {}
+  const result = abeLibCrossSearch(collectCrossSearchData(secret), query,
+    { secretMode: secret });
+  if (main) main.classList.add('lib-cross-searching');
+  section.hidden = false;
+  groupsEl.textContent = '';
+  const secretNote = secret
+    ? '（シークレットモード中は視聴履歴・ショート履歴を検索しません）' : '';
+  if (!result.total) {
+    summary.textContent = '「' + query + '」に一致するものはライブラリにありません'
+      + secretNote;
+    return;
+  }
+  summary.textContent = '「' + query + '」： 合計 ' + result.total + '件（'
+    + result.groups.map(g => g.label + ' ' + g.total + '件').join('・') + '）'
+    + secretNote;
+  for (const group of result.groups) {
+    const sec = document.createElement('section');
+    sec.className = 'lib-cross-group';
+    const head = document.createElement('h2');
+    head.className = 'lib-cross-group-head';
+    head.textContent = group.label;
+    const count = document.createElement('span');
+    count.className = 'lib-cross-group-count';
+    count.textContent = group.total + '件';
+    head.appendChild(count);
+    sec.appendChild(head);
+    const list = document.createElement('ul');
+    list.className = 'lib-cross-list';
+    for (const item of group.items) {
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.className = 'lib-cross-item';
+      a.href = item.href;
+      const title = document.createElement('span');
+      title.className = 'lib-cross-item-title';
+      title.textContent = item.title;
+      a.appendChild(title);
+      if (item.sub) {
+        const sub = document.createElement('span');
+        sub.className = 'lib-cross-item-sub';
+        sub.textContent = item.sub;
+        a.appendChild(sub);
+      }
+      if (item.kind === 'playlist' && item.playlistId) {
+        a.addEventListener('click', (e) => {
+          e.preventDefault();
+          const plId = item.playlistId;
+          clearCrossSearch();
+          const btn = document.querySelector('.lib-tab[data-tab="playlists"]');
+          if (btn) btn.click();
+          openPlaylistDetail(plId);
+        });
+      }
+      li.appendChild(a);
+      list.appendChild(li);
+    }
+    sec.appendChild(list);
+    if (group.total > group.items.length) {
+      const more = document.createElement('p');
+      more.className = 'lib-cross-more';
+      more.textContent = 'ほか ' + (group.total - group.items.length)
+        + '件は検索語を足すと絞り込めます';
+      sec.appendChild(more);
+    }
+    groupsEl.appendChild(sec);
+  }
+}
+
+function initCrossSearch() {
+  const input = document.getElementById('libCrossInput');
+  if (!input) return;
+  renderCrossChips();
+  input.addEventListener('input', () => {
+    if (libCrossTimer) clearTimeout(libCrossTimer);
+    libCrossTimer = setTimeout(() => { libCrossTimer = null; runCrossSearch(); }, 150);
+  });
+  input.addEventListener('search', runCrossSearch);
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && input.value) {
+      e.preventDefault();
+      clearCrossSearch();
+    }
+  });
+  const clearBtn = document.getElementById('libCrossClear');
+  if (clearBtn) clearBtn.addEventListener('click', () => {
+    clearCrossSearch();
+    input.focus();
+  });
 }
 
 /* ===== SUBSCRIPTIONS: NEW VIDEOS =====
@@ -575,6 +984,7 @@ function renderAllLibrary() {
   renderWatchLater();
   renderResumeShelf();
   renderStatsPanel();
+  runCrossSearch();
 }
 
 function initImportExport() {
