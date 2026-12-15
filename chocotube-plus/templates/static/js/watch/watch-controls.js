@@ -122,7 +122,11 @@ async function fetchBestStream(videoId, excludeParam) {
   // 標準は Bot認証（Companion）: 自宅PCの companion が BotGuard 認証
   // （POトークン）を通したストリームを返す。PCが落ちている等で失敗
   // したら、並列レース（auto）に自動でフォールバックする。
-  if (src === 'companion') return fetchCompanionStream(videoId).catch(() => fetchAutoRace(videoId, invPath));
+  // v2.23 高速化＋安定化: companion（通常オフ）を先に直列で待つと
+  // レース開始まで最大8秒遅れていた。companion はレース内にも
+  // 入っているため、最初からレースを開始し自前API（altstream）や
+  // インスタンスを早く当てる。companion が生きていればレースで勝てる。
+  if (src === 'companion') return fetchAutoRace(videoId, invPath);
   // v1.92 緊急修理: 単一取得元（Sia / RapidAPI / Zernio / Invidious）を
   // 選んでいても、その取得元が死んでいたら自動経路（auto レース）へ
   // フォールバックする。従来は単一取得元の失敗がそのまま終端エラーに
@@ -147,7 +151,8 @@ async function fetchBestStream(videoId, excludeParam) {
 const _autoRaceCache = new Map(); // key -> { at, result }
 const _autoRaceInflight = new Map(); // key -> Promise
 const AUTO_RACE_CACHE_MS = 10 * 60 * 1000;
-const AUTO_RACE_HEDGE_MS = 600; // 下位ティア（altstream）の起動ヘッジ
+const AUTO_RACE_HEDGE_MS = 0; // v2.23: 自前API（altstream）は即時起動
+const AUTO_RACE_SECONDARY_HEDGE_MS = 2500; // 死活の悪い取得元の起動ヘッジ
 
 // v2.07: 取得元の失敗記憶（この端末のみ、サーバーへ送らない）。
 // 失敗した取得元は90秒→倍々（上限10分）レースから外し、死んだ取得元を
@@ -216,23 +221,34 @@ async function _runAutoRace(videoId, invPath) {
   };
 
   // v2.07: 失敗記憶で休止中の取得元はレースから外す（全滅時は全て試す）。
+  // v2.23: 主力（inv/comp/alt）は即時開始。rapid/zernio/sia/ydl は
+  // 実測で死活が悪く、毎回即時開始するとサーバー負荷だけ増えるため
+  // 2.5秒ヘッジで後から加える（主力が速く勝てば開始しない）。
+  // 失敗記憶で休止中の取得元は従来通りレースから外す。
   const _entries = [
-    ['inv',    sig => fetchStream(invPath, sig)],
-    ['rapid',  sig => fetchRapidStream(videoId, sig)],
-    ['zernio', sig => fetchZernioStreamData(videoId, sig)],
-    ['sia',    sig => fetchSiaStream(videoId, sig)],
-    ['ydl',    sig => fetchYtdlpStream(videoId, sig)],
-    ['comp',   sig => fetchCompanionStream(videoId, sig)],
+    ['inv',    sig => fetchStream(invPath, sig), 0],
+    ['comp',   sig => fetchCompanionStream(videoId, sig), 0],
+    ['rapid',  sig => fetchRapidStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['zernio', sig => fetchZernioStreamData(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['sia',    sig => fetchSiaStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['ydl',    sig => fetchYtdlpStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
   ];
   const _chosen = new Set(pickRaceSources([..._entries.map(e => e[0]), 'alt']));
   const _promises = {};
-  for (const [name, fn] of _entries) {
-    if (_chosen.has(name)) _promises[name] = start(name, fn);
+  let settled = false;
+  for (const [name, fn, delay] of _entries) {
+    if (!_chosen.has(name)) continue;
+    if (!delay) { _promises[name] = start(name, fn); continue; }
+    _promises[name] = new Promise((resolve, reject) => {
+      setTimeout(() => {
+        if (settled) { const e = new Error(name + ' hedge skipped'); e.name = 'AbortError'; reject(e); return; }
+        start(name, fn).then(resolve, reject);
+      }, delay);
+    });
   }
   const invPromise = _promises.inv;
   const rapidPromise = _promises.rapid;
 
-  let settled = false;
   let altTimer = null;
   const altPromise = new Promise((resolve, reject) => {
     if (!_chosen.has('alt')) { reject(new Error('alt cooling')); return; }

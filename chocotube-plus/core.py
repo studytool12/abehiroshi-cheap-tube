@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "2.22"
+APP_VERSION = "2.23"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -1221,7 +1221,10 @@ async def _fetch_registry_instances() -> list:
                 # 通常の HTTPS では到達できないホストが混ざる。直列
                 # フェイルオーバーでこれらを踏むと接続待ちだけで
                 # 動画情報取得が数十秒級に膨らみ、全体が失敗していた。
-                if host.endswith((".onion", ".i2p", ".ygg")) or "." not in host:
+                # v2.23: inv-ygg.* のような Yggdrasil 経由ホストも通常の
+                # HTTPS では実質到達できず、直列試行の待ち時間になるため外す。
+                if (host.endswith((".onion", ".i2p", ".ygg")) or "." not in host
+                        or "-ygg." in host or host.startswith("inv-ygg.")):
                     continue
                 out.append("https://" + host)
         return out
@@ -1834,68 +1837,127 @@ async def proxy_parallel(
                 return stale
             raise Exception(f'No working instances for category "{category}" after exclusions')
 
-        # v1.46 経路再設計：インスタンスは並列レースではなく自動切替
-        # （フェイルオーバー）にする。優先順の一覧を先頭から1件ずつ試し、
-        # 最初に成功したものを採用する。prefer_valid_* のときは「有効な
-        # 応答」を返した最初のものを採用し、有効でない成功応答は
-        # フォールバックとして保持する（旧レース方式の採用基準を
-        # 直列で再現する）。失敗したら次の候補へ切り替える。
+        # v2.23 再生開始の高速化＋安定化: video カテゴリ（再生・動画情報）
+        # だけ、直列フェイルオーバーをヘッジ付きに変える。先頭が
+        # 1.2秒返らなければ次を開始し、darkness のような後段の
+        # 確実なインスタンスまで最悪でも約2.4秒で到達する（従来は
+        # 先頭の無応答8秒＋次々と直列で、darkness まで十数秒級）。
+        # 最初に「有効な応答」を返したものを採用し、負けは即中断する
+        # （JSONのみ・Render帯域への影響は小さい）。中断した負けは
+        # 成否不明のため健全性に記録しない。完了した失敗だけ記録する。
+        # video 以外（検索等）は従来通り直列（ヘッジ無効）で上流負荷を増やさない。
         errors = []
         winner = None
         fallback = None
-        # v1.99: 直近で失敗したインスタンスは後回しにする（全件回避中
-        # でも期限の早い順に試すので、試行自体は止まらない）。
-        for base in _order_instances_by_health(instances):
-            if remaining() <= 0:
-                errors.append("budget_exceeded")
-                break
-            _t0 = time.monotonic()
-            try:
-                result = await asyncio.wait_for(
-                    _try_instance(base, invidious_path),
-                    timeout=max(0.1, remaining()))
-            except asyncio.TimeoutError:
-                # 予算で切った試行も失敗として記録し、次回は後回しにする
-                # （従来は wait_for キャンセル時に記録されず、遅い
-                # インスタンスを毎回先頭で踏み直していた）。
-                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
-                errors.append(f"{base}:budget_exceeded")
-                break
-            except asyncio.CancelledError:
-                # 外側（videoinfo の予算等）から切られた場合も、
-                # 応答が間に合わなかった事実は健全性に残す。
-                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
-                raise
-            except Exception as exc:
-                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
-                msg = str(exc) or type(exc).__name__
-                errors.append(f"{base}:{msg}")
-                continue
-            data = result.get("data") if isinstance(result, dict) else None
-            if isinstance(data, dict) and data.get("error"):
-                # HTTP 200 のエラーボディを成功扱いにしない。健全性にも
-                # 失敗として記録し、次のインスタンスへ進む（従来は
-                # ここで確定してエラー画面になり、成功記録で
-                # クールダウンまで消えていた）。
-                _instance_record_failure(base, latency_ms=(time.monotonic() - _t0) * 1000)
-                errors.append(f"{base}:error_body")
-                continue
-            _instance_record_success(base, latency_ms=(time.monotonic() - _t0) * 1000)
-            if prefer_valid_videos:
-                if _has_valid_videos(result["data"]):
-                    winner = result
+        ordered = _order_instances_by_health(instances)
+        hedge = 1.2 if category == "video" else None
+        pending = {}  # task -> (base, t0)
+        budget_exceeded = False
+        next_idx = 0
+        last_start = None
+
+        def _start_next():
+            nonlocal next_idx, last_start
+            if next_idx >= len(ordered) or remaining() <= 0:
+                return False
+            base = ordered[next_idx]
+            next_idx += 1
+            last_start = time.monotonic()
+            cap = remaining() if hedge is None else min(remaining(), 10.0)
+            task = asyncio.ensure_future(asyncio.wait_for(
+                _try_instance(base, invidious_path), timeout=max(0.1, cap)))
+            pending[task] = (base, last_start)
+            return True
+
+        try:
+            _start_next()
+            while pending and winner is None:
+                if remaining() <= 0:
+                    budget_exceeded = True
+                    errors.append("budget_exceeded")
                     break
-                if fallback is None:
-                    fallback = result
-            elif prefer_valid_stream:
-                if _has_valid_stream(result["data"]):
-                    winner = result
-                    break
-                if fallback is None:
-                    fallback = result
-            else:
-                winner = result
-                break
+                wait_timeout = remaining()
+                if hedge is not None and next_idx < len(ordered):
+                    wait_timeout = min(wait_timeout,
+                                       max(0.0, hedge - (time.monotonic() - last_start)))
+                done, _ = await asyncio.wait(
+                    set(pending), timeout=max(0.0, wait_timeout),
+                    return_when=asyncio.FIRST_COMPLETED)
+                if not done:
+                    # ヘッジ間隔経過（または予算切れ）。次を開始する。
+                    if remaining() <= 0:
+                        budget_exceeded = True
+                        errors.append("budget_exceeded")
+                        break
+                    if not _start_next():
+                        # 開始できる候補が無いのに pending も無い状態は
+                        # while 条件で抜けるため、ここは予算切れ扱い。
+                        if not pending:
+                            break
+                    continue
+                for task in done:
+                    base, _t0 = pending.pop(task)
+                    try:
+                        result = task.result()
+                    except asyncio.TimeoutError:
+                        _instance_record_failure(
+                            base, latency_ms=(time.monotonic() - _t0) * 1000)
+                        errors.append(f"{base}:timeout")
+                        continue
+                    except asyncio.CancelledError:
+                        continue
+                    except Exception as exc:
+                        _instance_record_failure(
+                            base, latency_ms=(time.monotonic() - _t0) * 1000)
+                        errors.append(f"{base}:{str(exc) or type(exc).__name__}")
+                        continue
+                    data = result.get("data") if isinstance(result, dict) else None
+                    if isinstance(data, dict) and data.get("error"):
+                        _instance_record_failure(
+                            base, latency_ms=(time.monotonic() - _t0) * 1000)
+                        errors.append(f"{base}:error_body")
+                        continue
+                    _instance_record_success(
+                        base, latency_ms=(time.monotonic() - _t0) * 1000)
+                    if prefer_valid_videos:
+                        if _has_valid_videos(result["data"]):
+                            winner = result
+                        elif fallback is None:
+                            fallback = result
+                    elif prefer_valid_stream:
+                        if _has_valid_stream(result["data"]):
+                            winner = result
+                        elif fallback is None:
+                            fallback = result
+                    else:
+                        winner = result
+                    if winner is not None:
+                        break
+                # 失敗で空きが出たらヘッジを待たず次を即開始する。
+                while (winner is None and next_idx < len(ordered)
+                       and (hedge is None or len(pending) == 0
+                            or time.monotonic() - last_start >= hedge)):
+                    if not _start_next():
+                        break
+                    if hedge is not None:
+                        break
+        except asyncio.CancelledError:
+            for task in pending:
+                task.cancel()
+            raise
+        finally:
+            if budget_exceeded:
+                # 予算で切った試行は応答が間に合わなかった事実として
+                # 健全性に記録し、次回は後回しにする（従来挙動）。
+                # 勝者決定で中断した負けはここでは記録しない。
+                for _task, (_base, _t0) in list(pending.items()):
+                    _instance_record_failure(
+                        _base, latency_ms=(time.monotonic() - _t0) * 1000)
+            for task in list(pending):
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            pending.clear()
 
         best = winner or fallback
         if best is None:

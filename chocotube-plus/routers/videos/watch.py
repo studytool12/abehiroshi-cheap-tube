@@ -1911,19 +1911,26 @@ def _budget_timeout(deadline: float | None, cap: float) -> float | None:
 
 async def _fetch_via_instance(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
     """v2.18 新しい再生方法（owner要望「cloudflareからの再生を無くして
-    新しい再生方法へ変更」）: 複数 Invidious インスタンスを健全性順に
-    直列フェイルオーバーしてストリーム形式を取る。Cloudflare Worker は
-    再生経路から外した（KV・チャット・DL・検索等の他機能は従来通り）。
+    新しい再生方法へ変更」）: 複数 Invidious インスタンスから
+    ストリーム形式を取る。Cloudflare Worker は再生経路から外した
+    （KV・チャット・DL・検索等の他機能は従来通り）。
     形式URLは googlevideo 直URL のため Render 帯域を通らない。
-    1インスタンスの失敗（404・エラー・URL無し）は次へ進み、全滅時のみ
-    None を返して GAS 等の次経路へ進める。"""
+    v2.23 高速化＋安定化: 健全性順の直列フェイルオーバーでは
+    先頭の無応答（最大8秒）＋2件目で、darkness まで十数秒級
+    かかっていた。先頭が1.0秒返らなければ次を開始するヘッジ付き
+    並行にし、darkness（3件目）まで最悪約2秒で到達させる。
+    最初にURL入り形式を返したものを採用し負けは即中断する。
+    中断した負けは成否不明のため健全性に記録しない（完了した
+    失敗だけ記録）。全滅時のみ None を返して GAS 等の次経路へ。"""
     global _SELF_LAST_REASON
     cl = await get_client()
     try:
         bases = core._order_instances_by_health(list(_ALT_INVIDIOUS_INSTANCES))
     except Exception:
         bases = list(_ALT_INVIDIOUS_INSTANCES)
-    for base in bases:
+
+    async def _one(base: str) -> dict | None:
+        global _SELF_LAST_REASON
         _timeout = _budget_timeout(deadline, 8.0)
         if _timeout is None:
             _SELF_LAST_REASON = "budget_exceeded"
@@ -1935,30 +1942,86 @@ async def _fetch_via_instance(video_id: str, cache_key: str, deadline: float | N
             if r.status_code != 200:
                 core._instance_record_failure(base, latency_ms=(time.monotonic()-_t0)*1000)
                 _SELF_LAST_REASON = f"instance_http_{r.status_code}"
-                continue
+                return None
             data = r.json()
             if not isinstance(data, dict) or data.get("error"):
                 core._instance_record_failure(base, latency_ms=(time.monotonic()-_t0)*1000)
                 _SELF_LAST_REASON = "instance_error_body"
-                continue
+                return None
             fs = [f for f in (data.get("formatStreams") or []) if isinstance(f, dict)]
             af = [f for f in (data.get("adaptiveFormats") or []) if isinstance(f, dict)]
             if not any(f.get("url") for f in fs + af):
                 core._instance_record_failure(base, latency_ms=(time.monotonic()-_t0)*1000)
                 _SELF_LAST_REASON = "instance_no_stream_url"
-                continue
+                return None
             core._instance_record_success(base, latency_ms=(time.monotonic()-_t0)*1000)
-            _route_record_success("instance")
-            out = {"formatStreams": fs, "adaptiveFormats": af,
-                   "_source": "invidious-instance", "_invidious_instance": base,
-                   "title": data.get("title") or ""}
-            _self_cache_put(cache_key, out)
-            _SELF_LAST_REASON = ""
-            return out
+            return {"formatStreams": fs, "adaptiveFormats": af,
+                    "_source": "invidious-instance", "_invidious_instance": base,
+                    "title": data.get("title") or ""}
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             core._instance_record_failure(base, latency_ms=(time.monotonic()-_t0)*1000)
             _SELF_LAST_REASON = f"instance_{type(e).__name__}"
-            continue
+            return None
+
+    hedge = 1.0
+    pending = {}
+    next_idx = 0
+    last_start = None
+
+    def _start_next() -> bool:
+        nonlocal next_idx, last_start
+        if next_idx >= len(bases):
+            return False
+        if deadline is not None and deadline - time.monotonic() <= 0.2:
+            return False
+        base = bases[next_idx]
+        next_idx += 1
+        last_start = time.monotonic()
+        pending[asyncio.ensure_future(_one(base))] = base
+        return True
+
+    try:
+        _start_next()
+        while pending:
+            wait_timeout = None
+            if deadline is not None:
+                wait_timeout = max(0.0, deadline - time.monotonic())
+            if next_idx < len(bases):
+                hedge_wait = max(0.0, hedge - (time.monotonic() - last_start))
+                wait_timeout = hedge_wait if wait_timeout is None else min(wait_timeout, hedge_wait)
+            done, _ = await asyncio.wait(
+                set(pending), timeout=wait_timeout,
+                return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                if deadline is not None and deadline - time.monotonic() <= 0.2:
+                    _SELF_LAST_REASON = "budget_exceeded"
+                    break
+                _start_next()
+                continue
+            for task in done:
+                pending.pop(task, None)
+                try:
+                    out = task.result()
+                except asyncio.CancelledError:
+                    out = None
+                if out:
+                    _route_record_success("instance")
+                    _self_cache_put(cache_key, out)
+                    _SELF_LAST_REASON = ""
+                    return out
+            # 失敗で空いたらヘッジを待たず次を即開始する
+            if not pending:
+                _start_next()
+    except asyncio.CancelledError:
+        raise
+    finally:
+        for task in list(pending):
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+            pending.clear()
     _route_record_failure("instance")
     return None
 
@@ -2151,21 +2214,87 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # （各経路のタイムアウトは残り予算で頭打ち）。全経路が劣化／失敗
     # なら、統合済みの最良の劣化結果を最後の砦として返す。
     best = None
-    for _name, fn in active:
-        if deadline is not None and deadline - time.monotonic() <= 0.2:
-            break
-        out = await fn(video_id, cache_key, deadline)
+
+    def _absorb(out):
+        """結果を取り込み、確定（非劣化）ならその結果を返す。"""
+        nonlocal best
         if not out or not _has_stream_url(out):
-            continue
+            return None
         if best is None:
             if not _is_degraded_stream(out):
                 return out
             best = out
-            continue
+            return None
         best = _merge_stream_results(best, out)
         if not _is_degraded_stream(best):
             _self_cache_put(cache_key, best)
             return best
+        return None
+
+    # v2.23 高速化＋安定化: 先頭の instance が2秒返らなければ
+    # 自前API（GAS中継）を並行で開始する（ユーザー指示「早く自前の
+    # APIを当てさせて」）。どちらか非劣化で返れば勝ち、劣化は
+    # マージして残りを待つ。両方失敗／劣化なら従来通り
+    # Vercel → 直結へ進むため、darkness 等で再生できる確実性は
+    # 落とさない。instance が速く成功すれば GAS は開始しない。
+    rest = active
+    if [n for n, _ in active[:2]] == ["instance", "gas"]:
+        rest = active[2:]
+        _tasks = {}
+        _started = time.monotonic()
+        _tasks[asyncio.ensure_future(
+            active[0][1](video_id, cache_key, deadline))] = "instance"
+        _gas_started = False
+        try:
+            while _tasks:
+                _wait = None
+                if deadline is not None:
+                    _wait = max(0.0, deadline - time.monotonic())
+                if not _gas_started:
+                    _hedge_wait = max(0.0, 2.0 - (time.monotonic() - _started))
+                    _wait = _hedge_wait if _wait is None else min(_wait, _hedge_wait)
+                _done, _ = await asyncio.wait(
+                    set(_tasks), timeout=_wait,
+                    return_when=asyncio.FIRST_COMPLETED)
+                if not _done:
+                    if deadline is not None and deadline - time.monotonic() <= 0.2:
+                        break
+                    if not _gas_started:
+                        _gas_started = True
+                        _tasks[asyncio.ensure_future(
+                            active[1][1](video_id, cache_key, deadline))] = "gas"
+                        continue
+                    break
+                for _task in _done:
+                    _tasks.pop(_task, None)
+                    try:
+                        _out = _task.result()
+                    except asyncio.CancelledError:
+                        _out = None
+                    except Exception:
+                        _out = None
+                    _final = _absorb(_out)
+                    if _final is not None:
+                        return _final
+                # instance が速く失敗したらヘッジを待たず GAS を即開始
+                if not _tasks and not _gas_started:
+                    if deadline is not None and deadline - time.monotonic() <= 0.2:
+                        break
+                    _gas_started = True
+                    _tasks[asyncio.ensure_future(
+                        active[1][1](video_id, cache_key, deadline))] = "gas"
+        finally:
+            for _task in list(_tasks):
+                _task.cancel()
+            if _tasks:
+                await asyncio.gather(*_tasks, return_exceptions=True)
+    for _name, fn in rest:
+        if deadline is not None and deadline - time.monotonic() <= 0.2:
+            break
+        out = await fn(video_id, cache_key, deadline)
+        _final = _absorb(out)
+        if _final is not None:
+            return _final
     if best is not None:
         # 劣化のまま確定。短 TTL でだけキャッシュし、次回取り直せるようにする。
         _self_cache_put(cache_key, best)
