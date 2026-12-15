@@ -41,6 +41,16 @@
       </section>
     </div>
 
+    <!-- v2.52 ピン留め（お気に入りの動画／マイプレイリスト、最大10件・端末内） -->
+    <section class="lib-pinned-shelf" id="pinnedShelf" aria-label="ピン留め" hidden>
+      <div class="lib-pinned-head">
+        <h2 class="lib-pinned-title">ピン留め</h2>
+        <span class="lib-pinned-count" id="pinnedCount"></span>
+        <span class="lib-import-msg" id="pinnedMsg" aria-live="polite"></span>
+      </div>
+      <div class="lib-pinned-grid" id="pinnedGrid"></div>
+    </section>
+
     <div class="lib-tabs">
       <button class="lib-tab active" data-tab="subs">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="15" height="15"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
@@ -196,6 +206,14 @@
     <!-- 視聴履歴 -->
     <div class="lib-content" id="histPanel" hidden>
       <div class="lib-hist-toolbar" id="histToolbar" hidden>
+        <label class="lib-pl-sort-label" for="histViewSelect">表示
+          <select class="lib-pl-sort-select" id="histViewSelect">
+            <option value="date" selected>日付別</option>
+            <option value="channel">チャンネル別まとめ</option>
+          </select>
+        </label>
+        <button class="lib-action-btn" id="histQueueBtn" type="button">表示中の上位10件をキューに追加</button>
+        <span class="lib-import-msg" id="histMsg" aria-live="polite"></span>
         <button class="lib-clear-btn" id="clearHistBtn">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
           履歴をすべて削除
@@ -207,6 +225,7 @@
         <p class="lib-empty-hint">動画を視聴すると自動的に記録されます</p>
       </div>
       <div class="video-grid" id="histGrid"></div>
+      <div class="lib-hist-channels" id="histChannelGroups" hidden></div>
     </div>
 
     <!-- ショート視聴履歴 -->
@@ -348,6 +367,20 @@
 
       <!-- 動画お気に入り -->
       <div id="favVideosPanel">
+        <div class="lib-view-tools" id="favViewTools" hidden>
+          <input type="search" class="lib-view-search" id="favSearch"
+                 placeholder="お気に入り内を検索（タイトル・チャンネル名、空白でAND）"
+                 autocomplete="off" aria-label="お気に入り内を検索" />
+          <label class="lib-pl-sort-label" for="favSort">並び替え
+            <select class="lib-pl-sort-select" id="favSort">
+              <option value="added" selected>追加順</option>
+              <option value="title">タイトル順</option>
+              <option value="length">長さ順（長い順）</option>
+              <option value="channel">チャンネル順</option>
+            </select>
+          </label>
+          <span class="lib-pl-view-count" id="favViewCount" aria-live="polite"></span>
+        </div>
         <div class="lib-hist-toolbar" id="favToolbar" hidden>
           <button class="lib-clear-btn" id="clearFavBtn">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
@@ -397,6 +430,20 @@
 
     <!-- あとで見る (v2.24) -->
     <div class="lib-content" id="wlPanel" hidden>
+      <div class="lib-view-tools" id="wlViewTools" hidden>
+        <input type="search" class="lib-view-search" id="wlSearch"
+               placeholder="あとで見る内を検索（タイトル・チャンネル名、空白でAND）"
+               autocomplete="off" aria-label="あとで見る内を検索" />
+        <label class="lib-pl-sort-label" for="wlSort">並び替え
+          <select class="lib-pl-sort-select" id="wlSort">
+            <option value="added" selected>追加順</option>
+            <option value="title">タイトル順</option>
+            <option value="length">長さ順（長い順）</option>
+            <option value="channel">チャンネル順</option>
+          </select>
+        </label>
+        <span class="lib-pl-view-count" id="wlViewCount" aria-live="polite"></span>
+      </div>
       <div class="lib-hist-toolbar" id="wlToolbar" hidden>
         <button class="lib-action-btn" id="wlPruneBtn" type="button">視聴済みを整理</button>
         <button class="lib-clear-btn" id="clearWlBtn" type="button">すべて削除</button>

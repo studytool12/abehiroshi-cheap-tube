@@ -291,6 +291,8 @@ document.addEventListener('DOMContentLoaded', () => {
   renderPlaylistList();
   renderFavorites();
   renderWatchLater();
+  renderPinnedShelf();
+  initLibViewTools();
   renderResumeShelf();
   renderStatsPanel();
   renderNotesPanel();
@@ -322,6 +324,9 @@ function initLibSearch() {
   input.addEventListener('input', () => {
     libSearchQuery = input.value.trim().toLowerCase();
     applyLibSearch();
+    /* v2.52 チャンネル別まとめは検索語で描き直す */
+    if (typeof currentHistView === 'function'
+        && currentHistView() === 'channel') renderHistory();
   });
   kind.addEventListener('change', () => {
     if (kind.value === 'all') return;
@@ -675,6 +680,97 @@ function renderSubs() {
 }
 
 /* ===== HISTORY ===== */
+/* v2.52 履歴の表示方法（日付別が既定／チャンネル別まとめ）と展開状態 */
+const histExpandedChannels = new Set();
+function currentHistView() {
+  try { return abeLibNormalizeHistView(localStorage.getItem(ABE_LIB_HIST_VIEW_KEY)); }
+  catch (_) { return 'date'; }
+}
+/* キュー追加の対象になる「表示中」の履歴（表示方法の順序＋ライブラリ内検索） */
+function displayedHistoryItems(hist) {
+  const ordered = currentHistView() === 'channel'
+    ? abeLibGroupHistoryByChannel(hist).flatMap(g => g.items)
+    : hist.slice();
+  const q = libSearchQuery;
+  if (!q) return ordered;
+  return ordered.filter(v =>
+    ((v.title || '') + ' ' + (v.author || '')).toLowerCase().includes(q));
+}
+function renderHistoryChannelGroups(hist) {
+  const box = document.getElementById('histChannelGroups');
+  if (!box) return;
+  box.textContent = '';
+  const q = libSearchQuery;
+  for (const group of abeLibGroupHistoryByChannel(hist)) {
+    const items = q
+      ? group.items.filter(v =>
+          ((v.title || '') + ' ' + (v.author || '')).toLowerCase().includes(q))
+      : group.items;
+    if (!items.length) continue;
+    const sec = document.createElement('section');
+    sec.className = 'lib-hist-channel';
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'lib-hist-channel-head';
+    const expanded = histExpandedChannels.has(group.key);
+    head.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    const name = document.createElement('span');
+    name.className = 'lib-hist-channel-name';
+    name.textContent = group.author;
+    const meta = document.createElement('span');
+    meta.className = 'lib-hist-channel-meta';
+    const totalText = group.knownCount
+      ? '合計 ' + abeLibFormatTotalDuration(group.totalSec)
+        + (group.knownCount < group.count
+          ? '（長さ不明 ' + (group.count - group.knownCount) + '件を除く）' : '')
+      : '合計時間は不明';
+    meta.textContent = items.length + '件 ／ ' + totalText;
+    const toggle = document.createElement('span');
+    toggle.className = 'lib-hist-channel-toggle';
+    toggle.textContent = expanded ? '閉じる' : '動画一覧を開く';
+    head.appendChild(name);
+    head.appendChild(meta);
+    head.appendChild(toggle);
+    const list = document.createElement('div');
+    list.className = 'video-grid lib-hist-channel-list';
+    list.hidden = !expanded;
+    let rendered = false;
+    const renderItems = () => {
+      if (rendered) return;
+      rendered = true;
+      const missingIcons = [];
+      items.forEach(v => {
+        const card = createVideoCard(v);
+        if (!card) return;
+        const dateEl = document.createElement('div');
+        dateEl.className = 'lib-hist-date';
+        dateEl.textContent = formatLibDate(v.watchedAt);
+        card.appendChild(dateEl);
+        list.appendChild(card);
+        if (!v.authorThumbnails && v.authorId) {
+          missingIcons.push({ card, authorId: v.authorId });
+        }
+      });
+      if (missingIcons.length > 0) fillMissingIcons(missingIcons);
+    };
+    if (expanded) renderItems();
+    head.addEventListener('click', () => {
+      const nowExpanded = list.hidden;
+      list.hidden = !nowExpanded;
+      head.setAttribute('aria-expanded', nowExpanded ? 'true' : 'false');
+      toggle.textContent = nowExpanded ? '閉じる' : '動画一覧を開く';
+      if (nowExpanded) {
+        histExpandedChannels.add(group.key);
+        renderItems();
+      } else {
+        histExpandedChannels.delete(group.key);
+      }
+    });
+    sec.appendChild(head);
+    sec.appendChild(list);
+    box.appendChild(sec);
+  }
+}
 function renderHistory() {
   const hist = getHistory();
   const grid = document.getElementById('histGrid');
@@ -685,15 +781,39 @@ function renderHistory() {
 
   count.textContent = hist.length > 0 ? hist.length : '';
 
+  const channelBox = document.getElementById('histChannelGroups');
+  const viewSel = document.getElementById('histViewSelect');
+  if (viewSel) viewSel.value = currentHistView();
   if (!hist.length) {
     empty.hidden = false;
     toolbar.hidden = true;
     grid.innerHTML = '';
+    if (channelBox) { channelBox.hidden = true; channelBox.textContent = ''; }
     return;
   }
   empty.hidden = true;
   toolbar.hidden = false;
   grid.innerHTML = '';
+
+  /* v2.52 チャンネル別まとめ表示（既定の日付別は従来通り） */
+  if (currentHistView() === 'channel') {
+    grid.hidden = true;
+    if (channelBox) {
+      channelBox.hidden = false;
+      renderHistoryChannelGroups(hist);
+    }
+    const clearBtnCh = document.getElementById('clearHistBtn');
+    if (clearBtnCh) clearBtnCh.onclick = () => {
+      if (confirm('視聴履歴をすべて削除しますか？')) {
+        clearHistory();
+        histExpandedChannels.clear();
+        renderHistory();
+      }
+    };
+    return;
+  }
+  grid.hidden = false;
+  if (channelBox) { channelBox.hidden = true; channelBox.textContent = ''; }
 
   const missingIcons = [];
   // v2.35 日付グループ見出し（今日／昨日／今週／それ以前）
@@ -878,7 +998,11 @@ function renderPlaylistList() {
       </div>
     `;
     card.addEventListener('click', () => openPlaylistDetail(pl.id));
-    grid.appendChild(card);
+    const wrap = document.createElement('div');
+    wrap.className = 'lib-pl-card-wrap';
+    wrap.appendChild(card);
+    wrap.appendChild(makePinButton('playlist', pl.id));
+    grid.appendChild(wrap);
   });
   applyLibSearch();
 }
@@ -1207,6 +1331,7 @@ function renderAllLibrary() {
   if (currentPlId && getPlaylist(currentPlId)) openPlaylistDetail(currentPlId);
   renderFavorites();
   renderWatchLater();
+  renderPinnedShelf();
   renderResumeShelf();
   renderStatsPanel();
   runCrossSearch();
@@ -1353,19 +1478,49 @@ function renderFavVideos() {
   const empty = document.getElementById('favEmpty');
   const toolbar = document.getElementById('favToolbar');
   const clearBtn = document.getElementById('clearFavBtn');
+  /* v2.52 絞り込み・並び替え表示（表示のみ・追加順の元データは不変） */
+  const tools = document.getElementById('favViewTools');
+  const sortSel = document.getElementById('favSort');
+  const viewCount = document.getElementById('favViewCount');
+  if (tools) tools.hidden = !favs.length;
+  if (sortSel) sortSel.value = currentLibViewSort(ABE_LIB_FAV_SORT_KEY);
+  const entries = abeLibViewVideos(favs, favViewQuery,
+    currentLibViewSort(ABE_LIB_FAV_SORT_KEY));
+  if (viewCount) {
+    viewCount.textContent = favs.length
+      ? (favViewQuery.trim()
+        ? entries.length + '件表示（全' + favs.length + '件）'
+        : favs.length + '件')
+      : '';
+  }
 
   if (!favs.length) {
+    restoreLibEmptyText(empty);
     empty.hidden = false;
     toolbar.hidden = true;
     grid.innerHTML = '';
     return;
   }
-  empty.hidden = true;
   toolbar.hidden = false;
   grid.innerHTML = '';
+  if (!entries.length) {
+    setLibEmptyNoMatch(empty);
+    empty.hidden = false;
+    clearBtn.onclick = () => {
+      if (confirm('お気に入りの動画をすべて削除しますか？')) {
+        clearFavorites();
+        renderFavVideos();
+        updateFavCount();
+        renderPinnedShelf();
+      }
+    };
+    return;
+  }
+  restoreLibEmptyText(empty);
+  empty.hidden = true;
 
   const missingIcons = [];
-  favs.forEach(v => {
+  entries.forEach(({ video: v }) => {
     const card = createVideoCard(v);
     if (card) {
       const wrap = document.createElement('div');
@@ -1380,9 +1535,11 @@ function renderFavVideos() {
         removeFavorite(v.videoId);
         renderFavVideos();
         updateFavCount();
+        renderPinnedShelf();
       });
       wrap.appendChild(card);
       wrap.appendChild(delBtn);
+      wrap.appendChild(makePinButton('fav-video', v.videoId));
       grid.appendChild(wrap);
       if (!v.authorThumbnails && v.authorId) {
         missingIcons.push({ card, authorId: v.authorId });
@@ -1396,6 +1553,7 @@ function renderFavVideos() {
       clearFavorites();
       renderFavVideos();
       updateFavCount();
+      renderPinnedShelf();
     }
   };
 }
@@ -1552,10 +1710,34 @@ function renderWatchLater() {
   const toolbar = document.getElementById('wlToolbar');
   if (!grid || !empty || !count) return;
   count.textContent = list.length > 0 ? list.length : '';
-  empty.hidden = list.length > 0;
   if (toolbar) toolbar.hidden = !list.length;
+  /* v2.52 絞り込み・並び替え表示（表示のみ・追加順の元データは不変） */
+  const tools = document.getElementById('wlViewTools');
+  const sortSel = document.getElementById('wlSort');
+  const viewCount = document.getElementById('wlViewCount');
+  if (tools) tools.hidden = !list.length;
+  if (sortSel) sortSel.value = currentLibViewSort(ABE_LIB_WL_SORT_KEY);
+  const entries = abeLibViewVideos(list, wlViewQuery,
+    currentLibViewSort(ABE_LIB_WL_SORT_KEY));
+  if (viewCount) {
+    viewCount.textContent = list.length
+      ? (wlViewQuery.trim()
+        ? entries.length + '件表示（全' + list.length + '件）'
+        : list.length + '件')
+      : '';
+  }
+  if (!list.length) {
+    restoreLibEmptyText(empty);
+    empty.hidden = false;
+  } else if (!entries.length) {
+    setLibEmptyNoMatch(empty);
+    empty.hidden = false;
+  } else {
+    restoreLibEmptyText(empty);
+    empty.hidden = true;
+  }
   grid.innerHTML = '';
-  list.forEach(v => {
+  entries.forEach(({ video: v }) => {
     const card = createVideoCard(v);
     if (card) grid.appendChild(card);
   });
@@ -1777,4 +1959,201 @@ function renderNotesPanel() {
   input.addEventListener('input', render);
   render();
 }
+
+/* ===== v2.52 ライブラリ仕上げ（UI配線・端末内処理のみ） =====
+   お気に入り／あとで見るの絞り込み・並び替え表示（端末記憶・元データ不変）、
+   履歴のチャンネル別まとめ切替と一括キュー追加、ピン留め棚（最大10件）。 */
+let favViewQuery = '';
+let wlViewQuery = '';
+
+function currentLibViewSort(key) {
+  try { return abeLibNormalizeViewSort(localStorage.getItem(key)); }
+  catch (_) { return 'added'; }
+}
+
+function getLibPins() {
+  try {
+    return abeLibNormalizePins(JSON.parse(localStorage.getItem(ABE_LIB_PINS_KEY) || '[]'));
+  } catch (_) { return []; }
+}
+function saveLibPins(pins) {
+  try {
+    localStorage.setItem(ABE_LIB_PINS_KEY,
+      JSON.stringify(abeLibNormalizePins(pins)));
+  } catch (_) {}
+}
+function showPinnedMsg(text) {
+  const el = document.getElementById('pinnedMsg');
+  if (el) el.textContent = text || '';
+}
+/* 画面上のピン留めボタンの表示を現在の保存状態にそろえる */
+function syncPinButtons() {
+  const pins = getLibPins();
+  document.querySelectorAll('[data-pin-kind]').forEach(btn => {
+    const pinned = abeLibIsPinned(pins, btn.dataset.pinKind, btn.dataset.pinId);
+    btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+    btn.textContent = pinned ? 'ピン留め中' : 'ピン留め';
+    btn.title = pinned ? 'ピン留めを外す' : 'ライブラリ上部にピン留めする';
+  });
+}
+function makePinButton(kind, id) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'lib-pin-btn';
+  btn.dataset.pinKind = kind;
+  btn.dataset.pinId = id;
+  const pinned = abeLibIsPinned(getLibPins(), kind, id);
+  btn.setAttribute('aria-pressed', pinned ? 'true' : 'false');
+  btn.textContent = pinned ? 'ピン留め中' : 'ピン留め';
+  btn.title = pinned ? 'ピン留めを外す' : 'ライブラリ上部にピン留めする';
+  btn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleLibPin(kind, id);
+  });
+  return btn;
+}
+function toggleLibPin(kind, id) {
+  const result = abeLibTogglePin(getLibPins(), kind, id, Date.now());
+  if (result.error === 'full') {
+    showPinnedMsg('ピン留めは最大' + ABE_LIB_PIN_MAX
+      + '件までです。どれかを外してから追加してください');
+    const shelf = document.getElementById('pinnedShelf');
+    if (shelf) shelf.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    return;
+  }
+  if (result.error) return;
+  saveLibPins(result.pins);
+  showPinnedMsg(result.pinned ? 'ピン留めしました' : 'ピン留めを外しました');
+  renderPinnedShelf();
+  syncPinButtons();
+}
+
+function renderPinnedShelf() {
+  const shelf = document.getElementById('pinnedShelf');
+  const grid = document.getElementById('pinnedGrid');
+  const count = document.getElementById('pinnedCount');
+  if (!shelf || !grid) return;
+  const favorites = (typeof getFavorites === 'function') ? getFavorites() : [];
+  const playlists = (typeof getPlaylists === 'function') ? getPlaylists() : [];
+  /* 本体が消えたピンは取り除いて上限の空きを戻す */
+  const stored = getLibPins();
+  const pruned = abeLibPrunePins(stored, favorites, playlists);
+  if (pruned.length !== stored.length) saveLibPins(pruned);
+  const resolved = abeLibResolvePins(pruned, favorites, playlists);
+  shelf.hidden = !resolved.length;
+  if (count) {
+    count.textContent = resolved.length
+      ? resolved.length + '件（最大' + ABE_LIB_PIN_MAX + '件）' : '';
+  }
+  grid.textContent = '';
+  const missingIcons = [];
+  for (const item of resolved) {
+    const wrap = document.createElement('div');
+    wrap.className = 'lib-pinned-item';
+    if (item.kind === 'fav-video') {
+      const card = createVideoCard(item.video);
+      if (!card) continue;
+      wrap.appendChild(card);
+      if (!item.video.authorThumbnails && item.video.authorId) {
+        missingIcons.push({ card, authorId: item.video.authorId });
+      }
+    } else {
+      const pl = item.playlist;
+      const videos = Array.isArray(pl.videos) ? pl.videos : [];
+      const thumb = videos.length > 0 ? getThumbnailUrl(videos[0].videoId) : null;
+      const card = document.createElement('div');
+      card.className = 'lib-pl-card';
+      card.innerHTML = `
+        <div class="lib-pl-card-thumb">
+          ${thumb
+            ? `<img src="${thumb}" alt="" loading="lazy" onload="this.classList.add('loaded')" />`
+            : `<div class="lib-pl-card-thumb-empty"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></div>`
+          }
+          <div class="lib-pl-card-count">${videos.length}本</div>
+        </div>
+        <div class="lib-pl-card-info">
+          <div class="lib-pl-card-name">${escapeHtml(pl.name)}</div>
+          <div class="lib-pl-card-date">作成日 ${formatLibDate(pl.createdAt)}</div>
+        </div>
+      `;
+      card.addEventListener('click', () => {
+        const btn = document.querySelector('.lib-tab[data-tab="playlists"]');
+        if (btn) btn.click();
+        openPlaylistDetail(pl.id);
+      });
+      wrap.appendChild(card);
+    }
+    const kindLabel = document.createElement('div');
+    kindLabel.className = 'lib-pinned-kind';
+    kindLabel.textContent = item.kind === 'fav-video'
+      ? 'お気に入りの動画' : 'マイプレイリスト';
+    wrap.appendChild(kindLabel);
+    wrap.appendChild(makePinButton(item.kind, item.id));
+    grid.appendChild(wrap);
+  }
+  if (missingIcons.length > 0) fillMissingIcons(missingIcons);
+}
+
+function initLibViewTools() {
+  const wireView = (searchId, sortId, sortKey, setQuery, render) => {
+    const search = document.getElementById(searchId);
+    if (search) {
+      search.addEventListener('input', () => {
+        setQuery(search.value);
+        render();
+        applyLibSearch();
+      });
+    }
+    const sort = document.getElementById(sortId);
+    if (sort) {
+      sort.value = currentLibViewSort(sortKey);
+      sort.addEventListener('change', () => {
+        try {
+          localStorage.setItem(sortKey, abeLibNormalizeViewSort(sort.value));
+        } catch (_) {}
+        render();
+        applyLibSearch();
+      });
+    }
+  };
+  wireView('favSearch', 'favSort', ABE_LIB_FAV_SORT_KEY,
+    q => { favViewQuery = q; }, renderFavVideos);
+  wireView('wlSearch', 'wlSort', ABE_LIB_WL_SORT_KEY,
+    q => { wlViewQuery = q; }, renderWatchLater);
+
+  const histViewSel = document.getElementById('histViewSelect');
+  if (histViewSel) {
+    histViewSel.value = currentHistView();
+    histViewSel.addEventListener('change', () => {
+      try {
+        localStorage.setItem(ABE_LIB_HIST_VIEW_KEY,
+          abeLibNormalizeHistView(histViewSel.value));
+      } catch (_) {}
+      renderHistory();
+    });
+  }
+  const queueBtn = document.getElementById('histQueueBtn');
+  if (queueBtn) {
+    queueBtn.addEventListener('click', () => {
+      const msg = document.getElementById('histMsg');
+      const targets = abeLibTopForQueue(
+        displayedHistoryItems(getHistory()), ABE_LIB_QUEUE_BULK_MAX);
+      if (!targets.length || typeof addToPlayQueue !== 'function') {
+        if (msg) msg.textContent = 'キューに追加できる動画がありません';
+        return;
+      }
+      let queueLen = 0;
+      for (const v of targets) {
+        const n = addToPlayQueue(v);
+        if (n >= 0) queueLen = n;
+      }
+      if (msg) {
+        msg.textContent = '表示中の上位' + targets.length
+          + '件を再生キューに追加しました（キュー全' + queueLen + '件）';
+      }
+    });
+  }
+}
+
 })();
