@@ -107,11 +107,9 @@
       align-items: center;
       gap: 0.75rem;
       padding: 0.65rem 1.1rem;
-      background-color: var(--surface2);
-      background-image: linear-gradient(135deg, var(--accent-grad-a), var(--accent-grad-b));
+      background: var(--surface);
       border-bottom: 1px solid var(--border);
-      color: #fff;
-      box-shadow: 0 2px 14px var(--accent-glow);
+      color: var(--text);
     }
     html.in-iframe .chat-topbar { display: none !important; }
 
@@ -122,11 +120,12 @@
       display: inline-flex;
       align-items: center;
       gap: 0.4rem;
+      min-height: 44px;
       padding: 0.4rem 0.95rem;
       border-radius: 999px;
-      border: 1.5px solid rgba(255, 255, 255, 0.55);
-      background: rgba(0, 0, 0, 0.18);
-      color: #fff;
+      border: 1px solid var(--border);
+      background: var(--surface2);
+      color: var(--text);
       font-size: 0.85rem;
       font-weight: 600;
       text-decoration: none;
@@ -134,7 +133,7 @@
       white-space: nowrap;
       transition: background 0.2s, border-color 0.2s;
     }
-    .topbar-btn:hover { background: rgba(0, 0, 0, 0.34); border-color: #fff; }
+    .topbar-btn:hover { background: var(--bg); border-color: var(--accent); }
 
     #messages {
       flex: 1;
@@ -143,14 +142,14 @@
       display: flex;
       flex-direction: column;
       gap: 0.55rem;
-      max-width: 860px;
+      max-width: 1000px;
       width: 100%;
       margin: 0 auto;
     }
 
     .msg {
       align-self: flex-start;
-      max-width: 82%;
+      max-width: 72%;
       background: var(--bubble-other);
       border: 1px solid var(--border);
       border-radius: 16px;
@@ -159,11 +158,26 @@
       word-break: break-word;
       white-space: pre-wrap;
     }
+    .msg.own {
+      align-self: flex-end;
+      background: var(--accent-grad-a);
+      border-color: transparent;
+      border-bottom-left-radius: 16px;
+      border-bottom-right-radius: 4px;
+      color: #fff;
+    }
+    .msg.own .meta, .msg.own .name { color: rgba(255,255,255,.85); }
+    .msg .adult-warn {
+      font-size: 0.78rem; line-height: 1.55; color: var(--error);
+      margin-bottom: 0.35rem;
+    }
+    .msg .adult-warn a { color: inherit; text-decoration: underline; }
+    .msg details.adult-fold summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); }
     .msg .meta {
       display: flex;
       align-items: center;
       gap: 0.45rem;
-      margin-bottom: 0.2rem;
+      margin-bottom: 6px;
       font-size: 0.75rem;
       color: var(--muted);
     }
@@ -199,7 +213,7 @@
       padding: 0.7rem 1rem calc(0.7rem + env(safe-area-inset-bottom));
     }
     .composer-inner {
-      max-width: 860px;
+      max-width: 1000px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
@@ -209,8 +223,9 @@
     #name-input {
       width: 10.5rem;
       max-width: 38vw;
+      min-height: 48px;
       padding: 0.55rem 0.8rem;
-      border: 1.5px solid var(--border);
+      border: 1px solid var(--border);
       border-radius: 999px;
       font-size: 0.9rem;
       color: var(--text);
@@ -219,8 +234,9 @@
     }
     #text-input {
       flex: 1;
+      min-height: 48px;
       padding: 0.55rem 0.95rem;
-      border: 1.5px solid var(--border);
+      border: 1px solid var(--border);
       border-radius: 999px;
       font-size: 0.95rem;
       color: var(--text);
@@ -234,6 +250,7 @@
       box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
     }
     #send-btn {
+      min-height: 48px;
       padding: 0.55rem 1.4rem;
       border: none;
       border-radius: 999px;
@@ -294,6 +311,7 @@
       </div>
       <div class="status-row">
         <div id="status-line"></div>
+        <span style="font-size:.75rem;color:var(--muted)">最新200件まで保存され、ログインした利用者に表示されます</span>
         <button id="retry-btn" type="button" hidden>再試行</button>
       </div>
     </div>
@@ -375,6 +393,20 @@
   // 自分の送信分で進めると、その直前に他人が投稿した未受信分を
   // 次回ポーリングが飛ばしてしまい、再読み込みまで見えなくなる。
   // 自分の分は knownIds で重複を防ぎ、次回ポーリングで位置が追いつく。
+  var ADULT_HOSTS = ['pornhub.com','xvideos.com','xnxx.com','xhamster.com','redtube.com','youporn.com','spankbang.com','eporner.com','youjizz.com','tube8.com','beeg.com','stripchat.com','chaturbate.com'];
+  function hasAdultLink(text) {
+    var urls = String(text || '').match(/https?:\/\/[^\s<>"']+/gi) || [];
+    for (var i = 0; i < urls.length; i++) {
+      try {
+        var host = new URL(urls[i]).hostname.toLowerCase();
+        for (var j = 0; j < ADULT_HOSTS.length; j++) {
+          if (host === ADULT_HOSTS[j] || host.endsWith('.' + ADULT_HOSTS[j])) return true;
+        }
+      } catch (e) {}
+    }
+    return false;
+  }
+  var sentIds = {};
   function renderMessage(m, advanceCursor) {
     if (!m || m.id == null || knownIds[m.id]) return false;
     knownIds[m.id] = true;
@@ -382,12 +414,20 @@
     var empty = document.getElementById('empty-notice');
     if (empty) empty.remove();
     var div = document.createElement('div');
-    div.className = 'msg';
+    var myName = '';
+    try { myName = (localStorage.getItem('chat_name') || '').trim(); } catch (e) {}
+    var isOwn = !!sentIds[String(m.id)] || (myName && m.name === myName);
+    div.className = 'msg' + (isOwn ? ' own' : '');
+    var bodyHtml = '<div class="text">' + esc(m.text) + '</div>';
+    if (hasAdultLink(m.text)) {
+      bodyHtml = '<div class="adult-warn">成人向けサイトへのリンクが含まれています。' +
+        '<a href="/contact">通報・相談はこちら</a></div>' +
+        '<details class="adult-fold"><summary>内容を表示</summary>' + bodyHtml + '</details>';
+    }
     div.innerHTML =
       '<div class="meta"><span class="name">' + esc(m.name) + '</span>' +
       '<span class="role-badge ' + esc(m.role) + '">' + roleLabel(m.role) + '</span>' +
-      '<span>' + fmtTime(m.ts) + '</span></div>' +
-      '<div class="text">' + esc(m.text) + '</div>';
+      '<span>' + fmtTime(m.ts) + '</span></div>' + bodyHtml;
     div.dataset.id = m.id;
     // id 順に差し込む。自分の投稿を先に表示した後で、その直前の
     // 他人の投稿がポーリングで届いても順序が逆にならない。
@@ -649,6 +689,7 @@
       if (textEl.value === sentValue) textEl.value = '';
       updateCount();
       setStatus('', false);
+      if (data.message && data.message.id != null) sentIds[String(data.message.id)] = true;
       renderMessage(data.message, false);
       messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {

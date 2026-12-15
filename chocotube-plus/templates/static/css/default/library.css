@@ -731,7 +731,7 @@ body.page-library .fav-pl-card:hover {
 
 /* ===== DOWNLOAD PAGE ===== */
 body.page-dl .dl-main {
-  max-width: 900px;
+  max-width: 960px;
   margin: 0 auto;
   padding: 56px 24px 64px;
 }
@@ -742,17 +742,17 @@ body.page-dl .dl-form-wrap {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  max-width: 760px;
+  max-width: 920px;
   margin: 0 auto 32px;
-  padding: 32px 24px;
+  padding: 28px 32px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;
 }
 
 body.page-dl .dl-form-icon {
-  width: 64px;
-  height: 64px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   background: rgba(var(--accent-rgb), 0.15);
   border: 1.5px solid rgba(var(--accent-rgb), 0.35);
@@ -760,12 +760,12 @@ body.page-dl .dl-form-icon {
   align-items: center;
   justify-content: center;
   color: var(--accent-bright);
-  margin-bottom: 1.1rem;
+  margin-bottom: 14px;
   box-shadow: none;
 }
 
 body.page-dl .dl-form-title {
-  font-size: 1.7rem;
+  font-size: 1.625rem;
   font-weight: 800;
   color: var(--text);
   margin: 0 0 0.5rem;
@@ -773,9 +773,9 @@ body.page-dl .dl-form-title {
 }
 
 body.page-dl .dl-form-desc {
-  font-size: 0.9375rem;
+  font-size: 1rem;
   color: var(--muted);
-  margin: 0 0 16px;
+  margin: 0 0 22px;
   line-height: 1.6;
 }
 
@@ -1863,4 +1863,20 @@ body.page-subscriptions .subs-feed-date {
   color: var(--muted);
   opacity: 0.7;
   padding: 0 0.4rem 0.4rem;
+}
+
+/* v2.38: ダウンロード履歴カードをフォームと同じ幅・角丸・面に統一 */
+body.page-dl .dl-history {
+  max-width: 920px;
+  margin-left: auto;
+  margin-right: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px 32px;
+}
+body.page-dl .dl-history-empty { text-align: center; }
+body.page-dl .dl-history-empty .dl-empty-icon { width: 28px; height: 28px; }
+@media (max-width: 640px) {
+  body.page-dl .dl-form-wrap, body.page-dl .dl-history { padding: 22px 18px; }
 }

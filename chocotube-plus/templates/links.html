@@ -9,10 +9,14 @@
       配布リンク集
     </h1>
     <p class="dist-subtitle">カテゴリ別のリンク集です。各リンクの状態（生存／到達不可）は確認日（{{ links_checked_date }}）時点の記録です。</p>
+    <div class="dist-tools">
+      <input type="search" id="distFilter" class="dist-filter" placeholder="リンク名・ドメイン・分類で絞り込む" aria-label="リンクを絞り込む">
+      <span class="dist-count" id="distCount" aria-live="polite"></span>
+    </div>
   </div>
 
   {% for group in link_groups %}
-  <section class="dist-section">
+  <section class="dist-section" data-dist-section>
     <h2 class="dist-section-title">{{ group.label }}</h2>
     <div class="dist-list">
       {% for link in group.links %}
@@ -37,10 +41,19 @@
 
 <style>
 .dist-main {
-  max-width: 960px;
+  max-width: 1120px;
   margin: 0 auto;
   padding: 2rem 1.5rem 5rem;
 }
+.dist-tools { display: flex; align-items: center; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+.dist-filter {
+  flex: 1 1 280px; max-width: 480px; min-height: 48px;
+  padding: 10px 16px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface);
+  color: var(--text); font-size: 1rem; font-family: inherit; outline: none;
+}
+.dist-filter:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.16); }
+.dist-count { color: var(--muted); font-size: .875rem; }
 
 .dist-header { margin-bottom: 2rem; }
 
@@ -48,7 +61,7 @@
   display: flex;
   align-items: center;
   gap: 0.6rem;
-  font-size: 1.4rem;
+  font-size: 1.625rem;
   font-weight: 800;
   color: var(--text);
   margin-bottom: 0.4rem;
@@ -85,11 +98,13 @@
   justify-content: space-between;
   gap: 1rem;
   flex-wrap: wrap;
+  min-height: 60px;
   background: var(--card-bg);
   border: 1px solid var(--border);
-  border-radius: 0;
-  padding: 0.8rem 1rem;
+  border-radius: 12px;
+  padding: 13px 16px;
 }
+.dist-entry[hidden], .dist-section[hidden] { display: none; }
 
 .dist-entry-main {
   display: flex;
@@ -99,18 +114,20 @@
 }
 
 .dist-entry-name {
-  color: var(--accent);
+  color: var(--text);
+  font-size: 1rem;
   font-weight: 700;
-  text-decoration: underline;
+  text-decoration: none;
 }
 
 .dist-entry-name:hover {
   color: var(--accent-bright);
+  text-decoration: underline;
 }
 
 .dist-entry-host {
   color: var(--muted);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   word-break: break-all;
 }
 
@@ -122,23 +139,23 @@
 }
 
 .dist-chip {
-  font-size: 0.72rem;
-  color: var(--accent-bright);
+  font-size: 0.75rem;
+  color: var(--muted);
   border: 1px solid var(--border);
-  border-radius: 0;
-  padding: 0.15rem 0.55rem;
+  border-radius: 6px;
+  padding: 3px 8px;
 }
 
 .dist-added {
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
   color: var(--muted);
 }
 
 .dist-badge {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  border-radius: 0;
-  padding: 0.2rem 0.6rem;
+  border-radius: 6px;
+  padding: 4px 9px;
   border: 1px solid var(--border);
   color: var(--muted);
   background: var(--surface);
@@ -154,6 +171,10 @@
   opacity: 0.75;
 }
 
+@media (max-width: 760px) {
+  .dist-added { display: none; }
+  .dist-entry-main { flex-direction: column; align-items: flex-start; gap: 2px; }
+}
 .dist-source {
   margin-top: 2.5rem;
   font-size: 0.78rem;
@@ -164,6 +185,26 @@
 
 <script>
 (function () {
+  /* v2.38: リンク集の絞り込み（名前・ドメイン・分類・セクション名） */
+  var filter = document.getElementById('distFilter');
+  var count = document.getElementById('distCount');
+  var entries = Array.prototype.slice.call(document.querySelectorAll('.dist-entry'));
+  var sections = Array.prototype.slice.call(document.querySelectorAll('[data-dist-section]'));
+  function applyFilter() {
+    var q = (filter.value || '').trim().toLowerCase();
+    var shown = 0;
+    entries.forEach(function (e) {
+      var hit = !q || e.textContent.toLowerCase().indexOf(q) !== -1;
+      e.hidden = !hit;
+      if (hit) shown++;
+    });
+    sections.forEach(function (sec) {
+      var any = sec.querySelector('.dist-entry:not([hidden])');
+      sec.hidden = !any;
+    });
+    if (count) count.textContent = q ? shown + ' 件' : '全 ' + entries.length + ' 件';
+  }
+  if (filter) { filter.addEventListener('input', applyFilter); applyFilter(); }
   var badges = document.querySelectorAll('.dist-badge[data-link-url]');
   if (!badges.length) return;
   fetch('/api/links-status', { credentials: 'same-origin' })
