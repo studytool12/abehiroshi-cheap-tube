@@ -949,11 +949,18 @@ function initNewPlaylistModal() {
 
   document.getElementById('newPlBtn').addEventListener('click', () => {
     input.value = '';
-    modal.hidden = false;
-    setTimeout(() => input.focus(), 50);
+    if (typeof window.abeOpenDialog === 'function') {
+      window.abeOpenDialog(modal, { initialFocus: input });
+    } else {
+      modal.hidden = false;
+      setTimeout(() => input.focus(), 50);
+    }
   });
 
-  function closeModal() { modal.hidden = true; }
+  function closeModal() {
+    if (typeof window.abeCloseDialog === 'function') window.abeCloseDialog(modal);
+    else modal.hidden = true;
+  }
 
   cancelBtn.addEventListener('click', closeModal);
   modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });

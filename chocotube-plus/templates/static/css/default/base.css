@@ -122,3 +122,124 @@ a { color: var(--accent); }
   --card-border: var(--border);
   --bg-secondary: var(--surface2);
 }
+
+/* ===== v2.41 操作性・アクセシビリティ強化 =====
+   フォーカスリングは全テーマ共通の --focus-ring（各テーマの
+   accent-bright 相当、背景に対してコントラスト3:1以上）で統一。
+   アクセントカラー選択時は base.html が明るい色へ差し替える。 */
+:root { --focus-ring: var(--accent-bright); }
+:focus-visible {
+  outline: 3px solid var(--focus-ring, var(--accent-bright)) !important;
+  outline-offset: 2px;
+}
+/* 検索欄は枠（form:focus-within）側にリングが出るため二重にしない */
+.search-form .search-input:focus-visible,
+.home-search-form input:focus-visible {
+  outline: none !important;
+}
+/* スキップリンクの飛び先・ダイアログ本体など、プログラムから
+   フォーカスを受けるだけの要素には枠を出さない */
+main:focus-visible, [tabindex="-1"]:focus-visible {
+  outline: none !important;
+}
+.abe-visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  margin: -1px; padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+/* スキップリンク: 普段は隠れ、Tabでフォーカスしたときだけ出る */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 1rem;
+  z-index: 100000;
+  padding: 0.7rem 1.2rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border-glow);
+  font-weight: 700;
+  text-decoration: none;
+  transition: top 0.15s ease;
+}
+.skip-link:focus-visible { top: 1rem; }
+/* 全体用ショートカット一覧ダイアログ（a11y.js が生成） */
+.abe-dialog-backdrop {
+  position: fixed; inset: 0; z-index: 9000;
+  display: flex; align-items: center; justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.62);
+}
+.abe-dialog-backdrop[hidden] { display: none !important; }
+.abe-dialog {
+  width: min(560px, 100%);
+  max-height: min(82vh, 720px);
+  overflow-y: auto;
+  background: var(--surface2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card-lg);
+  box-shadow: var(--shadow-soft);
+  padding: 1rem 1.25rem 1.25rem;
+}
+.abe-dialog-header {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 1rem; margin-bottom: 0.75rem;
+}
+.abe-dialog-title { font-size: 1.125rem; margin: 0; }
+.abe-dialog-close {
+  width: 44px; height: 44px; flex: none;
+  border: none; border-radius: var(--radius-pill);
+  background: transparent; color: var(--muted);
+  font-size: 1.5rem; line-height: 1; cursor: pointer;
+}
+.abe-dialog-close:hover { color: var(--text); background: var(--surface); }
+.abe-shortcut-search-wrap { margin-bottom: 0.75rem; }
+.abe-shortcut-search {
+  width: 100%; box-sizing: border-box;
+  padding: 0.65rem 1rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1rem;
+}
+.abe-shortcut-count { color: var(--muted); font-size: 0.8125rem; margin: 0.4rem 0 0; }
+.abe-shortcut-list { display: flex; flex-direction: column; }
+.abe-shortcut-row {
+  display: flex; align-items: center; gap: 0.6rem;
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.9375rem;
+}
+.abe-shortcut-row kbd {
+  flex: none;
+  min-width: 2rem; text-align: center;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--border-glow);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--text);
+  font-family: inherit; font-size: 0.8125rem; font-weight: 700;
+}
+.abe-shortcut-scope {
+  flex: none;
+  padding: 0.1rem 0.55rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.75rem; font-weight: 700;
+}
+.abe-shortcut-empty { color: var(--muted); padding: 1rem 0; text-align: center; }
+/* 再生画面の既存ショートカット表の検索欄 */
+.kb-shortcut-search-wrap { margin-bottom: 0.75rem; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .skip-link { transition: none; }
+}

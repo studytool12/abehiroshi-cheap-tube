@@ -274,7 +274,7 @@
           <div class="caption-overlay" id="captionOverlay" hidden><span id="captionText"></span></div>
 
           <!-- v2.03 SponsorBlock スキップ通知 -->
-          <div class="sb-notice" id="sbNotice" hidden>
+          <div class="sb-notice" id="sbNotice" hidden role="status" aria-live="polite">
             <span class="sb-notice-text"></span>
             <button type="button" class="sb-notice-undo">元に戻す</button>
           </div>
@@ -1083,7 +1083,7 @@
   </div>
 
   <!-- Download Modal -->
-  <div class="dl-modal-backdrop" id="dlModalBackdrop" hidden>
+  <div class="dl-modal-backdrop" id="dlModalBackdrop" hidden role="dialog" aria-modal="true" aria-label="ダウンロード">
     <div class="dl-modal" id="dlModal">
       <div class="dl-modal-header">
         <h2 class="dl-modal-title">
@@ -1095,7 +1095,7 @@
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
             専用ページ
           </a>
-          <button class="dl-modal-close" id="dlModalClose">
+          <button class="dl-modal-close" id="dlModalClose" aria-label="閉じる">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
           </button>
         </div>
@@ -1106,11 +1106,11 @@
   </div>
 
   <!-- QR Code Modal -->
-  <div class="kb-modal-backdrop" id="qrModalBackdrop" hidden>
+  <div class="kb-modal-backdrop" id="qrModalBackdrop" hidden role="dialog" aria-modal="true" aria-label="QRコード">
     <div class="kb-modal" id="qrModal">
       <div class="kb-modal-header">
         <h2 class="kb-modal-title">QRコード</h2>
-        <button class="kb-modal-close" id="qrModalClose">
+        <button class="kb-modal-close" id="qrModalClose" aria-label="閉じる">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
@@ -1124,15 +1124,20 @@
   </div>
 
   <!-- Keyboard Shortcut Help Modal -->
-  <div class="kb-modal-backdrop" id="kbModalBackdrop" hidden>
+  <div class="kb-modal-backdrop" id="kbModalBackdrop" hidden role="dialog" aria-modal="true" aria-label="キーボードショートカット">
     <div class="kb-modal" id="kbModal">
       <div class="kb-modal-header">
         <h2 class="kb-modal-title">キーボードショートカット</h2>
-        <button class="kb-modal-close" id="kbModalClose">
+        <button class="kb-modal-close" id="kbModalClose" aria-label="閉じる">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="18" height="18"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="kb-modal-body">
+        <div class="abe-shortcut-search-wrap kb-shortcut-search-wrap">
+          <input type="search" class="abe-shortcut-search" id="kbShortcutSearch" placeholder="キーや操作で絞り込み（例: 音量、F、再生）" aria-label="ショートカットを絞り込む" autocomplete="off" />
+          <p class="abe-shortcut-count" id="kbShortcutCount" aria-live="polite"></p>
+        </div>
+        <p class="abe-shortcut-empty" id="kbShortcutEmpty" hidden>一致するショートカットがありません</p>
         <div class="kb-section">
           <div class="kb-row"><kbd>Space</kbd><kbd>K</kbd><span>再生 / 一時停止</span></div>
           <div class="kb-row"><kbd>←</kbd><kbd>J</kbd><span>5秒戻る (Shift: 10秒)</span></div>

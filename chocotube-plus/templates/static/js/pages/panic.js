@@ -36,8 +36,15 @@
   function isDialogOpen() {
     var dialog = document.querySelector('dialog[open]');
     if (dialog) return true;
-    var modal = document.querySelector('.modal.open, .modal--open, [role="dialog"][aria-modal="true"]');
-    return !!modal;
+    var candidates = document.querySelectorAll(
+      '.modal.open, .modal--open, [role="dialog"][aria-modal="true"]');
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (el.hidden || el.closest('[hidden]')) continue;
+      if (window.getComputedStyle(el).display === 'none') continue;
+      return true;
+    }
+    return false;
   }
 
   // ---- キーボード：Esc 1回 ----

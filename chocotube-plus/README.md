@@ -1,6 +1,6 @@
 # abehiroshi-cheap
 
-![version](https://img.shields.io/badge/version-2.40-blue)
+![version](https://img.shields.io/badge/version-2.41-blue)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.136-009688?logo=fastapi&logoColor=white)
 
@@ -93,7 +93,9 @@
 - チャット（自前チャット＋内蔵ルーム）、ツール集、リンク集186件、
   知識クイズ
 - テーマ4種（Pro / Midnight / Graphite / Ember）、カスタム背景、
-  カード密度・アクセント色
+  カード密度・アクセント色・文字サイズ（小〜特大）
+- アクセシビリティ（検索できるショートカット一覧、フォーカスリング、
+  スキップリンク、aria-live通知、モーダルのフォーカス管理）
 - 一般 / VIP / SVIP / ownerのレベル制、個人パスワード
   （owner設定・削除可）
 - ownerパネル（利用者管理、IPブロック、非公開モード、帯域モード、

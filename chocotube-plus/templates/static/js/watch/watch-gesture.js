@@ -114,6 +114,8 @@ function _gestureToast(text) {
   if (!el) {
     el = document.createElement('div');
     el.className = 'gesture-toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
     wrap.appendChild(el);
   }
   el.textContent = text;

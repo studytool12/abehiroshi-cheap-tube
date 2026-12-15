@@ -794,10 +794,14 @@ function showCopyToast(msg = 'URLをコピーしました') {
     toast = document.createElement('div');
     toast.id = '_copyToast';
     toast.className = 'copy-toast';
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+    toast.setAttribute('aria-atomic', 'true');
     document.body.appendChild(toast);
   }
-  toast.textContent = msg;
+  toast.textContent = '';
   toast.classList.add('copy-toast-show');
+  requestAnimationFrame(() => { toast.textContent = msg; });
   clearTimeout(toast._timer);
   toast._timer = setTimeout(() => toast.classList.remove('copy-toast-show'), 2000);
 }

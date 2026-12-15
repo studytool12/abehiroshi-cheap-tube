@@ -657,18 +657,23 @@ function initShareBtn(videoId) {
           showCopyToast('YouTube URLをコピーしました');
         });
       }
+      const closeQr = () => {
+        if (typeof window.abeCloseDialog === 'function') window.abeCloseDialog(backdrop);
+        else backdrop.setAttribute('hidden', '');
+      };
       if (closeBtn && !closeBtn.dataset.qrCloseInit) {
         closeBtn.dataset.qrCloseInit = '1';
-        closeBtn.addEventListener('click', () => backdrop.setAttribute('hidden', ''));
+        closeBtn.addEventListener('click', closeQr);
       }
       if (!backdrop.dataset.qrBackdropInit) {
         backdrop.dataset.qrBackdropInit = '1';
         backdrop.addEventListener('click', (e) => {
-          if (e.target === backdrop) backdrop.setAttribute('hidden', '');
+          if (e.target === backdrop) closeQr();
         });
       }
       panel.hidden = true;
-      backdrop.removeAttribute('hidden');
+      if (typeof window.abeOpenDialog === 'function') window.abeOpenDialog(backdrop);
+      else backdrop.removeAttribute('hidden');
     });
   }
 }
@@ -869,20 +874,23 @@ function initDownloadBtn(videoId, meta) {
     const latestVid = (new URLSearchParams(location.search)).get('v') || videoId;
     const existingPageLink = document.getElementById('dlModalPageLink');
     if (existingPageLink) existingPageLink.href = `/dl?v=${latestVid}`;
-    backdrop.removeAttribute('hidden');
     document.body.style.overflow = 'hidden';
+    if (typeof window.abeOpenDialog === 'function') {
+      window.abeOpenDialog(backdrop, {
+        onClose: () => { document.body.style.overflow = ''; }
+      });
+    } else backdrop.removeAttribute('hidden');
   });
 
-  closeBtn.addEventListener('click', () => {
-    backdrop.setAttribute('hidden', '');
+  const closeDlModal = () => {
+    if (typeof window.abeCloseDialog === 'function') window.abeCloseDialog(backdrop);
+    else backdrop.setAttribute('hidden', '');
     document.body.style.overflow = '';
-  });
+  };
+  closeBtn.addEventListener('click', closeDlModal);
 
   backdrop.addEventListener('click', (e) => {
-    if (e.target === backdrop) {
-      backdrop.setAttribute('hidden', '');
-      document.body.style.overflow = '';
-    }
+    if (e.target === backdrop) closeDlModal();
   });
 }
 

@@ -64,6 +64,7 @@ function initSettings() {
   const streamSourceSelect    = document.getElementById('streamSourceSelect');
   const prefQualitySelect     = document.getElementById('prefQualitySelect');
   const prefDensitySelect     = document.getElementById('prefDensitySelect');
+  const prefFontSizeSelect    = document.getElementById('prefFontSizeSelect');
   const prefAccentSelect      = document.getElementById('prefAccentSelect');
   const prefThemeSelect       = document.getElementById('prefThemeSelect');
 
@@ -97,6 +98,10 @@ function initSettings() {
     if (prefDensitySelect) {
       const d = localStorage.getItem('abe_pref_density') || 'standard';
       prefDensitySelect.value = [...prefDensitySelect.options].some(o => o.value === d) ? d : 'standard';
+    }
+    if (prefFontSizeSelect) {
+      const f = localStorage.getItem('abe_pref_font_size') || 'standard';
+      prefFontSizeSelect.value = [...prefFontSizeSelect.options].some(o => o.value === f) ? f : 'standard';
     }
     if (prefAccentSelect) {
       const a = localStorage.getItem('abe_pref_accent') || 'teal';
@@ -146,7 +151,10 @@ function initSettings() {
 
   let toastTimer = null;
   function showToast() {
+    if (!toast) return;
+    toast.textContent = '';
     toast.classList.add('visible');
+    requestAnimationFrame(() => { toast.textContent = '設定を保存しました'; });
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('visible'), 2000);
   }
@@ -231,6 +239,14 @@ function initSettings() {
     if (typeof window.__applyDisplayPrefs === 'function') window.__applyDisplayPrefs();
     showToast();
   });
+  if (prefFontSizeSelect) prefFontSizeSelect.addEventListener('change', () => {
+    try {
+      if (prefFontSizeSelect.value === 'standard') localStorage.removeItem('abe_pref_font_size');
+      else localStorage.setItem('abe_pref_font_size', prefFontSizeSelect.value);
+    } catch (_) {}
+    if (typeof window.__applyDisplayPrefs === 'function') window.__applyDisplayPrefs();
+    showToast();
+  });
   if (prefAccentSelect) prefAccentSelect.addEventListener('change', () => {
     try {
       if (prefAccentSelect.value === 'teal') localStorage.removeItem('abe_pref_accent');
@@ -293,11 +309,12 @@ function initSettings() {
     // v1.4: 壁紙も一緒にリセットする
     try { localStorage.removeItem('choco_wallpaper'); } catch (_) {}
     try {
-      ['abe_pref_speed', 'abe_pref_quality', 'abe_pref_density', 'abe_pref_accent']
+      ['abe_pref_speed', 'abe_pref_quality', 'abe_pref_density', 'abe_pref_accent', 'abe_pref_font_size']
         .forEach(k => localStorage.removeItem(k));
     } catch (_) {}
     if (prefQualitySelect) prefQualitySelect.value = 'auto';
     if (prefDensitySelect) prefDensitySelect.value = 'standard';
+    if (prefFontSizeSelect) prefFontSizeSelect.value = 'standard';
     if (prefAccentSelect) prefAccentSelect.value = 'teal';
     if (typeof window.__applyDisplayPrefs === 'function') window.__applyDisplayPrefs();
     if (typeof window.applyWallpaper === 'function') window.applyWallpaper();
@@ -399,7 +416,9 @@ function initWallpaper() {
   let toastTimer = null;
   function showToast() {
     if (!toast) return;
+    toast.textContent = '';
     toast.classList.add('visible');
+    requestAnimationFrame(() => { toast.textContent = '設定を保存しました'; });
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove('visible'), 2000);
   }

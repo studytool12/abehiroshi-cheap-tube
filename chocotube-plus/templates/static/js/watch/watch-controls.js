@@ -704,6 +704,7 @@ function initCustomControls() {
   // ── Play / Pause ──
   function updatePlayBtn() {
     vcPlay.innerHTML = player.paused ? IC.play : IC.pause;
+    vcPlay.setAttribute('aria-label', player.paused ? '再生' : '一時停止');
   }
   player.addEventListener('play', () => {
     updatePlayBtn();
@@ -1223,6 +1224,8 @@ function initCustomControls() {
       el = document.createElement('div');
       el.id = 'vcShotMsg';
       el.className = 'vc-shot-msg';
+      el.setAttribute('role', 'status');
+      el.setAttribute('aria-live', 'polite');
       playerWrap.appendChild(el);
     }
     el.textContent = text;
@@ -1261,10 +1264,17 @@ function initCustomControls() {
 
   // ── Shortcut help modal ──
   function showKbModal() {
-    if (kbBackdrop) kbBackdrop.removeAttribute('hidden');
+    if (!kbBackdrop) return;
+    if (typeof window.abeOpenDialog === 'function') {
+      window.abeOpenDialog(kbBackdrop, {
+        initialFocus: document.getElementById('kbShortcutSearch')
+      });
+    } else kbBackdrop.removeAttribute('hidden');
   }
   function hideKbModal() {
-    if (kbBackdrop) kbBackdrop.setAttribute('hidden', '');
+    if (!kbBackdrop) return;
+    if (typeof window.abeCloseDialog === 'function') window.abeCloseDialog(kbBackdrop);
+    else kbBackdrop.setAttribute('hidden', '');
   }
   const vcKbBtn = document.getElementById('vcKbBtn');
   if (vcKbBtn) vcKbBtn.addEventListener('click', showKbModal);

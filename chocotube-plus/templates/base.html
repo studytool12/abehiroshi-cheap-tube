@@ -34,12 +34,13 @@
         } else {
           document.documentElement.removeAttribute('data-density');
         }
+        /* 5番目はフォーカスリング用の明るい色（暗い背景で見える濃さ） */
         var ACCENTS = {
-          blue:   ['#2563eb', '#1d4ed8', '37, 99, 235', '29, 78, 216'],
-          violet: ['#7c3aed', '#6d28d9', '124, 58, 237', '109, 40, 217'],
-          pink:   ['#db2777', '#be185d', '219, 39, 119', '190, 24, 93'],
-          green:  ['#16a34a', '#15803d', '22, 163, 74', '21, 128, 61'],
-          orange: ['#c2410c', '#ea580c', '194, 65, 12', '234, 88, 12']
+          blue:   ['#2563eb', '#1d4ed8', '37, 99, 235', '29, 78, 216', '#93c5fd'],
+          violet: ['#7c3aed', '#6d28d9', '124, 58, 237', '109, 40, 217', '#c4b5fd'],
+          pink:   ['#db2777', '#be185d', '219, 39, 119', '190, 24, 93', '#f9a8d4'],
+          green:  ['#16a34a', '#15803d', '22, 163, 74', '21, 128, 61', '#86efac'],
+          orange: ['#c2410c', '#ea580c', '194, 65, 12', '234, 88, 12', '#fdba74']
         };
         var acc = ACCENTS[localStorage.getItem('abe_pref_accent')];
         var st = document.documentElement.style;
@@ -53,9 +54,22 @@
           st.setProperty('--cyan-rgb', acc[3]);
           /* 選択式アクセントは濃い色なので、面の文字は白が読みやすい */
           st.setProperty('--on-accent', '#ffffff');
+          st.setProperty('--focus-ring', acc[4]);
         } else {
-          ['--accent','--accent-bright','--cyan','--accent-rgb','--accent2-rgb','--accent-glow-rgb','--cyan-rgb','--on-accent']
+          ['--accent','--accent-bright','--cyan','--accent-rgb','--accent2-rgb','--accent-glow-rgb','--cyan-rgb','--on-accent','--focus-ring']
             .forEach(function(k) { st.removeProperty(k); });
+        }
+        /* v2.41 文字サイズ（小/標準/大/特大）。標準・未設定・不正値は
+           ルートフォントサイズを触らず現行表示のままにする。 */
+        var FONT_SIZES = { small: '93.75%', large: '112.5%', xlarge: '125%' };
+        var fontSize = FONT_SIZES[localStorage.getItem('abe_pref_font_size')];
+        if (fontSize) {
+          st.fontSize = fontSize;
+          document.documentElement.setAttribute('data-font-size',
+            localStorage.getItem('abe_pref_font_size'));
+        } else {
+          st.removeProperty('font-size');
+          document.documentElement.removeAttribute('data-font-size');
         }
       } catch (e) {}
     };
@@ -99,6 +113,7 @@
   {% block head %}{% endblock %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
+  <a class="skip-link" href="#mainContent">本文へスキップ</a>
   <!-- Sidebar overlay -->
   <div id="sidebarOverlay" class="sidebar-overlay"></div>
 
@@ -177,6 +192,10 @@
       <button id="uiThemeBtnSidebar" class="sidebar-theme-btn" title="UIを切り替え">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
         <span id="uiThemeLabel">Pro</span>
+      </button>
+      <button id="shortcutHelpBtn" class="sidebar-theme-btn" title="キーボードショートカット一覧 (?)" style="margin-top: 6px;">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><rect x="2" y="6" width="20" height="12" rx="2"/><line x1="6" y1="10" x2="6.01" y2="10"/><line x1="10" y1="10" x2="10.01" y2="10"/><line x1="14" y1="10" x2="14.01" y2="10"/><line x1="18" y1="10" x2="18.01" y2="10"/><line x1="7" y1="14" x2="17" y2="14"/></svg>
+        <span>ショートカット一覧</span>
       </button>
       <button id="blankOpenSidebarBtn" class="sidebar-theme-btn" title="about:blank で開く" style="margin-top: 6px;">
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18"><path d="M2 12s3.5-7 10-7c2 0 3.6.6 5 1.5M22 12s-3.5 7-10 7c-2 0-3.6-.6-5-1.5"/><line x1="3" y1="3" x2="21" y2="21"/></svg>
@@ -298,6 +317,7 @@
   {% block content %}{% endblock %}
 
   <script src="/static/js/core/utils.js?v={{ static_ver }}"></script>
+  <script src="/static/js/core/a11y.js?v={{ static_ver }}"></script>
   <script src="/static/js/core/blocker.js?v={{ static_ver }}"></script>
   <script src="/static/js/core/play-queue.js?v={{ static_ver }}"></script>
   <script src="/static/js/core/components.js?v={{ static_ver }}"></script>

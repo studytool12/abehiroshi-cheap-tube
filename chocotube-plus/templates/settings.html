@@ -181,6 +181,19 @@
 
         <div class="settings-row">
           <div class="settings-row-info">
+            <div class="settings-row-label">文字サイズ</div>
+            <div class="settings-row-desc">画面全体の文字の大きさ。この端末にだけ覚え、次に開いたときもそのまま効きます（標準は今まで通り）</div>
+          </div>
+          <select class="settings-select" id="prefFontSizeSelect" aria-label="文字サイズ">
+            <option value="small">小</option>
+            <option value="standard" selected>標準</option>
+            <option value="large">大</option>
+            <option value="xlarge">特大</option>
+          </select>
+        </div>
+
+        <div class="settings-row">
+          <div class="settings-row-info">
             <div class="settings-row-label">アクセントカラー</div>
             <div class="settings-row-desc">ボタンやリンクなどの差し色。テーマの色より優先されます</div>
           </div>
@@ -943,6 +956,6 @@
 
   </div>
 
-  <div class="settings-saved-toast" id="savedToast">設定を保存しました</div>
+  <div class="settings-saved-toast" id="savedToast" role="status" aria-live="polite" aria-atomic="true"></div>
 </main>
 {% endblock %}
