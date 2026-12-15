@@ -121,7 +121,8 @@ check("about before v2.45",
       about.index("プレイリスト強化パック") < about.index("v2.45"))
 
 ver = json.loads(read("version.json"))["ver"]
-check("version 2.46", ver == "2.46")
+check("version >= 2.46",
+      tuple(int(x) for x in ver.split(".")) >= (2, 46))
 check("version sync", f'APP_VERSION = "{ver}"' in read("core.py")
       and f'CURRENT_VERSION = "{ver}"' in read("routers/pages.py"))
 check("readme badge", f"badge/version-{ver}-blue" in read("README.md"))

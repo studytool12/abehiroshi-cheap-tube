@@ -256,6 +256,41 @@
     <button type="button" class="saved-search-save" id="saveSearchBtn" aria-pressed="false">この検索を保存</button>
   </div>
 
+  <!-- v2.47 検索強化: 取得済みの並び替え・追加絞り込み・一括操作（再取得なし） -->
+  <style>
+    .search-view-bar { max-width:1440px; margin:10px auto 0; padding:0 16px; display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    .search-view-label { color:var(--muted); font-size:.85rem; }
+    .search-view-select { border:1px solid var(--border); border-radius:999px; padding:5px 10px; background:var(--card-bg); color:var(--text); font-size:.85rem; }
+    .search-view-chip, .search-view-bulk { border:1px solid var(--border); border-radius:999px; padding:5px 14px; background:var(--card-bg); color:var(--text); cursor:pointer; font-size:.85rem; }
+    .search-view-chip[aria-pressed="true"] { border-color:var(--accent, #0e7490); color:var(--accent, #0e7490); font-weight:700; }
+    .search-view-chip:disabled, .search-view-bulk:disabled { opacity:.45; cursor:default; }
+    .search-view-count { color:var(--muted); font-size:.85rem; }
+    .search-view-note { color:var(--muted); font-size:.8rem; }
+    .search-view-spacer { flex:1; }
+  </style>
+  <div class="search-view-bar" id="searchViewBar" hidden>
+    <label class="search-view-label" for="searchLocalSort">取得済みの並び替え</label>
+    <select class="search-view-select" id="searchLocalSort">
+      <option value="relevance">関連度順（既定）</option>
+      <option value="views">再生回数順</option>
+      <option value="newest">新しい順</option>
+      <option value="shortest">短い順</option>
+      <option value="longest">長い順</option>
+    </select>
+    <span class="search-view-label">長さ</span>
+    <button type="button" class="search-view-chip" data-search-length="all" aria-pressed="true">すべて</button>
+    <button type="button" class="search-view-chip" data-search-length="short" aria-pressed="false">4分未満</button>
+    <button type="button" class="search-view-chip" data-search-length="medium" aria-pressed="false">4〜20分</button>
+    <button type="button" class="search-view-chip" data-search-length="long" aria-pressed="false">20分以上</button>
+    <button type="button" class="search-view-chip" id="searchHideWatched" aria-pressed="false">視聴済みを除外</button>
+    <button type="button" class="search-view-chip" id="searchSubsOnly" aria-pressed="false">登録チャンネルのみ</button>
+    <span class="search-view-count" id="searchViewCount" role="status"></span>
+    <span class="search-view-note" id="searchViewNote" hidden>シークレットモード中は視聴済みを除外できません</span>
+    <span class="search-view-spacer"></span>
+    <button type="button" class="search-view-bulk" id="searchBulkQueue">上位10件をキューへ</button>
+    <button type="button" class="search-view-bulk" id="searchBulkWatchLater">上位10件をあとで見るへ</button>
+  </div>
+
   <main>
     <div id="shortsSection" hidden></div>
     <div class="result-header" id="resultHeader" hidden>

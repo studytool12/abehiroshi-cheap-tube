@@ -37,6 +37,15 @@
 }
 
 .suggestion-item svg { color: var(--accent); flex-shrink: 0; }
+.suggest-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.suggest-kind {
+  flex-shrink: 0;
+  font-size: 0.7rem;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.05rem 0.45rem;
+}
 .suggestion-item:hover,
 .suggestion-item.active {
   background: var(--surface2);

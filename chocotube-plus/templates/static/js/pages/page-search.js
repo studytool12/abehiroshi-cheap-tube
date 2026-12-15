@@ -149,6 +149,8 @@ function showResultLoading() {
   for (let i = 0; i < 20; i++) grid.appendChild(createSkeletonCard());
   document.getElementById('resultHeader').hidden = true;
   document.getElementById('pagination').hidden = true;
+  const viewBar = document.getElementById('searchViewBar');
+  if (viewBar) viewBar.hidden = true;
 }
 
 function updateFeaturesLabel() {
@@ -515,11 +517,213 @@ async function startCseShortsSearch(q, gen) {
   }
 }
 
+/* ===== v2.47 検索強化: 取得済みの並び替え・追加絞り込み・一括操作 =====
+   再取得はせず、取得済みの結果だけを端末内で並び替え・絞り込む。
+   元の結果（lastResults）の順序は変えない。条件は端末に覚える。 */
+let lastResults = [];
+let lastQuery = '';
+let displayedResults = [];
+let searchViewPrefs = loadSearchViewPrefs();
+
+function loadSearchViewPrefs() {
+  try {
+    return abeSearchNormalizePrefs(
+      JSON.parse(localStorage.getItem(ABE_SEARCH_PREFS_KEY) || 'null'));
+  } catch (e) { return abeSearchNormalizePrefs(null); }
+}
+function saveSearchViewPrefs() {
+  try {
+    localStorage.setItem(ABE_SEARCH_PREFS_KEY, JSON.stringify(searchViewPrefs));
+  } catch (e) {}
+}
+function searchSecretMode() {
+  try { return typeof isSecretMode === 'function' && isSecretMode(); }
+  catch (e) { return false; }
+}
+
+function syncSearchViewBar() {
+  const bar = document.getElementById('searchViewBar');
+  if (!bar) return;
+  bar.hidden = !lastResults.length;
+  const sel = document.getElementById('searchLocalSort');
+  if (sel) sel.value = searchViewPrefs.sort;
+  bar.querySelectorAll('[data-search-length]').forEach(btn => {
+    btn.setAttribute('aria-pressed',
+      btn.dataset.searchLength === searchViewPrefs.length ? 'true' : 'false');
+  });
+  const secret = searchSecretMode();
+  const hideBtn = document.getElementById('searchHideWatched');
+  if (hideBtn) {
+    hideBtn.setAttribute('aria-pressed',
+      searchViewPrefs.hideWatched && !secret ? 'true' : 'false');
+    hideBtn.disabled = secret;
+  }
+  const note = document.getElementById('searchViewNote');
+  if (note) note.hidden = !secret;
+  const subsBtn = document.getElementById('searchSubsOnly');
+  if (subsBtn) {
+    subsBtn.setAttribute('aria-pressed',
+      searchViewPrefs.subsOnly ? 'true' : 'false');
+  }
+  const count = document.getElementById('searchViewCount');
+  if (count) {
+    count.textContent = lastResults.length
+      ? `${displayedResults.length}件表示（全${lastResults.length}件）` : '';
+  }
+  const hasVideo = displayedResults.some(v => v && v.videoId);
+  ['searchBulkQueue', 'searchBulkWatchLater'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.disabled = !hasVideo;
+  });
+}
+
+function renderDisplayedResults() {
+  const grid = document.getElementById('resultGrid');
+  const secret = searchSecretMode();
+  const watchedIds = secret ? [] : [
+    ...(typeof getHistory === 'function' ? getHistory() : []),
+    ...(typeof getShortsHistory === 'function' ? getShortsHistory() : []),
+  ].map(v => v && v.videoId).filter(Boolean);
+  const subs = typeof getSubscriptions === 'function' ? getSubscriptions() : [];
+  displayedResults = abeSearchApply(lastResults, {
+    sort: searchViewPrefs.sort,
+    length: searchViewPrefs.length,
+    hideWatched: searchViewPrefs.hideWatched,
+    subsOnly: searchViewPrefs.subsOnly,
+    watchedIds,
+    subIds: subs.map(s => s && s.authorId).filter(Boolean),
+    subNames: subs.map(s => s && (s.author || s.name || s.title)).filter(Boolean),
+    secretMode: secret,
+  });
+
+  grid.innerHTML = '';
+  if (!displayedResults.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    const p = document.createElement('p');
+    p.textContent = '追加の絞り込みに合う結果はありません。';
+    empty.appendChild(p);
+    const clear = document.createElement('button');
+    clear.type = 'button';
+    clear.className = 'search-view-chip';
+    clear.textContent = '絞り込みを解除';
+    clear.addEventListener('click', () => {
+      searchViewPrefs.length = 'all';
+      searchViewPrefs.hideWatched = false;
+      searchViewPrefs.subsOnly = false;
+      saveSearchViewPrefs();
+      renderDisplayedResults();
+    });
+    empty.appendChild(clear);
+    grid.appendChild(empty);
+  } else {
+    const missingIcons = [];
+    displayedResults.forEach(item => {
+      const card = createResultCard(item);
+      grid.appendChild(card);
+      if (!item.authorThumbnails) {
+        if (item.authorId) missingIcons.push({ card, authorId: item.authorId });
+        else if (item.playlistId) missingIcons.push({ card, playlistId: item.playlistId });
+      }
+    });
+    if (missingIcons.length > 0) fillMissingIcons(missingIcons);
+
+    // v1.47 体感速度改善：先頭の数件（最初の表示行）のサムネイルだけ
+    // 遅延読み込みを外して優先度を上げる。残りは従来通り lazy のまま
+    // （帯域と回線への配慮）。サムネイルは Worker 経由配信で Render の
+    // 帯域には影響しない。
+    grid.querySelectorAll('.thumb-img').forEach((img, i) => {
+      if (i >= 4) return;
+      img.loading = 'eager';
+      try { img.fetchPriority = 'high'; } catch (_) {}
+    });
+  }
+
+  const info = document.getElementById('resultInfo');
+  info.textContent = displayedResults.length === lastResults.length
+    ? `「${lastQuery}」の検索結果 — ${lastResults.length}件`
+    : `「${lastQuery}」の検索結果 — ${displayedResults.length}件表示（全${lastResults.length}件）`;
+  document.getElementById('resultHeader').hidden = false;
+  updatePagination(lastResults.length);
+  syncSearchViewBar();
+}
+
+function bulkAddSearchResults(kind) {
+  const isQueue = kind === 'queue';
+  const existing = isQueue
+    ? (typeof getPlayQueue === 'function' ? getPlayQueue() : [])
+    : (typeof getWatchLater === 'function' ? getWatchLater() : []);
+  const maxTotal = isQueue
+    ? (typeof PLAY_QUEUE_MAX !== 'undefined' ? PLAY_QUEUE_MAX : 50)
+    : (typeof LIB_WL_MAX !== 'undefined' ? LIB_WL_MAX : 500);
+  const plan = abeSearchBulkPlan(
+    displayedResults, existing.map(v => v && v.videoId).filter(Boolean),
+    { limit: ABE_SEARCH_BULK_MAX, maxTotal, currentCount: existing.length });
+  if (isQueue) {
+    plan.add.forEach(v => addToPlayQueue(v));
+  } else {
+    // あとで見るは先頭へ積む方式のため、表示順を保つよう逆順に追加する
+    [...plan.add].reverse().forEach(v => {
+      if (!isWatchLater(v.videoId)) toggleWatchLater(v);
+    });
+  }
+  const label = isQueue ? 'キュー' : 'あとで見る';
+  let msg = plan.add.length
+    ? `${label}に${plan.add.length}件追加しました`
+    : `${label}に追加できる新しい動画はありませんでした`;
+  if (plan.skippedDup) msg += `（重複${plan.skippedDup}件を除く）`;
+  if (plan.skippedCap) msg += `（上限のため${plan.skippedCap}件は追加せず）`;
+  if (typeof showCopyToast === 'function') showCopyToast(msg);
+  renderDisplayedResults();
+}
+
+function initSearchViewBar() {
+  const bar = document.getElementById('searchViewBar');
+  if (!bar) return;
+  const sel = document.getElementById('searchLocalSort');
+  if (sel) sel.addEventListener('change', () => {
+    searchViewPrefs.sort = abeSearchNormalizePrefs(
+      { ...searchViewPrefs, sort: sel.value }).sort;
+    saveSearchViewPrefs();
+    renderDisplayedResults();
+  });
+  bar.querySelectorAll('[data-search-length]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      searchViewPrefs.length = btn.dataset.searchLength;
+      saveSearchViewPrefs();
+      renderDisplayedResults();
+    });
+  });
+  const hideBtn = document.getElementById('searchHideWatched');
+  if (hideBtn) hideBtn.addEventListener('click', () => {
+    if (searchSecretMode()) return;
+    searchViewPrefs.hideWatched = !searchViewPrefs.hideWatched;
+    saveSearchViewPrefs();
+    renderDisplayedResults();
+  });
+  const subsBtn = document.getElementById('searchSubsOnly');
+  if (subsBtn) subsBtn.addEventListener('click', () => {
+    searchViewPrefs.subsOnly = !searchViewPrefs.subsOnly;
+    saveSearchViewPrefs();
+    renderDisplayedResults();
+  });
+  const bulkQueue = document.getElementById('searchBulkQueue');
+  if (bulkQueue) bulkQueue.addEventListener('click',
+    () => bulkAddSearchResults('queue'));
+  const bulkWl = document.getElementById('searchBulkWatchLater');
+  if (bulkWl) bulkWl.addEventListener('click',
+    () => bulkAddSearchResults('watchLater'));
+  syncSearchViewBar();
+}
+
 function renderRegularResults(results, q) {
   const grid = document.getElementById('resultGrid');
-  grid.innerHTML = '';
 
   if (!results.length) {
+    lastResults = [];
+    lastQuery = q;
+    displayedResults = [];
+    syncSearchViewBar();
     const section = document.getElementById('shortsSection');
     if (!section || section.hidden) {
       grid.innerHTML = `<div class="empty-state"><p>「${escapeHtml(q)}」の検索結果が見つかりませんでした。</p></div>`;
@@ -529,31 +733,9 @@ function renderRegularResults(results, q) {
     return;
   }
 
-  const missingIcons = [];
-  results.forEach(item => {
-    const card = createResultCard(item);
-    grid.appendChild(card);
-    if (!item.authorThumbnails) {
-      if (item.authorId) missingIcons.push({ card, authorId: item.authorId });
-      else if (item.playlistId) missingIcons.push({ card, playlistId: item.playlistId });
-    }
-  });
-  if (missingIcons.length > 0) fillMissingIcons(missingIcons);
-
-  // v1.47 体感速度改善：先頭の数件（最初の表示行）のサムネイルだけ
-  // 遅延読み込みを外して優先度を上げる。残りは従来通り lazy のまま
-  // （帯域と回線への配慮）。サムネイルは Worker 経由配信で Render の
-  // 帯域には影響しない。
-  grid.querySelectorAll('.thumb-img').forEach((img, i) => {
-    if (i >= 4) return;
-    img.loading = 'eager';
-    try { img.fetchPriority = 'high'; } catch (_) {}
-  });
-
-  const info = document.getElementById('resultInfo');
-  info.textContent = `「${q}」の検索結果 — ${results.length}件`;
-  document.getElementById('resultHeader').hidden = false;
-  updatePagination(results.length);
+  lastResults = results;
+  lastQuery = q;
+  renderDisplayedResults();
   maybePrefetchVideoInfo(results);
 }
 
@@ -1056,6 +1238,7 @@ function init() {
     });
   }
   renderSavedSearches();
+  initSearchViewBar();
   initHeaderSearch({ onSubmit: () => doSearch(true) });
   // v1.47 体感速度改善：検索バックエンドの設定（/api/search-config）を
   // ページ表示直後に先読みしておく。doSearch はこの設定の確定を待って

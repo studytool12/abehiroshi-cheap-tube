@@ -13,6 +13,10 @@ function initHeaderSearch(options) {
   const form = document.getElementById('searchForm');
 
   if (!searchInput || !form) return;
+  searchInput.setAttribute('aria-autocomplete', 'list');
+  searchInput.setAttribute('aria-controls', 'suggestions');
+  searchInput.setAttribute('aria-expanded', 'false');
+  if (suggestionList) suggestionList.setAttribute('role', 'listbox');
 
   // 「/」キーでヘッダー検索にフォーカス（YouTube と同じ操作感）
   document.addEventListener('keydown', (e) => {
@@ -77,21 +81,14 @@ function initHeaderSearch(options) {
     const emit = () => {
       if (seq !== _suggestSeq) return;
       const merged = mergeSuggestions(invSugg || [], gsSugg || []);
-      if (merged.length) {
+      // v2.47: 端末内候補（履歴・保存・登録チャンネル）は showSuggestions
+      // 側で先頭に混ぜる。サーバー候補が空でも端末内候補だけ出す
+      // （v1.61 の履歴フォールバックを置き換え）。
+      if (merged.length || (invSugg !== null && gsSugg !== null)) {
         const key = merged.join('\n');
-        if (key === lastKey) return;
+        if (key === lastKey && merged.length) return;
         lastKey = key;
         render(merged);
-        return;
-      }
-      if (invSugg !== null && gsSugg !== null) {
-        // v1.61: サーバー側の候補が取れないとき（学校のi-Filter等でブロック
-        // された環境）は、端末の検索履歴から候補を出す。履歴がなければ静かに終わる。
-        try {
-          const hist = (typeof getSearchHistory === 'function' ? getSearchHistory() : []);
-          const lower = q.toLowerCase();
-          render(hist.filter(t => typeof t === 'string' && t.toLowerCase().includes(lower)).slice(0, 8));
-        } catch (e) { render([]); }
       }
     };
     fetchGoogleSuggestions(q).then(s => { gsSugg = s; emit(); });
@@ -100,64 +97,137 @@ function initHeaderSearch(options) {
 
   const IC_SEARCH = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>`;
   const IC_HIST   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="12 8 12 12 14 14"/><path d="M3.05 11a9 9 0 1 0 .5-3.5"/><polyline points="3 4 3 11 10 11"/></svg>`;
+  const IC_SAVED  = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>`;
+  const IC_CHAN   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>`;
+  const SUGGEST_KIND = {
+    history: { icon: IC_HIST, label: '履歴' },
+    saved: { icon: IC_SAVED, label: '保存した検索' },
+    channel: { icon: IC_CHAN, label: '登録チャンネル' },
+    search: { icon: IC_SEARCH, label: '' },
+  };
 
-  function showSuggestions(items, q) {
+  /* v2.47 端末内サジェスト: 検索履歴＋保存した検索＋登録チャンネル名。
+     シークレットモードでは履歴由来を出さない（純粋関数側でも除外）。 */
+  function localSuggestItems(q, limit) {
+    if (typeof abeSearchLocalSuggestions !== 'function') return [];
+    try {
+      return abeSearchLocalSuggestions(q, {
+        history: typeof getSearchHistory === 'function' ? getSearchHistory() : [],
+        saved: typeof getSavedSearches === 'function' ? getSavedSearches() : [],
+        channels: typeof getSubscriptions === 'function' ? getSubscriptions() : [],
+        secretMode: typeof isSecretMode === 'function' && isSecretMode(),
+      }, limit);
+    } catch (e) { return []; }
+  }
+
+  /* キーボード選択の状態。-1 は入力そのものの位置。 */
+  let suggestIndex = -1;
+  let suggestOriginal = null;
+
+  function chooseSuggestion(text) {
+    searchInput.value = text;
+    hideSuggestions();
+    addSearchHistory(text);
+    onSubmit(text);
+  }
+
+  function renderSuggestItems(items, headerText, showClear) {
     if (!suggestionList) return;
-    if (!items.length) { suggestionList.hidden = true; return; }
+    suggestIndex = -1;
+    if (!items.length) { suggestionList.hidden = true; syncSuggestAria(); return; }
     suggestionList.innerHTML = '';
-    items.slice(0, 8).forEach(rawText => {
-      const text = decodeHtml(rawText);
+    if (headerText) {
+      const header = document.createElement('li');
+      header.className = 'suggest-history-header';
+      const title = document.createElement('span');
+      title.textContent = headerText;
+      header.appendChild(title);
+      if (showClear) {
+        const clearBtn = document.createElement('button');
+        clearBtn.className = 'suggest-clear-btn';
+        clearBtn.type = 'button';
+        clearBtn.textContent = '履歴をすべて削除';
+        clearBtn.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          clearSearchHistory();
+          showHistorySuggestions();
+        });
+        header.appendChild(clearBtn);
+      }
+      suggestionList.appendChild(header);
+    }
+    items.slice(0, 8).forEach((item, i) => {
+      const meta = SUGGEST_KIND[item.kind] || SUGGEST_KIND.search;
       const li = document.createElement('li');
       li.className = 'suggestion-item';
-      li.innerHTML = `${q ? IC_SEARCH : IC_HIST}<span class="suggest-text"></span>`;
-      li.querySelector('.suggest-text').textContent = text;
+      li.id = 'suggest-item-' + i;
+      li.setAttribute('role', 'option');
+      li.setAttribute('aria-selected', 'false');
+      li.dataset.suggestText = item.text;
+      li.innerHTML = `${meta.icon}<span class="suggest-text"></span>`
+        + (meta.label ? '<span class="suggest-kind"></span>' : '');
+      li.querySelector('.suggest-text').textContent = item.text;
+      if (meta.label) li.querySelector('.suggest-kind').textContent = meta.label;
       li.addEventListener('mousedown', (e) => {
         e.preventDefault();
-        searchInput.value = text;
-        suggestionList.hidden = true;
-        addSearchHistory(text);
-        onSubmit(text);
+        chooseSuggestion(item.text);
       });
       suggestionList.appendChild(li);
     });
     suggestionList.hidden = false;
+    syncSuggestAria();
+  }
+
+  function syncSuggestAria() {
+    if (!suggestionList) return;
+    const open = !suggestionList.hidden;
+    searchInput.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open && suggestIndex >= 0) {
+      searchInput.setAttribute('aria-activedescendant',
+        'suggest-item-' + suggestIndex);
+    } else {
+      searchInput.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  function showSuggestions(serverItems, q) {
+    if (!suggestionList) return;
+    // 端末内候補を先頭に最大4件、残りをサーバー候補で埋める（重複除去）
+    const local = localSuggestItems(q, 4);
+    const seen = new Set(local.map(it =>
+      typeof abeSearchNormalizeText === 'function'
+        ? abeSearchNormalizeText(it.text) : it.text.toLowerCase()));
+    const items = [...local];
+    for (const rawText of (serverItems || [])) {
+      if (items.length >= 8) break;
+      if (typeof rawText !== 'string') continue;
+      const text = decodeHtml(rawText).trim();
+      if (!text) continue;
+      const key = typeof abeSearchNormalizeText === 'function'
+        ? abeSearchNormalizeText(text) : text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      items.push({ text, kind: 'search' });
+    }
+    renderSuggestItems(items, '', false);
   }
 
   function showHistorySuggestions() {
     if (!suggestionList) return;
-    const hist = getSearchHistory();
-    if (!hist.length) { suggestionList.hidden = true; return; }
-    suggestionList.innerHTML = '';
-
-    const header = document.createElement('li');
-    header.className = 'suggest-history-header';
-    header.innerHTML = `<span>最近の検索</span><button class="suggest-clear-btn" type="button">すべて削除</button>`;
-    header.querySelector('.suggest-clear-btn').addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      clearSearchHistory();
-      suggestionList.hidden = true;
-    });
-    suggestionList.appendChild(header);
-
-    hist.slice(0, 8).forEach(term => {
-      const li = document.createElement('li');
-      li.className = 'suggestion-item';
-      li.innerHTML = `${IC_HIST}<span class="suggest-text"></span>`;
-      li.querySelector('.suggest-text').textContent = term;
-      li.addEventListener('mousedown', (e) => {
-        e.preventDefault();
-        searchInput.value = term;
-        suggestionList.hidden = true;
-        addSearchHistory(term);
-        onSubmit(term);
-      });
-      suggestionList.appendChild(li);
-    });
-    suggestionList.hidden = false;
+    const items = localSuggestItems('', 8);
+    if (!items.length) { suggestionList.hidden = true; syncSuggestAria(); return; }
+    const secret = typeof isSecretMode === 'function' && isSecretMode();
+    const hasHistory = !secret && typeof getSearchHistory === 'function'
+      && getSearchHistory().length > 0;
+    renderSuggestItems(items,
+      '最近の検索・保存した検索・登録チャンネル', hasHistory);
   }
 
   function hideSuggestions() {
     if (suggestionList) suggestionList.hidden = true;
+    suggestIndex = -1;
+    suggestOriginal = null;
+    syncSuggestAria();
   }
 
   function extractYouTubeVideoId(str) {
@@ -229,9 +299,14 @@ function initHeaderSearch(options) {
 
   searchInput.addEventListener('input', () => {
     clearTimeout(suggestTimer);
+    suggestIndex = -1;
+    suggestOriginal = null;
     const q = searchInput.value.trim();
     if (!q) { if (suggestionsEnabled()) showHistorySuggestions(); else hideSuggestions(); return; }
     if (!suggestionsEnabled()) { hideSuggestions(); return; }
+    // v2.47: 端末内候補は通信を待たず先に出し、サーバー候補で差し替える
+    const localNow = localSuggestItems(q, 4);
+    if (localNow.length) renderSuggestItems(localNow, '', false);
     // v1.47: デバウンスを 280ms → 200ms に短縮。/api/suggestions は
     // サーバー側キャッシュ＋ブラウザキャッシュ（max-age=120）が効くため、
     // 早めてもリクエスト増はほぼ吸収される。
@@ -243,20 +318,33 @@ function initHeaderSearch(options) {
   });
 
   searchInput.addEventListener('keydown', (e) => {
-    if (!suggestionList) return;
-    const items = suggestionList.querySelectorAll('.suggestion-item');
-    const active = suggestionList.querySelector('.suggestion-item.active');
-    if (e.key === 'ArrowDown') {
+    if (!suggestionList || suggestionList.hidden) return;
+    const items = [...suggestionList.querySelectorAll('.suggestion-item')];
+    if (!items.length) return;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
-      const next = active ? active.nextElementSibling : items[0];
-      if (active) active.classList.remove('active');
-      if (next) { next.classList.add('active'); searchInput.value = next.querySelector('.suggest-text').textContent; }
-    } else if (e.key === 'ArrowUp') {
+      if (suggestOriginal === null) suggestOriginal = searchInput.value;
+      suggestIndex = (typeof abeSearchNextSuggestIndex === 'function')
+        ? abeSearchNextSuggestIndex(suggestIndex, items.length,
+            e.key === 'ArrowDown' ? 1 : -1)
+        : (e.key === 'ArrowDown'
+            ? Math.min(items.length - 1, suggestIndex + 1)
+            : Math.max(-1, suggestIndex - 1));
+      items.forEach((li, i) => {
+        li.classList.toggle('active', i === suggestIndex);
+        li.setAttribute('aria-selected', i === suggestIndex ? 'true' : 'false');
+      });
+      searchInput.value = suggestIndex >= 0
+        ? items[suggestIndex].dataset.suggestText
+        : suggestOriginal;
+      syncSuggestAria();
+    } else if (e.key === 'Enter' && suggestIndex >= 0
+        && items[suggestIndex]) {
       e.preventDefault();
-      const prev = active ? active.previousElementSibling : items[items.length - 1];
-      if (active) active.classList.remove('active');
-      if (prev) { prev.classList.add('active'); searchInput.value = prev.querySelector('.suggest-text').textContent; }
+      chooseSuggestion(items[suggestIndex].dataset.suggestText);
     } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (suggestOriginal !== null) searchInput.value = suggestOriginal;
       hideSuggestions();
     }
   });
