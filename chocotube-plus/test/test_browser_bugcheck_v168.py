@@ -108,13 +108,13 @@ async def _fake_safe(host):
     return True
 
 
-async def _fake_fetch(url, own_host=None):
-    return 204, "text/html", b"", url
+async def _fake_fetch(url, own_host=None, range_header=None):
+    return 204, "text/html", b"", url, ""
 
 
 browse.is_vip = _fake_vip
 browse._host_is_safe = _fake_safe
-browse._fetch_capped = _fake_fetch
+browse._fetch_capped_range = _fake_fetch
 browse._browse_rate.clear()
 
 from starlette.requests import Request  # noqa: E402

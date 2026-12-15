@@ -27,6 +27,6 @@ for name,needle in [
     check(name, needle in src)
 check("no bare meta returns left", "return JSONResponse(lines)" not in src and "return JSONResponse(tracks)" not in src)
 import core; from routers.pages import CURRENT_VERSION
-check("version sync 2.20", core.APP_VERSION==CURRENT_VERSION==json.loads(pathlib.Path("version.json").read_text())["ver"]=="2.20")
+check("version sync", core.APP_VERSION==CURRENT_VERSION==json.loads(pathlib.Path("version.json").read_text())["ver"])
 check("links 186", sum("http" in l for l in pathlib.Path("routers/links_data.py").read_text().splitlines())==186)
 print(f"\n{ok} passed, {fail} failed"); sys.exit(1 if fail else 0)
