@@ -23,7 +23,7 @@ async def main():
     wh = (ROOT/"templates/watch.html").read_text()
     check("watch default auto", ": 'auto');" in wc and ": 'cloudflare');" not in wc)
     check("shorts default auto", ": 'auto');" in sh)
-    check("pbset default auto", "|| 'auto'" in pb and "'auto', 'cloudflare'" in pb)
+    check("pbset default auto", "|| 'auto'" in pb and "'auto', 'instance'" in pb)
     check("auto radio exists", 'value="auto">自動' in wh)
 
     from routers.videos import watch as W
@@ -32,23 +32,23 @@ async def main():
         async def fn(video_id, cache_key, deadline=None):
             calls.append(name); return result
         return fn
-    orig = (W._fetch_via_worker, W._fetch_via_gas, W._fetch_via_vercel, W._fetch_via_direct)
+    orig = (W._fetch_via_instance, W._fetch_via_gas, W._fetch_via_vercel, W._fetch_via_direct)
     try:
-        W._fetch_via_worker = await mk("cloudflare", None)
+        W._fetch_via_instance = await mk("instance", None)
         W._fetch_via_gas = await mk("gas", {"formatStreams":[{"url":"x"}]})
         W._fetch_via_vercel = await mk("vercel", None)
         W._fetch_via_direct = await mk("self", None)
         W._SELF_CACHE.clear()
         out = await W._fetch_self_innertube("dQw4w9WgXcQ", route="auto")
-        check("auto order worker->gas", calls == ["cloudflare", "gas"] and out is not None)
+        check("auto order instance->gas", calls == ["instance", "gas"] and out is not None)
         calls.clear(); W._SELF_CACHE.clear()
         W._fetch_via_gas = await mk("gas", None)
-        out = await W._fetch_self_innertube("dQw4w9WgXcQ", route="auto", exclude="cloudflare")
+        out = await W._fetch_self_innertube("dQw4w9WgXcQ", route="auto", exclude="instance")
         check("exclude skips failed route, reaches gas/vercel/direct",
-              calls[:3] == ["gas", "vercel", "self"] and "cloudflare" not in calls and out is None)
+              calls[:3] == ["gas", "vercel", "self"] and "instance" not in calls and out is None)
         check("retry bounded by deadline (gas twice max)", calls.count("gas") <= 2)
     finally:
-        W._fetch_via_worker, W._fetch_via_gas, W._fetch_via_vercel, W._fetch_via_direct = orig
+        W._fetch_via_instance, W._fetch_via_gas, W._fetch_via_vercel, W._fetch_via_direct = orig
 
     src = (ROOT/"routers/videos/watch.py").read_text()
     check("exclude wired in altstream", "exclude=route" in src)

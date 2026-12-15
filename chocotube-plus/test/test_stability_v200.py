@@ -178,7 +178,7 @@ async def self_chain_cases():
 
     # 経路クールダウン: vercel/cloudflare が冷却中なら auto は飛ばす
     orig_routes = (watch._fetch_via_direct, watch._fetch_via_vercel,
-                   watch._fetch_via_worker, watch._fetch_via_gas)
+                   watch._fetch_via_instance, watch._fetch_via_gas)
     watch._ROUTE_HEALTH.clear()
     watch._SELF_CACHE.clear()
     try:
@@ -193,22 +193,22 @@ async def self_chain_cases():
 
         watch._fetch_via_direct = direct_none
         watch._fetch_via_vercel = must_not_call
-        watch._fetch_via_worker = must_not_call
+        watch._fetch_via_instance = must_not_call
         watch._fetch_via_gas = gas_ok
         watch._route_record_failure("vercel")
-        watch._route_record_failure("cloudflare")
+        watch._route_record_failure("instance")
         out = await watch._fetch_self_innertube_once(
             "dQw4w9WgXcQ", "auto", time.monotonic() + 10)
         check("auto skips cooling routes", bool(out))
         check("route cooldown recorded",
               watch._route_cooling("vercel")
-              and watch._route_cooling("cloudflare"))
+              and watch._route_cooling("instance"))
         watch._route_record_success("vercel")
         check("route success clears cooldown",
               not watch._route_cooling("vercel"))
     finally:
         (watch._fetch_via_direct, watch._fetch_via_vercel,
-         watch._fetch_via_worker, watch._fetch_via_gas) = orig_routes
+         watch._fetch_via_instance, watch._fetch_via_gas) = orig_routes
         watch._ROUTE_HEALTH.clear()
         watch._SELF_CACHE.clear()
 

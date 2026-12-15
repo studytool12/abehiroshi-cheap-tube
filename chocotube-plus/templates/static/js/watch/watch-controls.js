@@ -64,11 +64,11 @@ async function fetchAltStream(videoId, extraSignal) {
   // 落ちると再生できなかった（ユーザー報告「ずっとCloudflareになる」）。
   // 明示的に選んだ経路は従来どおり優先し、失敗時はサーバー側で auto へ逃がす。
   const _savedRoute = (typeof getSettings === 'function')
-    ? (getSettings().selfRoute || '') : '';
+    ? ((getSettings().selfRoute || '') === 'cloudflare' ? 'instance' : (getSettings().selfRoute || '')) : '';
   const _routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
   const _selfRoute = !_routeAllowed
     ? 'auto'
-    : (['cloudflare', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
+    : (['instance', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
   const _fresh = (typeof window !== 'undefined' && window._streamFreshOnce) ? '&fresh=1' : '';
   const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}${_fresh}`, {
     signal: combineAbortSignals(extraSignal, 50000)

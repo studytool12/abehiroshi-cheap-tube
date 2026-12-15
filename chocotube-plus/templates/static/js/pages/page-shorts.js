@@ -100,11 +100,11 @@
     // ストリーム取得（再生設定の自前Innertube経路を引き継ぐ。
     // 経路の単一選択はSVIP限定機能で、それ以外は auto 固定）
     try {
-      const savedRoute = (typeof getSettings === 'function') ? (getSettings().selfRoute || '') : '';
+      const savedRoute = (typeof getSettings === 'function') ? ((getSettings().selfRoute || '') === 'cloudflare' ? 'instance' : (getSettings().selfRoute || '')) : '';
       const routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
       const route = !routeAllowed
         ? 'auto'
-        : (['cloudflare', 'gas', 'self'].includes(savedRoute) ? savedRoute : 'auto'); // v2.01 既定は自動
+        : (['instance', 'gas', 'self'].includes(savedRoute) ? savedRoute : 'auto'); // v2.01 既定は自動
       const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(route)}`, { signal: AbortSignal.timeout(50000) });
       if (!res.ok) throw new Error('altstream HTTP ' + res.status);
       const data = await res.json();

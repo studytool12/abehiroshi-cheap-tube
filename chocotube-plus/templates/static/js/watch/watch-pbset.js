@@ -120,9 +120,10 @@ function initPlaybackSettingsPanel() {
   // 案内文を出す（実際の取得も auto 固定。サーバー側でも担保する）。
   const _selfRouteRadios = document.querySelectorAll('input[name="pbsetSelfRoute"]');
   if (_selfRouteRadios.length) {
-    const _savedSelfRoute = (typeof getSettings === 'function')
+    const _savedSelfRouteRaw = (typeof getSettings === 'function')
       ? (getSettings().selfRoute || 'auto') : 'auto';
-    const _curSelfRoute = ['auto', 'cloudflare', 'gas', 'self'].includes(_savedSelfRoute) ? _savedSelfRoute : 'auto';
+    const _savedSelfRoute = _savedSelfRouteRaw === 'cloudflare' ? 'instance' : _savedSelfRouteRaw; // v2.18 旧設定移行
+    const _curSelfRoute = ['auto', 'instance', 'gas', 'self'].includes(_savedSelfRoute) ? _savedSelfRoute : 'auto';
     _selfRouteRadios.forEach(r => { r.checked = (r.value === _curSelfRoute); });
     _selfRouteRadios.forEach(r => {
       r.addEventListener('change', () => {

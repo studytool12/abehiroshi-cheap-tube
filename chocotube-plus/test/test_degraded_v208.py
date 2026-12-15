@@ -106,7 +106,7 @@ DEGRADED18 = {"formatStreams": [muxed(18, "360p", "u18")], "adaptiveFormats": []
               "_source": "innertube-self-worker", "title": "t"}
 
 async def chain_cases():
-    orig = (W._fetch_via_worker, W._fetch_via_gas,
+    orig = (W._fetch_via_instance, W._fetch_via_gas,
             W._fetch_via_vercel, W._fetch_via_direct)
     calls = []
     def mk(name, result):
@@ -122,7 +122,7 @@ async def chain_cases():
     try:
         # 劣化 → 次経路成功でマージして通常成功。残り経路は試さない
         W._SELF_CACHE.clear(); W._ROUTE_HEALTH.clear(); calls.clear()
-        W._fetch_via_worker = mk("cloudflare", DEGRADED18)
+        W._fetch_via_instance = mk("instance", DEGRADED18)
         W._fetch_via_gas = mk("gas", {"formatStreams": [],
             "adaptiveFormats": [vadaptive(136, "720p", "v136"), aadaptive(140, "a140")],
             "_source": "gas-innertube", "title": "t"})
@@ -130,7 +130,7 @@ async def chain_cases():
         W._fetch_via_direct = must_not_call("self")
         out = await W._fetch_self_innertube_once(VID, "auto", time.monotonic() + 10)
         check("degraded then next route merged success",
-              calls == ["cloudflare", "gas"] and out is not None
+              calls == ["instance", "gas"] and out is not None
               and R(out) is None
               and {f["url"] for f in out["formatStreams"]} == {"u18"}
               and {f["url"] for f in out["adaptiveFormats"]} == {"v136", "a140"})
@@ -139,14 +139,14 @@ async def chain_cases():
 
         # 全部劣化 → 統合した最良の劣化結果を返し、短TTLでキャッシュ
         W._SELF_CACHE.clear(); calls.clear()
-        W._fetch_via_worker = mk("cloudflare", DEGRADED18)
+        W._fetch_via_instance = mk("instance", DEGRADED18)
         W._fetch_via_gas = mk("gas", {"formatStreams": [muxed(5, "240p", "u5")],
                                       "adaptiveFormats": [], "_source": "gas-innertube"})
         W._fetch_via_vercel = mk("vercel", None)
         W._fetch_via_direct = mk("self", None)
         out = await W._fetch_self_innertube_once(VID, "auto", time.monotonic() + 10)
         check("all degraded returns best merged fallback",
-              calls == ["cloudflare", "gas", "vercel", "self"]
+              calls == ["instance", "gas", "vercel", "self"]
               and out is not None and R(out) == "low_quality_muxed_only"
               and {f["url"] for f in out["formatStreams"]} == {"u18", "u5"})
         check("degraded fallback cached short ttl",
@@ -159,22 +159,22 @@ async def chain_cases():
                                             deadline=time.monotonic() + 10)
         check("degraded last resort, no retry pass",
               out is not None and R(out) == "itag18_only"
-              and calls == ["cloudflare", "gas", "vercel", "self"])
+              and calls == ["instance", "gas", "vercel", "self"])
 
         # 通常成功は従来通り即確定（余計な経路試行をしない）
         W._SELF_CACHE.clear(); calls.clear()
-        W._fetch_via_worker = mk("cloudflare", FULL)
+        W._fetch_via_instance = mk("instance", FULL)
         W._fetch_via_gas = must_not_call("gas")
         out = await W._fetch_self_innertube_once(VID, "auto", time.monotonic() + 10)
-        check("full success stops chain", calls == ["cloudflare"] and R(out) is None)
+        check("full success stops chain", calls == ["instance"] and R(out) is None)
 
         # 単一経路指定は劣化でも他経路へ逃げない
         W._SELF_CACHE.clear(); calls.clear()
-        W._fetch_via_worker = mk("cloudflare", DEGRADED18)
+        W._fetch_via_instance = mk("instance", DEGRADED18)
         out = await W._fetch_self_innertube_once(VID, "cloudflare",
                                                  time.monotonic() + 10)
         check("single route degraded does not escape",
-              calls == ["cloudflare"] and R(out) == "itag18_only")
+              calls == ["instance"] and R(out) == "itag18_only")
 
         # 劣化キャッシュは短TTLで切れて取り直す／期限内はヒットする
         W._SELF_CACHE.clear(); calls.clear()
@@ -185,12 +185,12 @@ async def chain_cases():
               calls == [] and R(out) == "itag18_only")
         ts, cached, ttl = W._SELF_CACHE[VID]
         W._SELF_CACHE[VID] = (ts - ttl - 1, cached, ttl)
-        W._fetch_via_worker = mk("cloudflare", FULL)
+        W._fetch_via_instance = mk("instance", FULL)
         out = await W._fetch_self_innertube_once(VID, "auto", time.monotonic() + 10)
         check("expired degraded cache refetched",
-              calls == ["cloudflare"] and R(out) is None)
+              calls == ["instance"] and R(out) is None)
     finally:
-        (W._fetch_via_worker, W._fetch_via_gas,
+        (W._fetch_via_instance, W._fetch_via_gas,
          W._fetch_via_vercel, W._fetch_via_direct) = orig
         W._SELF_CACHE.clear(); W._ROUTE_HEALTH.clear()
 
@@ -217,12 +217,12 @@ async def altstream_cases():
         W._fetch_alt_invidious = alt_full
         resp = await W.api_alt_stream(VID, object(), route="auto")
         body = json.loads(resp.body)
-        check("altstream merges degraded self with invidious",
+        check("altstream degraded returned without instance re-scan (v2.18)",
               resp.status_code == 200
-              and {f["url"] for f in body["formatStreams"]} == {"u18", "u22"}
-              and R(body) is None)
-        check("altstream merged cached full ttl",
-              W._ALT_CACHE[VID][3] == W._ALT_TTL)
+              and {f["url"] for f in body["formatStreams"]} == {"u18"}
+              and R(body) == "itag18_only")
+        check("altstream degraded cached short ttl",
+              W._ALT_CACHE[VID][3] == W._DEGRADED_TTL)
 
         # 単一経路指定: 劣化でも Invidious へ逃げず短TTLで返す
         W._ALT_CACHE.clear()
@@ -234,7 +234,7 @@ async def altstream_cases():
         check("altstream single route degraded stays",
               resp.status_code == 200 and R(body) == "itag18_only")
         check("altstream degraded cached short ttl",
-              W._ALT_CACHE[f"{VID}|cloudflare"][3] == W._DEGRADED_TTL)
+              W._ALT_CACHE[f"{VID}|instance"][3] == W._DEGRADED_TTL)
 
         # auto: Invidious も取れなければ劣化結果を最後の砦として返す
         W._ALT_CACHE.clear()
