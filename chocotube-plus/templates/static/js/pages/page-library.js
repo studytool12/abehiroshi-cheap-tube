@@ -457,6 +457,32 @@ function initImportExport() {
     exportLibrary();
   });
 
+  // v2.19 アカウント同期（個人／owner のみ。対象外なら理由を表示）
+  const syncBtn = document.getElementById('syncNowBtn');
+  const syncMsg = document.getElementById('syncMsg');
+  if (syncBtn && syncMsg && typeof syncLibraryNow === 'function') {
+    const showSyncState = () => {
+      const st = librarySyncStatus();
+      if (st.disabled) {
+        syncMsg.textContent = '同期は個人アカウント／ownerのみ';
+      } else if (st.lastSyncAt) {
+        syncMsg.textContent = '同期済み ' + new Date(st.lastSyncAt).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+      }
+    };
+    showSyncState();
+    setTimeout(showSyncState, 4000);
+    syncBtn.addEventListener('click', async () => {
+      syncMsg.textContent = '同期中...';
+      const ok = await syncLibraryNow();
+      if (ok) {
+        renderSubs(); renderHistory(); renderShortsHistory();
+        renderPlaylistList(); renderFavorites();
+      }
+      showSyncState();
+      if (!ok && !librarySyncStatus().disabled) syncMsg.textContent = '同期に失敗しました';
+    });
+  }
+
   const input = document.getElementById('importInput');
   const msg = document.getElementById('importMsg');
 
@@ -556,7 +582,7 @@ function renderFavVideos() {
 
   clearBtn.onclick = () => {
     if (confirm('お気に入りの動画をすべて削除しますか？')) {
-      localStorage.removeItem('chocotube_favorites');
+      clearFavorites();
       renderFavVideos();
       updateFavCount();
     }
@@ -619,7 +645,7 @@ function renderFavPlaylists() {
 
   clearBtn.onclick = () => {
     if (confirm('お気に入りのプレイリストをすべて削除しますか？')) {
-      localStorage.removeItem('chocotube_fav_playlists');
+      clearFavoritePlaylists();
       renderFavPlaylists();
       updateFavCount();
     }
@@ -681,7 +707,7 @@ function renderFavMixes() {
 
   clearBtn.onclick = () => {
     if (confirm('お気に入りのミックスをすべて削除しますか？')) {
-      localStorage.removeItem('chocotube_fav_mixes');
+      clearFavoriteMixes();
       renderFavMixes();
       updateFavCount();
     }

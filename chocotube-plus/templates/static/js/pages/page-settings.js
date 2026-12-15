@@ -337,19 +337,19 @@ function initSettings() {
 
   clearFavBtn.addEventListener('click', () => {
     if (!confirm('お気に入りをすべて削除しますか？')) return;
-    localStorage.removeItem('chocotube_favorites');
+    clearFavorites();
     showToast();
   });
 
   clearPlaylistsBtn.addEventListener('click', () => {
     if (!confirm('プレイリストをすべて削除しますか？')) return;
-    localStorage.removeItem('chocotube_playlists');
+    clearPlaylists();
     showToast();
   });
 
   clearSubsBtn.addEventListener('click', () => {
     if (!confirm('登録チャンネルをすべて解除しますか？')) return;
-    localStorage.removeItem('chocotube_subs'); // LIB_SUBS_KEY と同じキー（以前は別名で消えていなかった）
+    clearSubscriptions();
     showToast();
   });
 

@@ -309,6 +309,16 @@ export default {
       return handleUserVerify(request, env, url);
     }
 
+    // v2.19 ライブラリ同期（履歴・お気に入り・登録・プレイリスト等）。
+    // 個人トークン／owner トークンだけ。共有VIPは複数人で混ざるため対象外。
+    if (request.method === "POST" && url.pathname === "/api/library/pull") {
+      return handleLibraryPull(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/library/push") {
+      return handleLibraryPush(request, env);
+    }
+
     if (request.method === "GET" && url.pathname === "/api/owner/users") {
       return handleOwnerUsersList(request, env, url);
     }
@@ -1241,6 +1251,83 @@ async function handleUserVerify(request, env, url) {
     ok: true,
     user: { id: rec.id, name: rec.name, level: USER_LEVELS.includes(rec.level) ? rec.level : 0 },
   });
+}
+
+/**
+ * v2.19 ライブラリ同期。
+ * POST /api/library/pull { userToken?, token? }
+ * POST /api/library/push { userToken?, token?, data, updatedAt, baseUpdatedAt }
+ * 保存先は個人ユーザーごと（library:user:<id>）／owner（library:owner）。
+ * 共有VIPトークンは複数人で同じ棚になってしまうため受け付けない。
+ * push は楽観ロック: baseUpdatedAt が現在の updatedAt と違う場合は
+ * 409 で現在の中身を返し、クライアントがマージし直して再送する
+ * （別端末の更新を上書きで消さないため）。
+ */
+const LIBRARY_SYNC_MAX_BYTES = 512 * 1024;
+
+async function librarySyncKey(env, body) {
+  if (body && typeof body.userToken === "string" && body.userToken) {
+    const rec = await resolveUserToken(env, body.userToken);
+    if (rec && rec.id) return `library:user:${rec.id}`;
+    return null;
+  }
+  if (body && typeof body.token === "string" && body.token) {
+    const role = await getTokenRole(env, body.token);
+    if (role === "owner") return "library:owner";
+    return null;
+  }
+  return null;
+}
+
+async function readLibrarySync(env, key) {
+  const raw = await env.ABE_CONFIG.get(key);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && parsed.data
+        && typeof parsed.data === "object") {
+      return { updatedAt: Number(parsed.updatedAt) || 0, data: parsed.data };
+    }
+  } catch (_e) { /* 壊れた保存は無いものとして扱う */ }
+  return null;
+}
+
+async function handleLibraryPull(request, env) {
+  const body = await readJsonBody(request);
+  const key = await librarySyncKey(env, body || {});
+  if (!key) return jsonResponse({ ok: false, error: "sync_not_available" }, 403);
+  const stored = await readLibrarySync(env, key);
+  if (!stored) return jsonResponse({ ok: true, exists: false, updatedAt: 0, data: null });
+  return jsonResponse({ ok: true, exists: true, updatedAt: stored.updatedAt, data: stored.data });
+}
+
+async function handleLibraryPush(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const key = await librarySyncKey(env, body);
+  if (!key) return jsonResponse({ ok: false, error: "sync_not_available" }, 403);
+  const data = body.data;
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    return jsonResponse({ ok: false, error: "invalid_data" }, 400);
+  }
+  const updatedAt = Number(body.updatedAt);
+  if (!Number.isFinite(updatedAt) || updatedAt <= 0) {
+    return jsonResponse({ ok: false, error: "invalid_data" }, 400);
+  }
+  const serialized = JSON.stringify({ updatedAt, data });
+  if (serialized.length > LIBRARY_SYNC_MAX_BYTES) {
+    return jsonResponse({ ok: false, error: "too_large" }, 413);
+  }
+  const stored = await readLibrarySync(env, key);
+  const base = Number(body.baseUpdatedAt) || 0;
+  if (stored && stored.updatedAt !== base) {
+    return jsonResponse(
+      { ok: false, error: "stale", updatedAt: stored.updatedAt, data: stored.data },
+      409,
+    );
+  }
+  await env.ABE_CONFIG.put(key, serialized);
+  return jsonResponse({ ok: true, updatedAt });
 }
 
 /**

@@ -19,10 +19,12 @@ function addSearchHistory(q) {
   hist.unshift(term);
   if (hist.length > SEARCH_HIST_MAX) hist.length = SEARCH_HIST_MAX;
   localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(hist));
+  _libSyncDirty();
 }
 
 function clearSearchHistory() {
   localStorage.removeItem(SEARCH_HIST_KEY);
+  _libTombstoneClear('search');
 }
 
 function getSubscriptions() {
@@ -40,6 +42,7 @@ function toggleSubscription(channel) {
   if (idx >= 0) {
     subs.splice(idx, 1);
     nowSubscribed = false;
+    _libTombstone('subs', channel.authorId);
   } else {
     subs.unshift({ ...channel, subscribedAt: Date.now() });
     nowSubscribed = true;
@@ -50,6 +53,7 @@ function toggleSubscription(channel) {
   // フィードに出てこなかった）。
   try { localStorage.removeItem('chocotube_subs_feed'); } catch {}
   try { localStorage.removeItem('chocotube_subs_fresh'); } catch {}
+  _libSyncDirty();
   return nowSubscribed;
 }
 
@@ -63,10 +67,12 @@ function addHistory(video) {
   hist.unshift({ ...video, watchedAt: Date.now() });
   if (hist.length > LIB_HIST_MAX) hist.length = LIB_HIST_MAX;
   localStorage.setItem(LIB_HIST_KEY, JSON.stringify(hist));
+  _libSyncDirty();
 }
 
 function clearHistory() {
   localStorage.removeItem(LIB_HIST_KEY);
+  _libTombstoneClear('history');
 }
 
 /* ===== SHORTS HISTORY ===== */
@@ -83,10 +89,12 @@ function addShortsHistory(video) {
   hist.unshift({ ...video, watchedAt: Date.now() });
   if (hist.length > LIB_SHORTS_HIST_MAX) hist.length = LIB_SHORTS_HIST_MAX;
   localStorage.setItem(LIB_SHORTS_HIST_KEY, JSON.stringify(hist));
+  _libSyncDirty();
 }
 
 function clearShortsHistory() {
   localStorage.removeItem(LIB_SHORTS_HIST_KEY);
+  _libTombstoneClear('shorts');
 }
 
 
@@ -379,10 +387,12 @@ function toggleFavorite(video) {
   if (idx >= 0) {
     favs.splice(idx, 1);
     localStorage.setItem(LIB_FAV_KEY, JSON.stringify(favs));
+    _libTombstone('favorites', video.videoId);
     return false;
   } else {
     favs.unshift({ ...video, favoritedAt: Date.now() });
     localStorage.setItem(LIB_FAV_KEY, JSON.stringify(favs));
+    _libSyncDirty();
     return true;
   }
 }
@@ -390,6 +400,7 @@ function toggleFavorite(video) {
 function removeFavorite(videoId) {
   const favs = getFavorites().filter(v => v.videoId !== videoId);
   localStorage.setItem(LIB_FAV_KEY, JSON.stringify(favs));
+  _libTombstone('favorites', videoId);
 }
 
 /* ===== FAVORITES: PLAYLISTS ===== */
@@ -410,10 +421,12 @@ function toggleFavoritePlaylist(pl) {
   if (idx >= 0) {
     favs.splice(idx, 1);
     localStorage.setItem(LIB_FAV_PL_KEY, JSON.stringify(favs));
+    _libTombstone('favPlaylists', pl.playlistId);
     return false;
   } else {
     favs.unshift({ ...pl, favoritedAt: Date.now() });
     localStorage.setItem(LIB_FAV_PL_KEY, JSON.stringify(favs));
+    _libSyncDirty();
     return true;
   }
 }
@@ -421,6 +434,7 @@ function toggleFavoritePlaylist(pl) {
 function removeFavoritePlaylist(playlistId) {
   const favs = getFavoritePlaylists().filter(p => p.playlistId !== playlistId);
   localStorage.setItem(LIB_FAV_PL_KEY, JSON.stringify(favs));
+  _libTombstone('favPlaylists', playlistId);
 }
 
 /* ===== FAVORITES: MIXES ===== */
@@ -441,10 +455,12 @@ function toggleFavoriteMix(mix) {
   if (idx >= 0) {
     favs.splice(idx, 1);
     localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(favs));
+    _libTombstone('favMixes', mix.mixId);
     return false;
   } else {
     favs.unshift({ ...mix, favoritedAt: Date.now() });
     localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(favs));
+    _libSyncDirty();
     return true;
   }
 }
@@ -452,6 +468,7 @@ function toggleFavoriteMix(mix) {
 function removeFavoriteMix(mixId) {
   const favs = getFavoriteMixes().filter(m => m.mixId !== mixId);
   localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(favs));
+  _libTombstone('favMixes', mixId);
 }
 
 /* ===== SETTINGS ===== */
@@ -543,6 +560,7 @@ function savePosition(videoId, time) {
       delete positions[videoId];
     }
     localStorage.setItem(LIB_POSITIONS_KEY, JSON.stringify(positions));
+    _libSyncDirty();
   } catch {}
 }
 
@@ -570,10 +588,11 @@ function getPlaylist(id) {
 
 function savePlaylists(pls) {
   localStorage.setItem(LIB_PL_KEY, JSON.stringify(pls));
+  _libSyncDirty();
 }
 
 function createPlaylist(name) {
-  const pl = { id: 'pl_' + Date.now(), name: name.trim(), createdAt: Date.now(), videos: [] };
+  const pl = { id: 'pl_' + Date.now(), name: name.trim(), createdAt: Date.now(), updatedAt: Date.now(), videos: [] };
   const pls = getPlaylists();
   pls.unshift(pl);
   savePlaylists(pls);
@@ -582,12 +601,13 @@ function createPlaylist(name) {
 
 function deletePlaylist(id) {
   savePlaylists(getPlaylists().filter(p => p.id !== id));
+  _libTombstone('playlists', id);
 }
 
 function renamePlaylist(id, name) {
   const pls = getPlaylists();
   const pl = pls.find(p => p.id === id);
-  if (pl) { pl.name = name.trim(); savePlaylists(pls); }
+  if (pl) { pl.name = name.trim(); pl.updatedAt = Date.now(); savePlaylists(pls); }
 }
 
 function addVideoToPlaylist(id, video) {
@@ -595,7 +615,7 @@ function addVideoToPlaylist(id, video) {
   const pl = pls.find(p => p.id === id);
   if (!pl) return;
   if (pl.videos.some(v => v.videoId === video.videoId)) return;
-  pl.videos.push({ ...video, addedAt: Date.now() });
+  pl.videos.push({ ...video, addedAt: Date.now() }); pl.updatedAt = Date.now();
   savePlaylists(pls);
 }
 
@@ -604,6 +624,7 @@ function removeVideoFromPlaylist(playlistId, videoId) {
   const pl = pls.find(p => p.id === playlistId);
   if (!pl) return;
   pl.videos = pl.videos.filter(v => v.videoId !== videoId);
+  pl.updatedAt = Date.now();
   savePlaylists(pls);
 }
 
@@ -614,6 +635,283 @@ function isVideoInPlaylist(playlistId, videoId) {
 
 function getPlaylistsContaining(videoId) {
   return getPlaylists().filter(p => p.videos.some(v => v.videoId === videoId)).map(p => p.id);
+}
+
+
+
+/* v2.19: 全削除も墓標を残して同期先で復活させない */
+function clearFavorites() {
+  getFavorites().forEach(v => _libTombstone('favorites', v.videoId));
+  localStorage.removeItem(LIB_FAV_KEY);
+  _libSyncDirty();
+}
+function clearFavoritePlaylists() {
+  getFavoritePlaylists().forEach(pl => _libTombstone('favPlaylists', pl.playlistId));
+  localStorage.removeItem(LIB_FAV_PL_KEY);
+  _libSyncDirty();
+}
+function clearFavoriteMixes() {
+  getFavoriteMixes().forEach(m => _libTombstone('favMixes', m.mixId));
+  localStorage.removeItem(LIB_FAV_MIX_KEY);
+  _libSyncDirty();
+}
+function clearPlaylists() {
+  getPlaylists().forEach(pl => _libTombstone('playlists', pl.id));
+  localStorage.removeItem(LIB_PL_KEY);
+  _libSyncDirty();
+}
+function clearSubscriptions() {
+  getSubscriptions().forEach(c => _libTombstone('subs', c.authorId));
+  localStorage.removeItem(LIB_SUBS_KEY);
+  try { localStorage.removeItem('chocotube_subs_feed'); } catch {}
+  try { localStorage.removeItem('chocotube_subs_fresh'); } catch {}
+  _libSyncDirty();
+}
+
+/* ===== LIBRARY SYNC (v2.19) =====
+   履歴・お気に入り・登録・プレイリスト・再生位置・検索履歴を
+   個人アカウント／owner の棚（Worker KV）と同期する。
+   - 共有VIP・一般は対象外（サーバーが 403 を返したらこのセッションでは止める）
+   - シークレットモード中は同期しない（履歴を外に出さない）
+   - 削除は墓標（tombstone）で伝播し、別端末の古いコピーで復活しない
+   - push は楽観ロック（baseUpdatedAt）。競合したらマージし直して1回再送 */
+const LIB_SYNC_TOMB_KEY = 'abe_lib_tombstones_v1';
+const LIB_SYNC_BASE_KEY = 'abe_lib_sync_base';
+const LIB_SYNC_AT_KEY = 'abe_lib_sync_at';
+let _libSyncDisabled = false;
+let _libSyncTimer = null;
+let _libSyncRunning = false;
+
+function _libTombstones() {
+  try {
+    const v = JSON.parse(localStorage.getItem(LIB_SYNC_TOMB_KEY) || '{}');
+    return (v && typeof v === 'object' && !Array.isArray(v)) ? v : {};
+  } catch { return {}; }
+}
+function _libSaveTombstones(t) {
+  try { localStorage.setItem(LIB_SYNC_TOMB_KEY, JSON.stringify(t)); } catch {}
+}
+function _libTombstone(kind, id) {
+  if (!id) return;
+  const t = _libTombstones();
+  if (!t[kind] || typeof t[kind] !== 'object') t[kind] = {};
+  t[kind][id] = Date.now();
+  _libSaveTombstones(t);
+  _libSyncDirty();
+}
+function _libTombstoneClear(kind) {
+  const t = _libTombstones();
+  t[kind + 'ClearedAt'] = Date.now();
+  _libSaveTombstones(t);
+  _libSyncDirty();
+}
+function _libSyncDirty() {
+  if (_libSyncDisabled) return;
+  try { if (isSecretMode()) return; } catch {}
+  if (_libSyncTimer) clearTimeout(_libSyncTimer);
+  _libSyncTimer = setTimeout(() => { _libSyncTimer = null; syncLibraryNow(); }, 8000);
+}
+
+function _libSnapshot() {
+  let positions = {};
+  try { positions = JSON.parse(localStorage.getItem(LIB_POSITIONS_KEY) || '{}') || {}; } catch {}
+  return {
+    subs: getSubscriptions(),
+    history: getHistory().slice(0, 300),
+    shortsHistory: getShortsHistory().slice(0, 200),
+    favorites: getFavorites(),
+    favPlaylists: getFavoritePlaylists(),
+    favMixes: getFavoriteMixes(),
+    playlists: getPlaylists(),
+    positions,
+    searchHistory: getSearchHistory(),
+    tombstones: _libTombstones(),
+  };
+}
+
+function _mergeTombstones(a, b) {
+  const out = {};
+  const cutoff = Date.now() - 180 * 24 * 60 * 60 * 1000;
+  for (const src of [a || {}, b || {}]) {
+    for (const [kind, val] of Object.entries(src)) {
+      if (kind.endsWith('ClearedAt')) {
+        const ts = Number(val) || 0;
+        if (ts > cutoff) out[kind] = Math.max(out[kind] || 0, ts);
+      } else if (val && typeof val === 'object') {
+        if (!out[kind]) out[kind] = {};
+        for (const [id, tsRaw] of Object.entries(val)) {
+          const ts = Number(tsRaw) || 0;
+          if (ts > cutoff) out[kind][id] = Math.max(out[kind][id] || 0, ts);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/* idKey で統合し、tsKey の新しい方を残す。墓標より古い（=削除前に
+   追加された）項目は落とす。並びは ts 降順。 */
+function _mergeById(local, remote, idKey, tsKey, tomb, clearedAt, cap) {
+  const map = new Map();
+  for (const item of [...(remote || []), ...(local || [])]) {
+    if (!item || typeof item !== 'object' || !item[idKey]) continue;
+    const prev = map.get(item[idKey]);
+    if (!prev || (Number(item[tsKey]) || 0) >= (Number(prev[tsKey]) || 0)) {
+      map.set(item[idKey], item);
+    }
+  }
+  let items = [...map.values()].filter(item => {
+    const ts = Number(item[tsKey]) || 0;
+    if (clearedAt && ts <= clearedAt) return false;
+    const dead = tomb && tomb[item[idKey]];
+    return !(dead && ts <= dead);
+  });
+  items.sort((x, y) => (Number(y[tsKey]) || 0) - (Number(x[tsKey]) || 0));
+  if (cap) items = items.slice(0, cap);
+  return items;
+}
+
+function mergeLibraryData(local, remote) {
+  const tomb = _mergeTombstones(local.tombstones, remote && remote.tombstones);
+  const r = remote || {};
+  // プレイリストは updatedAt の新しい方を丸ごと採用（動画の出し入れ含む）
+  const plMap = new Map();
+  for (const pl of [...(r.playlists || []), ...(local.playlists || [])]) {
+    if (!pl || typeof pl !== 'object' || !pl.id) continue;
+    const prev = plMap.get(pl.id);
+    const ts = Number(pl.updatedAt || pl.createdAt) || 0;
+    if (!prev || ts >= (Number(prev.updatedAt || prev.createdAt) || 0)) plMap.set(pl.id, pl);
+  }
+  const playlists = [...plMap.values()].filter(pl => {
+    const dead = tomb.playlists && tomb.playlists[pl.id];
+    return !(dead && (Number(pl.updatedAt || pl.createdAt) || 0) <= dead);
+  });
+  // 再生位置は動画ごとに新しい ts を採用
+  const positions = {};
+  for (const src of [r.positions || {}, local.positions || {}]) {
+    for (const [id, entry] of Object.entries(src)) {
+      if (!entry || typeof entry !== 'object') continue;
+      if (!positions[id] || (Number(entry.ts) || 0) >= (Number(positions[id].ts) || 0)) {
+        positions[id] = entry;
+      }
+    }
+  }
+  // 検索履歴は統合（順序はローカル優先、クリア時刻より前のものは remote から戻さない）
+  const searchCleared = tomb.searchClearedAt || 0;
+  const seen = new Set();
+  const searchHistory = [];
+  for (const term of [...(local.searchHistory || []),
+                      ...(searchCleared ? [] : (r.searchHistory || []))]) {
+    if (typeof term !== 'string' || !term.trim() || seen.has(term)) continue;
+    seen.add(term);
+    searchHistory.push(term);
+    if (searchHistory.length >= SEARCH_HIST_MAX) break;
+  }
+  return {
+    subs: _mergeById(local.subs, r.subs, 'authorId', 'subscribedAt', tomb.subs, 0, 0),
+    history: _mergeById(local.history, r.history, 'videoId', 'watchedAt', null,
+                        tomb.historyClearedAt || 0, LIB_HIST_MAX),
+    shortsHistory: _mergeById(local.shortsHistory, r.shortsHistory, 'videoId',
+                              'watchedAt', null, tomb.shortsClearedAt || 0,
+                              LIB_SHORTS_HIST_MAX),
+    favorites: _mergeById(local.favorites, r.favorites, 'videoId', 'favoritedAt',
+                          tomb.favorites, 0, 0),
+    favPlaylists: _mergeById(local.favPlaylists, r.favPlaylists, 'playlistId',
+                             'favoritedAt', tomb.favPlaylists, 0, 0),
+    favMixes: _mergeById(local.favMixes, r.favMixes, 'mixId', 'favoritedAt',
+                         tomb.favMixes, 0, 0),
+    playlists,
+    positions,
+    searchHistory,
+    tombstones: tomb,
+  };
+}
+
+function _libApply(data) {
+  try {
+    localStorage.setItem(LIB_SUBS_KEY, JSON.stringify(data.subs));
+    localStorage.setItem(LIB_HIST_KEY, JSON.stringify(data.history));
+    localStorage.setItem(LIB_SHORTS_HIST_KEY, JSON.stringify(data.shortsHistory));
+    localStorage.setItem(LIB_FAV_KEY, JSON.stringify(data.favorites));
+    localStorage.setItem(LIB_FAV_PL_KEY, JSON.stringify(data.favPlaylists));
+    localStorage.setItem(LIB_FAV_MIX_KEY, JSON.stringify(data.favMixes));
+    localStorage.setItem(LIB_PL_KEY, JSON.stringify(data.playlists));
+    localStorage.setItem(LIB_POSITIONS_KEY, JSON.stringify(data.positions));
+    localStorage.setItem(SEARCH_HIST_KEY, JSON.stringify(data.searchHistory));
+    _libSaveTombstones(data.tombstones || {});
+  } catch {}
+}
+
+async function _libSyncPost(path, body) {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body || {}),
+  });
+  let data = {};
+  try { data = await res.json(); } catch {}
+  return { status: res.status, data };
+}
+
+async function syncLibraryNow() {
+  if (_libSyncDisabled || _libSyncRunning) return false;
+  try { if (isSecretMode()) return false; } catch {}
+  _libSyncRunning = true;
+  try {
+    let base = Number(localStorage.getItem(LIB_SYNC_BASE_KEY)) || 0;
+    const pull = await _libSyncPost('/api/library/pull', {});
+    if (pull.status === 403) { _libSyncDisabled = true; return false; }
+    if (pull.status !== 200 || !pull.data.ok) return false;
+    let merged = mergeLibraryData(_libSnapshot(), pull.data.data);
+    base = Number(pull.data.updatedAt) || 0;
+    _libApply(merged);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const push = await _libSyncPost('/api/library/push', {
+        data: { ...merged, history: merged.history.slice(0, 300),
+                shortsHistory: merged.shortsHistory.slice(0, 200) },
+        updatedAt: Date.now(),
+        baseUpdatedAt: base,
+      });
+      if (push.status === 200 && push.data.ok) {
+        try {
+          localStorage.setItem(LIB_SYNC_BASE_KEY, String(push.data.updatedAt || Date.now()));
+          localStorage.setItem(LIB_SYNC_AT_KEY, String(Date.now()));
+        } catch {}
+        return true;
+      }
+      if (push.status === 409 && push.data.data) {
+        merged = mergeLibraryData(merged, push.data.data);
+        _libApply(merged);
+        base = Number(push.data.updatedAt) || 0;
+        continue;
+      }
+      if (push.status === 403) _libSyncDisabled = true;
+      return false;
+    }
+    return false;
+  } catch {
+    return false;
+  } finally {
+    _libSyncRunning = false;
+  }
+}
+
+function librarySyncStatus() {
+  const at = Number(localStorage.getItem(LIB_SYNC_AT_KEY)) || 0;
+  return { disabled: _libSyncDisabled, lastSyncAt: at };
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('DOMContentLoaded', () => {
+    setTimeout(() => { syncLibraryNow(); }, 1500);
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && _libSyncTimer) {
+      clearTimeout(_libSyncTimer);
+      _libSyncTimer = null;
+      syncLibraryNow();
+    }
+  });
 }
 
 /**

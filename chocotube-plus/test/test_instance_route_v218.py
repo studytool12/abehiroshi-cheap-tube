@@ -11,7 +11,7 @@ def check(name,cond):
     if not cond: failures.append(name)
 
 async def main():
-    check("version sync 2.18", json.loads((ROOT/"version.json").read_text())["ver"]=="2.18"==core.APP_VERSION==CURRENT_VERSION)
+    check("version sync", json.loads((ROOT/"version.json").read_text())["ver"]==core.APP_VERSION==CURRENT_VERSION)
     import importlib.util
     spec=importlib.util.spec_from_file_location("ld",ROOT/"routers/links_data.py")
     m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
