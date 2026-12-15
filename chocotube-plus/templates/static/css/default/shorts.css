@@ -117,7 +117,11 @@ body.page-shorts .sf-side {
   flex-direction: column;
   align-items: center;
   gap: 0.9rem;
+  max-height: 100%;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
+body.page-shorts .sf-side::-webkit-scrollbar { display: none; }
 
 body.page-shorts .sf-nav-btn {
   width: 50px;
@@ -161,14 +165,14 @@ body.page-shorts .sf-action-btn {
   align-items: center;
   justify-content: center;
   gap: 0.22rem;
-  width: 50px;
+  width: 54px;
   height: 54px;
   border-radius: 0;
   background: var(--surface2);
   border: 1.5px solid var(--border);
   color: var(--text);
   text-decoration: none;
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   font-weight: 700;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
@@ -758,3 +762,21 @@ body.page-shorts .cs-name { height: 11px; width: 110px; }
 body.page-shorts .cs-t1  { height: 11px; width: 95%; margin-top: 0.2rem; }
 body.page-shorts .cs-t2  { height: 11px; width: 75%; }
 body.page-shorts .cs-t3  { height: 11px; width: 50%; }
+
+/* ===== v2.42 ショート視聴強化 ===== */
+body.page-shorts .sf-fav-btn.active svg { fill: currentColor; }
+body.page-shorts .sf-speed-value {
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 18px;
+  height: 18px;
+}
+/* ボタンが増えた分、低い画面では少し詰めて全部見えるようにする */
+@media (max-height: 840px) {
+  body.page-shorts .sf-side { gap: 0.5rem; }
+  body.page-shorts .sf-nav-btn { width: 42px; height: 42px; }
+  body.page-shorts .sf-action-btn { width: 50px; height: 46px; }
+}
+@media (max-width: 600px) {
+  body.page-shorts .sf-side { flex-wrap: wrap; overflow-y: visible; }
+}

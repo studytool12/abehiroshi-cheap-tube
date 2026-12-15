@@ -748,14 +748,37 @@ function renderShortsHistory() {
 
   count.textContent = hist.length > 0 ? hist.length : '';
 
+  /* v2.42 ショートの続きから（シークレットモードでは出さない） */
+  const resumeBtn = document.getElementById('shortsResumeBtn');
+  let shortsResume = null;
+  try {
+    if (typeof abeShortsParseResume === 'function'
+        && !(typeof isSecretMode === 'function' && isSecretMode())) {
+      shortsResume = abeShortsParseResume(
+        localStorage.getItem(ABE_SHORTS_RESUME_KEY), Date.now());
+    }
+  } catch (_) {}
+  if (resumeBtn) {
+    if (shortsResume) {
+      resumeBtn.hidden = false;
+      resumeBtn.href = '/shorts/' + encodeURIComponent(shortsResume.videoId) + '?resume=1';
+      resumeBtn.textContent = '▶ ショートの続きから見る'
+        + (shortsResume.title ? '（' + shortsResume.title.slice(0, 24) + '）' : '');
+    } else {
+      resumeBtn.hidden = true;
+    }
+  }
+
   if (!hist.length) {
     empty.hidden = false;
-    toolbar.hidden = true;
+    toolbar.hidden = !shortsResume;
+    if (clearBtn) clearBtn.hidden = true;
     grid.innerHTML = '';
     return;
   }
   empty.hidden = true;
   toolbar.hidden = false;
+  if (clearBtn) clearBtn.hidden = false;
   grid.innerHTML = '';
 
   hist.forEach(v => {

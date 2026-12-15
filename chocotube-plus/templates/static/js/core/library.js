@@ -377,6 +377,7 @@ function addShortsHistory(video) {
 
 function clearShortsHistory() {
   localStorage.removeItem(LIB_SHORTS_HIST_KEY);
+  try { localStorage.removeItem('abe_shorts_resume_v1'); } catch {}
   _libTombstoneClear('shorts');
 }
 

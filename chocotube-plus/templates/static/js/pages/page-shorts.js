@@ -1,5 +1,103 @@
+/* ===== v2.42 ショート視聴強化（純粋関数） =====
+   保存ペイロード・速度・続きから・興味なし判定。通信・保存・DOMなしで、
+   Nodeテストからそのまま読み込める。 */
+var ABE_SHORTS_SPEEDS = [1, 1.5, 2];
+var ABE_SHORTS_SPEED_KEY = 'abe_shorts_speed';
+var ABE_SHORTS_RESUME_KEY = 'abe_shorts_resume_v1';
+var ABE_SHORTS_RESUME_TTL = 30 * 24 * 60 * 60 * 1000;
+
+function abeShortsNormalizeSpeed(v) {
+  var n = Number(v);
+  return ABE_SHORTS_SPEEDS.indexOf(n) >= 0 ? n : 1;
+}
+function abeShortsNextSpeed(v) {
+  var i = ABE_SHORTS_SPEEDS.indexOf(abeShortsNormalizeSpeed(v));
+  return ABE_SHORTS_SPEEDS[(i + 1) % ABE_SHORTS_SPEEDS.length];
+}
+function abeShortsSpeedLabel(v) {
+  return abeShortsNormalizeSpeed(v) + 'x';
+}
+function abeShortsValidId(id) {
+  return /^[A-Za-z0-9_-]{6,20}$/.test(String(id || ''));
+}
+/* お気に入り／あとで見るへ渡す共通形（既存ライブラリのカード表示に合わせる） */
+function abeShortsSavePayload(meta, videoId) {
+  if (!abeShortsValidId(videoId)) return null;
+  var m = (meta && typeof meta === 'object') ? meta : {};
+  return {
+    videoId: String(videoId),
+    title: String(m.title || '').slice(0, 300),
+    author: String(m.author || '').slice(0, 120),
+    authorId: String(m.authorId || '').slice(0, 64),
+    authorThumbnails: Array.isArray(m.authorThumbnails) ? m.authorThumbnails.slice(0, 4) : [],
+    videoThumbnails: Array.isArray(m.videoThumbnails) ? m.videoThumbnails.slice(0, 4) : [],
+    lengthSeconds: Number(m.lengthSeconds) || 0,
+    viewCount: m.viewCount || 0,
+    publishedText: String(m.publishedText || '').slice(0, 60),
+  };
+}
+function abeShortsShareUrl(origin, videoId) {
+  if (!abeShortsValidId(videoId)) return '';
+  return String(origin || '').replace(/\/+$/, '') + '/shorts/' + encodeURIComponent(videoId);
+}
+/* 続きから: 最後に見たショートと、そのときのキュー位置を覚える */
+function abeShortsMakeResume(meta, videoId, queueIds, idx, ts) {
+  var base = abeShortsSavePayload(meta, videoId);
+  if (!base) return null;
+  var seen = {};
+  var ids = [];
+  (Array.isArray(queueIds) ? queueIds : []).forEach(function (id) {
+    if (abeShortsValidId(id) && !seen[id] && ids.length < 50) {
+      seen[id] = 1; ids.push(String(id));
+    }
+  });
+  if (ids.indexOf(base.videoId) < 0) {
+    ids.unshift(base.videoId);
+    if (ids.length > 50) ids.length = 50;
+  }
+  var at = ids.indexOf(base.videoId);
+  base.queueIds = ids;
+  base.idx = at >= 0 ? at : Math.max(0, Math.min(Number(idx) || 0, ids.length - 1));
+  base.ts = Number(ts) || 0;
+  return base;
+}
+function abeShortsParseResume(raw, now) {
+  var data = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch (e) { return null; }
+  }
+  if (!data || typeof data !== 'object') return null;
+  var ts = Number(data.ts) || 0;
+  var at = Number(now) || 0;
+  if (!ts || (at && (ts > at + 60 * 1000 || at - ts > ABE_SHORTS_RESUME_TTL))) return null;
+  return abeShortsMakeResume(data, data.videoId, data.queueIds, data.idx, ts);
+}
+/* 興味なし判定: 既存チャンネルブロッカー（abe_blocker_v1）の channels と同じ形 */
+function abeShortsIsBlockedChannel(meta, channels) {
+  if (!meta || typeof meta !== 'object' || !Array.isArray(channels)) return false;
+  var authorId = String(meta.authorId || '').trim();
+  var author = String(meta.author || '').trim().toLowerCase();
+  if (!authorId && !author) return false;
+  return channels.some(function (c) {
+    if (!c || typeof c !== 'object') return false;
+    if (c.id && authorId && String(c.id).trim() === authorId) return true;
+    return !!(c.name && author && String(c.name).trim().toLowerCase() === author);
+  });
+}
+/* キューからブロック済みチャンネルを除く。meta未取得は不明として残し、
+   keepVideoId（明示的に開いた1本）は残す。 */
+function abeShortsFilterQueue(items, channels, keepVideoId) {
+  if (!Array.isArray(items)) return [];
+  if (!Array.isArray(channels) || !channels.length) return items.slice();
+  return items.filter(function (it) {
+    if (!it || !it.videoId) return false;
+    if (keepVideoId && it.videoId === keepVideoId) return true;
+    return !abeShortsIsBlockedChannel(it.meta || it, channels);
+  });
+}
+
 ;(() => {
-  if (!document.body.classList.contains('page-shorts')) return;
+  if (typeof document === 'undefined' || !document.body.classList.contains('page-shorts')) return;
 
   document.addEventListener('DOMContentLoaded', () => {
     initHeaderSearch();
@@ -19,6 +117,153 @@
   let searchShortPage2 = 0;
   let searchExhausted = false;
   let searchEmptyStreak = 0;
+  let resumeRestored = false;
+
+  /* ===== v2.42 保存・速度・ミュート・続きから・興味なし ===== */
+  let sfSpeed = 1;
+  try { sfSpeed = abeShortsNormalizeSpeed(localStorage.getItem(ABE_SHORTS_SPEED_KEY)); } catch (_) {}
+  let sfUserMuted = null; // null=未操作（自動再生対策でミュート開始）
+
+  function sfToast(msg) {
+    if (typeof showCopyToast === 'function') showCopyToast(msg);
+    if (typeof window.abeAnnounce === 'function') window.abeAnnounce(msg);
+  }
+  function sfBlockedChannels() {
+    try { return (window.AbeBlocker ? AbeBlocker.load().channels : []) || []; }
+    catch (_) { return []; }
+  }
+  function sfFilterNew(items, keepVideoId) {
+    return abeShortsFilterQueue(items, sfBlockedChannels(), keepVideoId || null);
+  }
+  function sfCurrentMeta() {
+    const item = queue[queueIdx];
+    return item ? item.meta : null;
+  }
+  function sfApplySpeed() {
+    const v = document.getElementById('sfVideo');
+    const a = document.getElementById('sfAudio');
+    if (v) v.playbackRate = sfSpeed;
+    if (a) a.playbackRate = sfSpeed;
+    const label = document.getElementById('sfSpeedLabel');
+    if (label) label.textContent = abeShortsSpeedLabel(sfSpeed);
+    const btn = document.getElementById('sfSpeedBtn');
+    if (btn) {
+      btn.classList.toggle('active', sfSpeed !== 1);
+      btn.setAttribute('aria-label', '再生速度 ' + abeShortsSpeedLabel(sfSpeed) + '（押すと切り替え）');
+      btn.title = '再生速度 ' + abeShortsSpeedLabel(sfSpeed);
+    }
+  }
+  function sfApplyMute() {
+    const muted = sfUserMuted === null ? true : sfUserMuted;
+    const v = document.getElementById('sfVideo');
+    const a = document.getElementById('sfAudio');
+    if (v) v.muted = muted;
+    if (a) a.muted = muted;
+    const btn = document.getElementById('sfMuteBtn');
+    if (btn) {
+      btn.classList.toggle('active', muted);
+      btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+      btn.setAttribute('aria-label', muted ? 'ミュート中（押すと音を出す）' : '音あり（押すとミュート）');
+      btn.title = muted ? 'ミュート解除' : 'ミュート';
+    }
+    const on = document.getElementById('sfMuteIconOn');
+    const off = document.getElementById('sfMuteIconOff');
+    if (on) on.hidden = muted;
+    if (off) off.hidden = !muted;
+    const label = document.getElementById('sfMuteLabel');
+    if (label) label.textContent = muted ? 'ミュート中' : '音あり';
+  }
+  function sfUpdateSaveBtns() {
+    const item = queue[queueIdx];
+    const vid = item ? item.videoId : null;
+    const favBtn = document.getElementById('sfFavBtn');
+    const wlBtn = document.getElementById('sfWatchLaterBtn');
+    if (favBtn && vid && typeof isFavorite === 'function') {
+      const on = isFavorite(vid);
+      favBtn.classList.toggle('active', on);
+      favBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      favBtn.title = on ? 'お気に入りから外す' : 'お気に入りに追加';
+    }
+    if (wlBtn && vid && typeof isWatchLater === 'function') {
+      const on = isWatchLater(vid);
+      wlBtn.classList.toggle('active', on);
+      wlBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      wlBtn.title = on ? 'あとで見るから外す' : 'あとで見るに追加';
+    }
+  }
+  /* 続きから位置の保存（シークレットモードでは一切記憶しない） */
+  function sfSaveResume() {
+    try {
+      if (typeof isSecretMode === 'function' && isSecretMode()) return;
+      const item = queue[queueIdx];
+      if (!item || !item.videoId) return;
+      let meta = item.meta;
+      if (!meta || !meta.title) {
+        const prev = abeShortsParseResume(localStorage.getItem(ABE_SHORTS_RESUME_KEY), Date.now());
+        if (prev && prev.videoId === item.videoId && prev.title) meta = prev;
+      }
+      const entry = abeShortsMakeResume(meta, item.videoId,
+        queue.map(q => q.videoId), queueIdx, Date.now());
+      if (entry) localStorage.setItem(ABE_SHORTS_RESUME_KEY, JSON.stringify(entry));
+    } catch (_) {}
+  }
+  function sfToggleSave(kind) {
+    const item = queue[queueIdx];
+    if (!item) return;
+    const payload = abeShortsSavePayload(item.meta, item.videoId);
+    if (!payload) return;
+    if (kind === 'fav' && typeof toggleFavorite === 'function') {
+      sfToast(toggleFavorite(payload) ? 'お気に入りに追加しました' : 'お気に入りから外しました');
+    } else if (kind === 'wl' && typeof toggleWatchLater === 'function') {
+      sfToast(toggleWatchLater(payload) ? 'あとで見るに追加しました' : 'あとで見るから外しました');
+    }
+    sfUpdateSaveBtns();
+  }
+  function sfNotInterested() {
+    const item = queue[queueIdx];
+    const meta = sfCurrentMeta();
+    if (!item || !meta || (!meta.authorId && !meta.author)) {
+      sfToast('チャンネル情報を読み込み中です');
+      return;
+    }
+    const name = meta.author || 'このチャンネル';
+    if (!confirm(name + ' のショートを今後表示しませんか？\n（設定のチャンネル／キーワードブロッカーで解除できます）')) return;
+    if (window.AbeBlocker) AbeBlocker.addChannel(meta.authorId || '', meta.author || '');
+    const channels = sfBlockedChannels();
+    const oldIdx = queueIdx;
+    const filtered = abeShortsFilterQueue(queue, channels, null);
+    if (!filtered.length) {
+      sfToast('今後このチャンネルのショートは表示しません');
+      return;
+    }
+    // 今の位置より後ろの最初の1本へ進む（無ければ最後の1本）
+    let nextIdx = filtered.findIndex(it => queue.indexOf(it) > oldIdx);
+    if (nextIdx < 0) nextIdx = filtered.length - 1;
+    queue = filtered;
+    sfToast(name + ' のショートを今後表示しません');
+    navigateTo(nextIdx);
+  }
+  function initSfActions() {
+    document.getElementById('sfFavBtn')?.addEventListener('click', () => sfToggleSave('fav'));
+    document.getElementById('sfWatchLaterBtn')?.addEventListener('click', () => sfToggleSave('wl'));
+    document.getElementById('sfSpeedBtn')?.addEventListener('click', () => {
+      sfSpeed = abeShortsNextSpeed(sfSpeed);
+      try { localStorage.setItem(ABE_SHORTS_SPEED_KEY, String(sfSpeed)); } catch (_) {}
+      sfApplySpeed();
+      sfToast('再生速度 ' + abeShortsSpeedLabel(sfSpeed));
+    });
+    document.getElementById('sfMuteBtn')?.addEventListener('click', () => {
+      const v = document.getElementById('sfVideo');
+      sfUserMuted = !(v ? v.muted : true);
+      sfApplyMute();
+    });
+    document.getElementById('sfNotInterestedBtn')?.addEventListener('click', sfNotInterested);
+    const v = document.getElementById('sfVideo');
+    if (v) v.addEventListener('loadedmetadata', () => { sfApplySpeed(); sfApplyMute(); });
+    sfApplySpeed();
+    sfApplyMute();
+    sfUpdateSaveBtns();
+  }
 
   // ===== PLAYER =====
   // v1.46 経路再設計：edu 埋め込みを廃止し、/api/altstream のストリームで
@@ -90,7 +335,7 @@
           return {
             videoId: vid,
             ytUrl: `https://www.youtube.com/shorts/${vid}`,
-            appUrl: `${location.origin}/shorts/${vid}`,
+            appUrl: abeShortsShareUrl(location.origin, vid),
             title: document.title,
           };
         });
@@ -122,9 +367,19 @@
           _sfSyncAudio(video, audio);
         }
       }
-      // 自動再生ポリシー対策：ミュートで開始し、初回のタップで解除する
-      video.muted = true;
-      await video.play().catch(() => {});
+      // 速度・ミュートは切り替え状態を引き継ぐ（未操作時はミュート開始で
+      // 自動再生ポリシー対策。音あり再生が拒否されたらミュートで再試行）
+      sfApplySpeed();
+      sfApplyMute();
+      try {
+        await video.play();
+      } catch (_) {
+        if (!video.muted) {
+          video.muted = true;
+          if (audio) audio.muted = true;
+          await video.play().catch(() => {});
+        }
+      }
       if (audio && audio.getAttribute('src')) audio.play().catch(() => {});
     } catch (_e) {
       // 取得失敗時はスケルトンを消すだけ（メタ情報側の表示に任せる）
@@ -153,6 +408,8 @@
     const ytBtn = document.getElementById('sfYtBtn');
     if (watchBtn) watchBtn.href = `/watch?v=${videoId}`;
     if (ytBtn) ytBtn.href = `https://www.youtube.com/shorts/${videoId}`;
+    sfUpdateSaveBtns();
+    sfSaveResume();
     // ショート視聴履歴に保存
     if (typeof addShortsHistory === 'function') {
       addShortsHistory({
@@ -197,11 +454,11 @@
         cont = data.continuation || null;
         page++;
 
-        const newItems = vids.filter(v => {
+        const newItems = sfFilterNew(vids.filter(v => {
           if (!v.videoId || existing.has(v.videoId)) return false;
           existing.add(v.videoId);
           return true;
-        }).map(v => ({ videoId: v.videoId, meta: v }));
+        }).map(v => ({ videoId: v.videoId, meta: v })), startId);
 
         if (newItems.length) {
           queue.push(...newItems);
@@ -227,6 +484,12 @@
     try {
       const data = await withRetry(() => fetchMain(`/api/videos/${item.videoId}`));
       queue[idx] = { ...item, meta: data };
+      if (idx !== queueIdx && abeShortsIsBlockedChannel(data, sfBlockedChannels())) {
+        queue.splice(idx, 1);
+        if (idx < queueIdx) queueIdx--;
+        updateNavBtns();
+        return;
+      }
       if (idx === queueIdx) renderOverlay(data, item.videoId);
     } catch (_) {}
   }
@@ -238,8 +501,8 @@
       const src = data || await fetchMain(`/api/videos/${videoId}`);
       const recs = (src.recommendedVideos || []).filter(v => isShortVideo(v));
       const existing = new Set(queue.map(q => q.videoId));
-      const newItems = recs.filter(v => !existing.has(v.videoId)).slice(0, 12)
-        .map(v => ({ videoId: v.videoId, meta: v }));
+      const newItems = sfFilterNew(recs.filter(v => !existing.has(v.videoId)).slice(0, 12)
+        .map(v => ({ videoId: v.videoId, meta: v })));
       if (newItems.length) { queue.push(...newItems); updateNavBtns(); }
     } catch (_) {}
     isFetchingMore = false;
@@ -253,8 +516,8 @@
       const vids = data.videos || data.shorts || [];
       channelContinuation = data.continuation || null;
       const existing = new Set(queue.map(q => q.videoId));
-      const newItems = vids.filter(v => v.videoId && !existing.has(v.videoId))
-        .map(v => ({ videoId: v.videoId, meta: v }));
+      const newItems = sfFilterNew(vids.filter(v => v.videoId && !existing.has(v.videoId))
+        .map(v => ({ videoId: v.videoId, meta: v })));
       if (newItems.length) { queue.push(...newItems); updateNavBtns(); }
     } catch (_) {}
     isFetchingMore = false;
@@ -303,11 +566,11 @@
       const vids = results.filter(v => v.type !== 'channel' && v.type !== 'playlist' && isShortVideo(v));
       searchContinuation = data.continuation || null;
       const existing = new Set();
-      const items = vids.filter(v => {
+      const items = sfFilterNew(vids.filter(v => {
         if (!v.videoId || existing.has(v.videoId)) return false;
         existing.add(v.videoId);
         return true;
-      }).map(v => ({ videoId: v.videoId, meta: v }));
+      }).map(v => ({ videoId: v.videoId, meta: v })), startId);
       if (!items.length) return false;
       const startIdx = items.findIndex(v => v.videoId === startId);
       if (startIdx >= 0) {
@@ -342,8 +605,8 @@
       let anyNew = false;
       await Promise.all(tasks.map(p =>
         p.then(vids => {
-          const newItems = vids.filter(v => v.videoId && !existing.has(v.videoId))
-            .map(v => { existing.add(v.videoId); return { videoId: v.videoId, meta: v }; });
+          const newItems = sfFilterNew(vids.filter(v => v.videoId && !existing.has(v.videoId))
+            .map(v => { existing.add(v.videoId); return { videoId: v.videoId, meta: v }; }));
           if (newItems.length) {
             anyNew = true;
             searchEmptyStreak = 0;
@@ -386,6 +649,8 @@
       fetchAndQueueMeta(queueIdx);
     }
     updateNavBtns();
+    sfUpdateSaveBtns();
+    sfSaveResume();
     if (queueIdx >= queue.length - 3) {
       if (channelMode) prefetchMoreChannel();
       else if (searchMode) prefetchMoreSearch();
@@ -549,8 +814,24 @@
     queue = [{ videoId: startId, meta: null }];
     queueIdx = 0;
 
+    // v2.42 続きから: ライブラリの「続きから見る」から来たらキュー位置を復元
+    if (urlParams.get('resume') === '1') {
+      try {
+        const entry = abeShortsParseResume(
+          localStorage.getItem(ABE_SHORTS_RESUME_KEY), Date.now());
+        if (entry && entry.videoId === startId && entry.queueIds.length > 1
+            && !(typeof isSecretMode === 'function' && isSecretMode())) {
+          queue = entry.queueIds.map(id => ({ videoId: id, meta: null }));
+          queueIdx = entry.idx;
+          channelMode = false;
+          searchMode = false;
+          resumeRestored = true;
+        }
+      } catch (_) {}
+    }
+
     try {
-      const homeQueueRaw = sessionStorage.getItem('chHomeShortQueue');
+      const homeQueueRaw = resumeRestored ? null : sessionStorage.getItem('chHomeShortQueue');
       if (homeQueueRaw) {
         sessionStorage.removeItem('chHomeShortQueue');
         const homeIds = JSON.parse(homeQueueRaw);
@@ -567,19 +848,29 @@
       }
     } catch (_) {}
 
-    // 初回のタップ／クリックでミュートを解除する（自動再生ポリシー対策）
-    document.addEventListener('pointerdown', () => {
-      const v = document.getElementById('sfVideo');
-      if (v) v.muted = false;
+    // 初回のタップ／クリックでミュートを解除する（自動再生ポリシー対策）。
+    // 明示的にミュートを選んだ後は勝手に解除しない。
+    document.addEventListener('pointerdown', (e) => {
+      if (sfUserMuted !== null) return;
+      if (e.target && e.target.closest && e.target.closest('#sfMuteBtn')) return;
+      sfUserMuted = false;
+      sfApplyMute();
     });
     document.getElementById('sfPrevBtn')?.addEventListener('click', () => navigateTo(queueIdx - 1));
     document.getElementById('sfNextBtn')?.addEventListener('click', () => navigateTo(queueIdx + 1));
     document.addEventListener('keydown', e => {
       if (e.key === 'ArrowUp')   { e.preventDefault(); navigateTo(queueIdx - 1); }
       if (e.key === 'ArrowDown') { e.preventDefault(); navigateTo(queueIdx + 1); }
+      if ((e.key === 'm' || e.key === 'M')
+          && !(e.target && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName || ''))) {
+        const v = document.getElementById('sfVideo');
+        sfUserMuted = !(v ? v.muted : true);
+        sfApplyMute();
+      }
     });
 
     initSfComments();
+    initSfActions();
     initScrollNav();
 
     loadPlayer(startId);
@@ -592,8 +883,15 @@
       } catch (_) {}
 
       if (metaResult) {
-        queue[0].meta = metaResult;
+        const cur = queue.findIndex(q => q.videoId === startId);
+        if (cur >= 0) queue[cur].meta = metaResult;
         renderOverlay(metaResult, startId);
+      }
+
+      if (resumeRestored) {
+        if (queueIdx >= queue.length - 3 && metaResult) prefetchMoreRecs(startId, metaResult);
+        updateNavBtns();
+        return;
       }
 
       if (channelMode && channelId) {
