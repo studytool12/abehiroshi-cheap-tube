@@ -859,6 +859,69 @@ main {
   border-color: var(--accent);
 }
 
+/* ===== TRENDING TOOLBAR (v2.44 絞り込み・並び替え・一括操作) ===== */
+.trend-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.8rem;
+  margin-bottom: 1rem;
+}
+.trend-filter-input {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.4rem 0.9rem;
+  font-size: 0.88rem;
+  font-family: inherit;
+  min-width: min(320px, 100%);
+  flex: 1 1 220px;
+  outline: none;
+}
+.trend-filter-input:focus { border-color: var(--accent); }
+.trend-tool-label, .trend-tool-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.trend-tool-select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.85rem;
+  font-family: inherit;
+  cursor: pointer;
+  outline: none;
+}
+.trend-tool-select:focus, .trend-tool-select:hover { border-color: var(--accent); }
+.trend-tool-select option { background: var(--surface); color: var(--text); }
+.trend-tool-btn {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0.35rem 0.9rem;
+  font-size: 0.85rem;
+  cursor: pointer;
+  font-family: inherit;
+}
+.trend-tool-btn:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.trend-tool-btn:disabled { opacity: 0.5; cursor: default; }
+.trend-tool-spacer { flex: 1 1 0; }
+.trend-count { font-size: 0.85rem; color: var(--muted); }
+.trend-secret-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
 /* ===== VIDEO LIST (table-like rows, not cards) ===== */
 .video-grid {
   display: flex;
@@ -1454,6 +1517,9 @@ html body.has-wallpaper .sidebar-nav-link,
 html body.has-wallpaper .sidebar-chat-toggle-btn,
 html body.has-wallpaper .sidebar-narrow-toggle-btn,
 html body.has-wallpaper .category-tab,
+html body.has-wallpaper .trend-tool-btn,
+html body.has-wallpaper .trend-filter-input,
+html body.has-wallpaper .trend-tool-select,
 html body.has-wallpaper .home-tab,
 html body.has-wallpaper .ch-tab,
 html body.has-wallpaper .lib-tab,
@@ -1530,6 +1596,7 @@ html body.has-wallpaper .sidebar-theme-btn:hover,
 html body.has-wallpaper .sidebar-close-btn:hover,
 html body.has-wallpaper .sidebar-nav-link:hover,
 html body.has-wallpaper .category-tab:hover,
+html body.has-wallpaper .trend-tool-btn:hover:not(:disabled),
 html body.has-wallpaper .home-tab:hover,
 html body.has-wallpaper .ch-tab:hover,
 html body.has-wallpaper .lib-tab:hover,
@@ -1717,6 +1784,10 @@ html body.has-wallpaper .channel-name,
 html body.has-wallpaper .result-header,
 html body.has-wallpaper .comments-title,
 html body.has-wallpaper .region-label,
+html body.has-wallpaper .trend-tool-label,
+html body.has-wallpaper .trend-tool-check,
+html body.has-wallpaper .trend-count,
+html body.has-wallpaper .trend-secret-note,
 html body.has-wallpaper .filter-label,
 html body.has-wallpaper .home-hero-sub,
 html body.has-wallpaper .logo-ver {

@@ -59,7 +59,8 @@ function createVideoCard(video, { forceShorts = false } = {}) {
   `;
 
   // v2.24: あとで見る（時計ボタン）と視聴進捗バー
-  const wlBtn = el.querySelector('.card-wl-btn');
+  /* キューボタンも card-wl-btn を持つため、時計ボタンだけを指す（v2.44修正） */
+  const wlBtn = el.querySelector('.card-wl-btn:not(.card-queue-btn)');
   if (wlBtn && typeof toggleWatchLater === 'function') {
     const paintWl = () => {
       const on = isWatchLater(video.videoId);

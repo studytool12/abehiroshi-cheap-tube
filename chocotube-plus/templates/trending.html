@@ -23,6 +23,37 @@
       <button class="category-tab" data-category="movies">🎬 映画</button>
     </div>
 
+    <div class="trend-toolbar" id="trendToolbar">
+      <input type="search" id="trendFilterInput" class="trend-filter-input"
+             placeholder="タイトル・チャンネル名で絞り込み（空白でAND）"
+             aria-label="トレンドをキーワードで絞り込み" autocomplete="off">
+      <label class="trend-tool-label">長さ
+        <select id="trendLengthSelect" class="trend-tool-select" aria-label="長さで絞り込み">
+          <option value="all">すべて</option>
+          <option value="short">ショート（90秒以内）</option>
+          <option value="normal">通常</option>
+          <option value="long">長尺（20分以上）</option>
+        </select>
+      </label>
+      <label class="trend-tool-label">並び替え
+        <select id="trendSortSelect" class="trend-tool-select" aria-label="トレンドの並び替え">
+          <option value="recommended">おすすめ順</option>
+          <option value="views">再生回数順</option>
+          <option value="newest">新しい順</option>
+          <option value="shortest">短い順</option>
+        </select>
+      </label>
+      <label class="trend-tool-check"><input type="checkbox" id="trendHideWatched"> 視聴済みを除外</label>
+      <label class="trend-tool-check"><input type="checkbox" id="trendHideSeenChannels"> 見たチャンネルを除外</label>
+      <label class="trend-tool-check"><input type="checkbox" id="trendSubsOnly"> 登録済みチャンネルだけ</label>
+      <button type="button" id="trendClearBtn" class="trend-tool-btn" hidden>条件をクリア</button>
+      <span class="trend-tool-spacer"></span>
+      <span id="trendCount" class="trend-count" role="status" aria-live="polite"></span>
+      <button type="button" id="trendQueueTopBtn" class="trend-tool-btn" disabled>上位10件をキューへ</button>
+      <button type="button" id="trendWlTopBtn" class="trend-tool-btn" disabled>上位10件をあとで見るへ</button>
+      <p id="trendSecretNote" class="trend-secret-note" hidden>シークレットモード中は視聴履歴と照合しないため、「視聴済みを除外」「見たチャンネルを除外」は使えません。</p>
+    </div>
+
     <div id="trendingGrid" class="video-grid video-grid--cards">
       <div class="loading-state">
         <div class="spinner"></div>
