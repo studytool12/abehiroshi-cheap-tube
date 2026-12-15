@@ -298,6 +298,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initImportExport();
   initNewPlaylistModal();
   initPlaylistSort();
+  initPlaylistTools();
 });
 
 /* ===== SEARCH & FILTER (v1.44) ===== */
@@ -891,6 +892,13 @@ function openPlaylistDetail(id) {
   document.getElementById('plDetailView').hidden = false;
   document.getElementById('plDetailName').textContent = pl.name;
   document.getElementById('plDetailCount').textContent = `${pl.videos.length}本の動画`;
+  /* v2.46: 開くたびに絞り込みは空へ戻す（並び替えは端末記憶のまま） */
+  plDetailQuery = '';
+  const searchInput = document.getElementById('plDetailSearch');
+  if (searchInput) searchInput.value = '';
+  const mergePanel = document.getElementById('plMergePanel');
+  if (mergePanel) mergePanel.hidden = true;
+  showPlDetailMsg('');
 
   document.getElementById('plBackBtn').onclick = () => {
     currentPlId = null;
@@ -917,10 +925,46 @@ function openPlaylistDetail(id) {
   renderPlaylistDetail(id);
 }
 
+/* v2.46 プレイリスト内の絞り込み・並び替え表示（表示のみ・元順序不変）。
+   並び替えは端末に記憶し、既定は登録順（従来表示）。 */
+let plDetailQuery = '';
+function currentPlVideoSort() {
+  try { return abePlNormalizeVideoSort(localStorage.getItem(ABE_PL_VIDEO_SORT_KEY)); }
+  catch (_) { return 'added'; }
+}
+function showPlDetailMsg(text) {
+  const el = document.getElementById('plDetailMsg');
+  if (el) el.textContent = text || '';
+}
+/* 合計時間・平均の長さ・チャンネル内訳（上位）を1行で表示する */
+function renderPlDetailStats(pl) {
+  const el = document.getElementById('plDetailStats');
+  if (!el) return;
+  const videos = pl && Array.isArray(pl.videos) ? pl.videos : [];
+  if (!videos.length) { el.textContent = ''; return; }
+  const st = abePlStats(videos);
+  const parts = [`合計 ${abePlFormatDuration(st.totalSec)}`];
+  if (st.knownCount) parts.push(`平均 ${abePlFormatDuration(st.avgSec)}`);
+  if (st.knownCount < st.count) {
+    parts.push(`長さ不明 ${st.count - st.knownCount}本`);
+  }
+  if (st.topChannels.length) {
+    parts.push('チャンネル内訳: ' + st.topChannels
+      .map(c => `${c.author} ${c.count}本`).join('・')
+      + (st.channelCount > st.topChannels.length
+        ? `（ほか${st.channelCount - st.topChannels.length}チャンネル）` : ''));
+  }
+  el.textContent = parts.join(' ／ ');
+}
+
 function renderPlaylistDetail(id) {
   const pl = getPlaylist(id);
   const listEl = document.getElementById('plDetailList');
   listEl.innerHTML = '';
+  const sortSel = document.getElementById('plDetailSort');
+  if (sortSel) sortSel.value = currentPlVideoSort();
+  const viewCount = document.getElementById('plDetailViewCount');
+  renderPlDetailStats(pl);
 
   if (!pl || !pl.videos.length) {
     listEl.innerHTML = `<div class="lib-empty" style="padding:3rem 0">
@@ -929,12 +973,27 @@ function renderPlaylistDetail(id) {
       <p class="lib-empty-hint">動画ページの「＋ プレイリスト」から追加できます</p>
     </div>`;
     document.getElementById('plDetailCount').textContent = '0本の動画';
+    if (viewCount) viewCount.textContent = '';
     return;
   }
 
   document.getElementById('plDetailCount').textContent = `${pl.videos.length}本の動画`;
 
-  pl.videos.forEach((v, idx) => {
+  const entries = abePlViewVideos(pl.videos, plDetailQuery, currentPlVideoSort());
+  if (viewCount) {
+    viewCount.textContent = plDetailQuery.trim()
+      ? `${entries.length}件表示（全${pl.videos.length}本）`
+      : `${pl.videos.length}本`;
+  }
+  if (!entries.length) {
+    listEl.innerHTML = `<div class="lib-empty" style="padding:3rem 0">
+      <p>条件に合う動画はありません</p>
+      <p class="lib-empty-hint">検索の言葉を減らすか、検索欄を空にすると全${pl.videos.length}本が表示されます</p>
+    </div>`;
+    return;
+  }
+
+  entries.forEach(({ video: v, index: idx }) => {
     const thumb = getThumbnailUrl(v.videoId);
     const dur = formatDuration(v.lengthSeconds);
     const item = document.createElement('div');
@@ -961,6 +1020,142 @@ function renderPlaylistDetail(id) {
     });
     listEl.appendChild(item);
   });
+}
+
+/* ===== v2.46 複製・統合・書き出し・読み込みの配線 ===== */
+function openCreatedPlaylist(pl, msg) {
+  renderPlaylistList();
+  openPlaylistDetail(pl.id);
+  showPlDetailMsg(msg);
+}
+function initPlaylistTools() {
+  const searchInput = document.getElementById('plDetailSearch');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      plDetailQuery = searchInput.value;
+      if (currentPlId) renderPlaylistDetail(currentPlId);
+    });
+  }
+  const sortSel = document.getElementById('plDetailSort');
+  if (sortSel) {
+    sortSel.value = currentPlVideoSort();
+    sortSel.addEventListener('change', () => {
+      try {
+        localStorage.setItem(ABE_PL_VIDEO_SORT_KEY,
+          abePlNormalizeVideoSort(sortSel.value));
+      } catch (_) {}
+      if (currentPlId) renderPlaylistDetail(currentPlId);
+    });
+  }
+
+  const dupBtn = document.getElementById('plDuplicateBtn');
+  if (dupBtn) dupBtn.addEventListener('click', () => {
+    if (!currentPlId) return;
+    const copy = duplicatePlaylist(currentPlId);
+    if (copy) {
+      openCreatedPlaylist(copy,
+        `複製しました（${copy.videos.length}本）。元のプレイリストはそのままです`);
+    }
+  });
+
+  const exportTextBtn = document.getElementById('plExportTextBtn');
+  if (exportTextBtn) exportTextBtn.addEventListener('click', () => {
+    if (currentPlId && !exportPlaylistText(currentPlId)) {
+      showPlDetailMsg('動画がありません');
+    }
+  });
+  const exportM3uBtn = document.getElementById('plExportM3uBtn');
+  if (exportM3uBtn) exportM3uBtn.addEventListener('click', () => {
+    if (currentPlId && !exportPlaylistM3u(currentPlId)) {
+      showPlDetailMsg('動画がありません');
+    }
+  });
+
+  /* 統合パネル */
+  const mergePanel = document.getElementById('plMergePanel');
+  const mergeSelect = document.getElementById('plMergeSelect');
+  const mergeName = document.getElementById('plMergeName');
+  const mergeBtn = document.getElementById('plMergeBtn');
+  if (mergeBtn && mergePanel && mergeSelect) {
+    mergeBtn.addEventListener('click', () => {
+      const others = getPlaylists().filter(p => p.id !== currentPlId);
+      if (!others.length) {
+        showPlDetailMsg('統合できる他のマイプレイリストがありません');
+        return;
+      }
+      mergeSelect.innerHTML = '';
+      others.forEach(p => {
+        const opt = document.createElement('option');
+        opt.value = p.id;
+        opt.textContent = `${p.name}（${Array.isArray(p.videos) ? p.videos.length : 0}本）`;
+        mergeSelect.appendChild(opt);
+      });
+      if (mergeName) mergeName.value = '';
+      mergePanel.hidden = false;
+    });
+    document.getElementById('plMergeCancel').addEventListener('click', () => {
+      mergePanel.hidden = true;
+    });
+    document.getElementById('plMergeOk').addEventListener('click', () => {
+      if (!currentPlId || !mergeSelect.value) return;
+      const result = mergePlaylists(currentPlId, mergeSelect.value,
+        mergeName ? mergeName.value : '');
+      if (!result) {
+        showPlDetailMsg('統合できませんでした');
+        return;
+      }
+      mergePanel.hidden = true;
+      openCreatedPlaylist(result.playlist,
+        `統合しました（全${result.playlist.videos.length}本・重複${result.duplicates}本を除去）。元の2つはそのままです`);
+    });
+  }
+
+  /* URL一覧の読み込みパネル（一覧ビュー） */
+  const importPanel = document.getElementById('plImportPanel');
+  const importBtn = document.getElementById('plImportBtn');
+  if (importBtn && importPanel) {
+    const nameInput = document.getElementById('plImportName');
+    const textInput = document.getElementById('plImportText');
+    const fileInput = document.getElementById('plImportFile');
+    const msg = document.getElementById('plImportMsg');
+    importBtn.addEventListener('click', () => {
+      importPanel.hidden = !importPanel.hidden;
+      if (!importPanel.hidden && textInput) textInput.focus();
+    });
+    document.getElementById('plImportCancel').addEventListener('click', () => {
+      importPanel.hidden = true;
+    });
+    if (fileInput) fileInput.addEventListener('change', () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => { if (textInput) textInput.value = String(reader.result || ''); };
+      reader.onerror = () => { if (msg) msg.textContent = 'ファイルを読めませんでした'; };
+      reader.readAsText(file);
+      fileInput.value = '';
+    });
+    document.getElementById('plImportOk').addEventListener('click', () => {
+      const text = textInput ? textInput.value : '';
+      const parsed = abePlParseUrlList(text);
+      if (!parsed.videos.length) {
+        if (msg) {
+          msg.textContent = `読み込めるURLがありませんでした（不正な行 ${parsed.invalid}件）`;
+        }
+        return;
+      }
+      const result = importPlaylistFromText(
+        nameInput ? nameInput.value : '', text);
+      if (!result) return;
+      importPanel.hidden = true;
+      if (textInput) textInput.value = '';
+      if (nameInput) nameInput.value = '';
+      const notes = [`${result.added}本を読み込みました`];
+      if (result.invalid) notes.push(`不正な行 ${result.invalid}件を除外`);
+      if (result.duplicates) notes.push(`重複 ${result.duplicates}件を除外`);
+      if (result.truncated) notes.push(`上限を超えた ${result.truncated}件を除外`);
+      openCreatedPlaylist(result.playlist, notes.join('・'));
+    });
+  }
 }
 
 /* ===== NEW PLAYLIST MODAL ===== */

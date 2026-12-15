@@ -1222,6 +1222,86 @@ function getPlaylistsContaining(videoId) {
   return getPlaylists().filter(p => p.videos.some(v => v.videoId === videoId)).map(p => p.id);
 }
 
+/* ===== プレイリスト強化パック (v2.46) =====
+   複製・統合・書き出し・URL一覧の読み込み。すべて端末内処理のみで、
+   新規プレイリストとして保存する（元のプレイリストは変えない）。
+   純粋な整形・集計は playlist-tools.js 側。 */
+function _newPlaylistId() {
+  return 'pl_' + Date.now() + '_'
+    + Math.random().toString(36).slice(2, 8);
+}
+function _clonePlaylistVideos(videos) {
+  return (Array.isArray(videos) ? videos : [])
+    .filter(v => v && typeof v === 'object')
+    .map(v => ({ ...v }));
+}
+function _insertPlaylist(name, videos) {
+  const now = Date.now();
+  const pl = { id: _newPlaylistId(),
+    name: String(name || '').trim().slice(0, ABE_PL_NAME_MAX)
+      || '名前のないプレイリスト',
+    createdAt: now, updatedAt: now, videos };
+  const pls = getPlaylists();
+  pls.unshift(pl);
+  savePlaylists(pls);
+  return pl;
+}
+/* 複製: 同じ動画一覧の新しいプレイリストを作る（元はそのまま） */
+function duplicatePlaylist(id) {
+  const src = getPlaylist(id);
+  if (!src) return null;
+  const name = abePlDuplicateName(src.name,
+    getPlaylists().map(p => p.name));
+  return _insertPlaylist(name, _clonePlaylistVideos(src.videos));
+}
+/* 統合: 2つを重複排除して新しいプレイリストとして保存（元は両方残す）。
+   戻り値 {playlist, added, duplicates}（added=2つ目から増えた本数） */
+function mergePlaylists(idA, idB, name) {
+  const a = getPlaylist(idA);
+  const b = getPlaylist(idB);
+  if (!a || !b || idA === idB) return null;
+  const merged = abePlMergeVideos(_clonePlaylistVideos(a.videos),
+    _clonePlaylistVideos(b.videos));
+  const plName = String(name || '').trim()
+    || `${a.name} + ${b.name}`;
+  const playlist = _insertPlaylist(plName, merged.videos);
+  return { playlist, added: merged.added, duplicates: merged.duplicates };
+}
+/* URL一覧テキストから新しいプレイリストを作る。
+   有効な動画が1本も無ければ保存せず null（件数は呼び出し側で案内）。
+   戻り値 {playlist, added, invalid, duplicates, truncated} */
+function importPlaylistFromText(name, text) {
+  const parsed = abePlParseUrlList(text);
+  if (!parsed.videos.length) return null;
+  const now = Date.now();
+  const videos = parsed.videos.map(v => ({
+    videoId: v.videoId, title: v.title || v.videoId, author: '',
+    addedAt: now,
+  }));
+  const playlist = _insertPlaylist(
+    String(name || '').trim() || '読み込んだプレイリスト', videos);
+  return { playlist, added: videos.length, invalid: parsed.invalid,
+           duplicates: parsed.duplicates, truncated: parsed.truncated };
+}
+function _playlistFileName(name, ext) {
+  const safe = String(name || '').replace(/[\\/:*?"<>|\r\n]+/g, '_')
+    .trim().slice(0, 60) || 'playlist';
+  return `abehiroshi-cheap-${safe}.${ext}`;
+}
+/* 1つのプレイリストをテキスト／M3Uで書き出す。空なら false */
+function exportPlaylistText(id) {
+  const pl = getPlaylist(id);
+  if (!pl || !Array.isArray(pl.videos) || !pl.videos.length) return false;
+  return _downloadTextFile(abePlBuildText(pl.name, pl.videos),
+    _playlistFileName(pl.name, 'txt'), 'text/plain;charset=utf-8');
+}
+function exportPlaylistM3u(id) {
+  const pl = getPlaylist(id);
+  if (!pl || !Array.isArray(pl.videos) || !pl.videos.length) return false;
+  return _downloadTextFile(abePlBuildM3u(pl.name, pl.videos),
+    _playlistFileName(pl.name, 'm3u'), 'audio/x-mpegurl;charset=utf-8');
+}
+
 
 
 /* v2.19: 全削除も墓標を残して同期先で復活させない */

@@ -29,7 +29,7 @@ const ABE_STORAGE_CATEGORIES = [
     'abe_shorts_resume_v1', 'chocotube_dl_history']],
   ['お気に入り・あとで見る', ['chocotube_favorites', 'chocotube_watch_later',
     'chocotube_fav_playlists', 'chocotube_fav_mixes']],
-  ['プレイリスト', ['chocotube_playlists', 'abe_play_queue_v1', 'abe_lib_pl_sort']],
+  ['プレイリスト', ['chocotube_playlists', 'abe_play_queue_v1', 'abe_lib_pl_sort', 'abePlVideoSort']],
   ['登録チャンネル', ['chocotube_subs', 'chocotube_subs_feed', 'chocotube_subs_fresh',
     'chocotube_channel_icons']],
   ['検索まわり', ['chocotube_search_history', 'abe_saved_searches_v1']],

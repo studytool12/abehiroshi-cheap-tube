@@ -103,7 +103,8 @@ check("about v2.45 comment/chat", "v2.45 — コメント・チャット強化�
 check("about before v2.44", about.index("コメント・チャット強化パック") < about.index("v2.44"))
 
 ver = json.loads(read("version.json"))["ver"]
-check("version 2.45", ver == "2.45")
+check("version at least 2.45",
+      tuple(map(int, ver.split("."))) >= (2, 45))
 check("version sync", f'APP_VERSION = "{ver}"' in read("core.py")
       and f'CURRENT_VERSION = "{ver}"' in read("routers/pages.py"))
 check("readme badge", f"badge/version-{ver}-blue" in read("README.md"))

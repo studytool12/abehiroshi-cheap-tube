@@ -242,6 +242,23 @@
               <option value="count">件数順</option>
             </select>
           </label>
+          <button class="lib-action-btn" id="plImportBtn" type="button">URL一覧から読み込む</button>
+          <span class="lib-import-msg" id="plListMsg" aria-live="polite"></span>
+        </div>
+        <!-- v2.46 URL一覧テキストから新規プレイリスト作成（端末内処理のみ） -->
+        <div class="lib-pl-panel" id="plImportPanel" hidden>
+          <p class="lib-pl-panel-title">URL一覧から新しいプレイリストを作る</p>
+          <p class="lib-pl-panel-hint">YouTubeのURL（watch・youtu.be・ショート等）や動画IDを1行に1つずつ貼り付けてください。テキスト／M3Uで書き出したファイルも読み込めます。読めない行は除いて件数を表示します。</p>
+          <input type="text" class="lib-pl-panel-input" id="plImportName" placeholder="新しいプレイリスト名（空欄なら自動）" maxlength="100" />
+          <textarea class="lib-pl-panel-textarea" id="plImportText" rows="6" placeholder="https://www.youtube.com/watch?v=…&#10;https://youtu.be/…" aria-label="URL一覧"></textarea>
+          <div class="lib-pl-panel-actions">
+            <label class="lib-action-btn">ファイルを選ぶ
+              <input type="file" id="plImportFile" accept=".txt,.m3u,.m3u8,text/plain" style="display:none" />
+            </label>
+            <button class="lib-action-btn" id="plImportOk" type="button">読み込む</button>
+            <button class="lib-action-btn" id="plImportCancel" type="button">キャンセル</button>
+            <span class="lib-import-msg" id="plImportMsg" aria-live="polite"></span>
+          </div>
         </div>
         <div class="lib-empty" id="plEmpty" hidden>
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="48" height="48"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
@@ -267,11 +284,45 @@
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
               名前を変更
             </button>
+            <button class="lib-action-btn" id="plDuplicateBtn" type="button">複製</button>
+            <button class="lib-action-btn" id="plMergeBtn" type="button">他のリストと統合</button>
+            <button class="lib-action-btn" id="plExportTextBtn" type="button">テキストで書き出し</button>
+            <button class="lib-action-btn" id="plExportM3uBtn" type="button">M3Uで書き出し</button>
             <button class="lib-clear-btn" id="plDeleteBtn">
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="13" height="13"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
               削除
             </button>
           </div>
+        </div>
+        <!-- v2.46 統合パネル（元の2つは残し、新規として保存） -->
+        <div class="lib-pl-panel" id="plMergePanel" hidden>
+          <p class="lib-pl-panel-title">他のマイプレイリストと統合する</p>
+          <p class="lib-pl-panel-hint">重複する動画は1本にまとめ、新しいプレイリストとして保存します。元の2つはそのまま残ります。</p>
+          <div class="lib-pl-panel-actions">
+            <label class="lib-pl-sort-label" for="plMergeSelect">統合する相手
+              <select class="lib-pl-sort-select" id="plMergeSelect"></select>
+            </label>
+            <input type="text" class="lib-pl-panel-input lib-pl-panel-input-inline" id="plMergeName" placeholder="新しいプレイリスト名（空欄なら自動）" maxlength="100" />
+            <button class="lib-action-btn" id="plMergeOk" type="button">統合する</button>
+            <button class="lib-action-btn" id="plMergeCancel" type="button">キャンセル</button>
+          </div>
+        </div>
+        <p class="lib-pl-detail-stats" id="plDetailStats"></p>
+        <!-- v2.46 プレイリスト内の絞り込み・並び替え表示（表示のみ・登録順は不変） -->
+        <div class="lib-pl-detail-tools">
+          <input type="search" class="lib-pl-detail-search" id="plDetailSearch"
+                 placeholder="このプレイリスト内を検索（タイトル・チャンネル名、空白でAND）"
+                 autocomplete="off" aria-label="このプレイリスト内を検索" />
+          <label class="lib-pl-sort-label" for="plDetailSort">並び替え
+            <select class="lib-pl-sort-select" id="plDetailSort">
+              <option value="added" selected>登録順</option>
+              <option value="title">タイトル順</option>
+              <option value="length">長さ順（長い順）</option>
+              <option value="channel">チャンネル順</option>
+            </select>
+          </label>
+          <span class="lib-pl-view-count" id="plDetailViewCount" aria-live="polite"></span>
+          <span class="lib-import-msg" id="plDetailMsg" aria-live="polite"></span>
         </div>
         <div class="lib-pl-detail-list" id="plDetailList"></div>
       </div>

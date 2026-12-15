@@ -430,6 +430,99 @@ body.page-library .lib-pl-detail-actions {
   display: flex;
   gap: 0.5rem;
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+/* v2.46 プレイリスト強化: 統計・絞り込み・統合/読み込みパネル */
+body.page-library .lib-pl-detail-stats {
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.7;
+  margin: 0 0 0.8rem;
+}
+body.page-library .lib-pl-detail-stats:empty { display: none; }
+body.page-library .lib-pl-detail-tools {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+body.page-library .lib-pl-detail-search {
+  flex: 1 1 260px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.88rem;
+  outline: none;
+}
+body.page-library .lib-pl-detail-search:focus { border-color: var(--border-glow); }
+body.page-library .lib-pl-view-count {
+  color: var(--muted);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+body.page-library .lib-pl-panel {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card, 12px);
+  background: var(--card-bg, var(--surface));
+  padding: 14px 16px;
+  margin: 0 0 1.2rem;
+}
+body.page-library .lib-pl-panel-title {
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 6px;
+}
+body.page-library .lib-pl-panel-hint {
+  color: var(--muted);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  margin: 0 0 10px;
+}
+body.page-library .lib-pl-panel-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.5rem 0.9rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.88rem;
+  outline: none;
+  margin-bottom: 8px;
+}
+body.page-library .lib-pl-panel-input-inline {
+  width: auto;
+  flex: 1 1 220px;
+  margin-bottom: 0;
+}
+body.page-library .lib-pl-panel-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.6rem 0.9rem;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  line-height: 1.6;
+  outline: none;
+  resize: vertical;
+  margin-bottom: 10px;
+}
+body.page-library .lib-pl-panel-input:focus,
+body.page-library .lib-pl-panel-textarea:focus { border-color: var(--border-glow); }
+body.page-library .lib-pl-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
 }
 
 /* ===== PLAYLIST VIDEO LIST ===== */
