@@ -31,18 +31,62 @@
       </form>
     </div>
 
+    <!-- よく使うダウンロード設定プリセット (v2.51、端末内のみ) -->
+    <div class="dl-presets" id="dlPresets">
+      <div class="dl-history-header">
+        <h2 class="dl-history-title">よく使う設定</h2>
+      </div>
+      <p class="dl-preset-desc">形式と画質の組み合わせに名前を付けて保存すると、解析後にワンタップでその形式まで移動できます。保存先はこの端末の中だけです。</p>
+      <div class="dl-preset-form">
+        <input type="text" id="dlPresetName" class="dl-tool-input" placeholder="名前（例: いつもの720p）" maxlength="30" autocomplete="off" />
+        <select id="dlPresetKind" class="dl-tool-select" aria-label="形式">
+          <option value="combined">音声+動画セット</option>
+          <option value="video">映像のみ</option>
+          <option value="audio">音声のみ</option>
+        </select>
+        <input type="text" id="dlPresetQuality" class="dl-tool-input dl-preset-quality" placeholder="画質（例: 720p / 128kbps）" maxlength="20" autocomplete="off" />
+        <button type="button" class="lib-clear-btn" id="dlPresetSaveBtn">保存</button>
+      </div>
+      <div class="dl-preset-list" id="dlPresetList"></div>
+      <div class="dl-preset-status" id="dlPresetStatus" role="status"></div>
+    </div>
+
     <!-- ダウンロード履歴 (v1.46) -->
     <div class="dl-history" id="dlHistory">
       <div class="dl-history-header">
         <h2 class="dl-history-title">ダウンロード履歴</h2>
+        <span class="dl-history-count" id="dlHistCount"></span>
         <button class="lib-clear-btn" id="dlHistClearBtn" hidden>
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>
           すべて削除
         </button>
       </div>
+      <div class="dl-history-tools" id="dlHistTools" hidden>
+        <input type="search" id="dlHistSearch" class="dl-tool-input" placeholder="履歴を検索（タイトル・チャンネル）" autocomplete="off" />
+        <select id="dlHistKind" class="dl-tool-select" aria-label="形式で絞り込み">
+          <option value="all">形式: すべて</option>
+          <option value="video">動画</option>
+          <option value="audio">音声</option>
+          <option value="thumb">サムネイル</option>
+        </select>
+        <select id="dlHistQuality" class="dl-tool-select" aria-label="画質で絞り込み">
+          <option value="all">画質: すべて</option>
+        </select>
+        <select id="dlHistSort" class="dl-tool-select" aria-label="並び替え">
+          <option value="new">新しい順</option>
+          <option value="title">タイトル順</option>
+          <option value="kind">形式別</option>
+        </select>
+        <button type="button" class="lib-clear-btn" id="dlHistExportTxtBtn">テキスト書き出し</button>
+        <button type="button" class="lib-clear-btn" id="dlHistExportCsvBtn">CSV書き出し</button>
+        <button type="button" class="lib-clear-btn" id="dlHistPruneBtn">90日より古い履歴を整理</button>
+      </div>
       <div class="dl-history-empty" id="dlHistEmpty">
         <svg class="dl-empty-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="32" height="32" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         まだダウンロード履歴はありません。<br>ここに解析した動画とダウンロード履歴が表示されます。
+      </div>
+      <div class="dl-history-empty" id="dlHistNoMatch" hidden>
+        条件に合う履歴はありません。<br>検索や絞り込みを変えてみてください。
       </div>
       <div class="dl-history-list" id="dlHistList"></div>
     </div>

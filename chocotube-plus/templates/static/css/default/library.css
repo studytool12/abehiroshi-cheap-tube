@@ -1752,6 +1752,41 @@ body.page-dl .dl-history-del:hover {
   background: var(--surface2);
 }
 
+/* v2.51 ダウンロード整理: 履歴ツールバー・プリセット */
+body.page-dl .dl-presets { max-width: 760px; margin: 0 auto 32px; }
+body.page-dl .dl-preset-desc { color: var(--muted); font-size: 0.85rem; line-height: 1.6; margin: 0 0 0.7rem; }
+body.page-dl .dl-preset-form,
+body.page-dl .dl-history-tools {
+  display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 0.8rem;
+}
+body.page-dl .dl-tool-input,
+body.page-dl .dl-tool-select {
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-control);
+  padding: 0.45rem 0.6rem; font-size: 0.85rem; min-width: 0;
+}
+body.page-dl .dl-tool-input { flex: 1 1 160px; }
+body.page-dl .dl-preset-quality { flex: 0 1 180px; }
+body.page-dl .dl-preset-list { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+body.page-dl .dl-preset-chip {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface); padding: 0.3rem 0.4rem 0.3rem 0.8rem;
+}
+body.page-dl .dl-preset-apply {
+  border: none; background: transparent; color: var(--text);
+  cursor: pointer; font-size: 0.85rem; font-weight: 600; padding: 0;
+}
+body.page-dl .dl-preset-chip-sub { color: var(--muted); font-size: 0.75rem; }
+body.page-dl .dl-preset-del {
+  border: none; background: transparent; color: var(--muted);
+  cursor: pointer; padding: 0.15rem 0.3rem; line-height: 1;
+}
+body.page-dl .dl-preset-del:hover { color: var(--text); }
+body.page-dl .dl-preset-status { color: var(--muted); font-size: 0.82rem; margin-top: 0.5rem; min-height: 1em; }
+body.page-dl .dl-history-count { color: var(--muted); font-size: 0.82rem; }
+body.page-dl .dls-item.dl-preset-hit { outline: 2px solid var(--accent); outline-offset: -2px; }
+
 /* ===== SUBSCRIPTIONS PAGE（登録チャンネル専用ページ） ===== */
 body.page-subscriptions .subs-main {
   max-width: 1300px;

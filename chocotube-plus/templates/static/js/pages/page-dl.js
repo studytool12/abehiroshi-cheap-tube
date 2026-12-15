@@ -92,9 +92,12 @@ function makeSection(iconSvg, title, count) {
   return { sec, list };
 }
 
-function makeStreamRow(label, sublabel, url) {
+function makeStreamRow(label, sublabel, url, meta) {
   const row = document.createElement('div');
   row.className = 'dls-item';
+  // v2.51: プリセット適用・履歴の形式/画質記録のため行に種類を持たせる
+  if (meta && meta.kind) row.dataset.dlKind = meta.kind;
+  if (meta && meta.quality) row.dataset.dlQuality = meta.quality;
   row.innerHTML = `
     <div class="dls-item-info">
       <span class="dls-item-label">${escapeHtml(label)}</span>
@@ -140,6 +143,9 @@ function renderSections(videoId, streamData, meta, dlStatus) {
     banner.textContent = dlExhausted
       ? `今日のダウンロード回数を使い切りました（1日${dlStatus.limit ?? 10}回まで）。明日またお試しください。`
       : `今日のダウンロード：あと${dlStatus.remaining ?? '?'}回（1日${dlStatus.limit ?? 10}回まで）`;
+    // v2.51: 既存表示はそのまま、ダウンロード後の残りを補強表示する
+    const note = (typeof abeDlRemainingNote === 'function') ? abeDlRemainingNote(dlStatus) : '';
+    if (note && !dlExhausted) banner.textContent += ` ${note}`;
     container.appendChild(banner);
   } else if (dlStatus && dlStatus.role === 'owner') {
     const banner = document.createElement('div');
@@ -174,6 +180,9 @@ function renderSections(videoId, streamData, meta, dlStatus) {
     : `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}`;
   const videoFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('video/'));
   const audioFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('audio/'));
+  // v2.51: 推定サイズ表示（分かる場合だけ。追加通信なし）
+  const durationSec = Number(meta.lengthSeconds || streamData.lengthSeconds) || 0;
+  const sizeOf = (fmt) => (typeof abeDlSizeText === 'function') ? abeDlSizeText(fmt, durationSec) : '';
 
   /* ── 通常ストリーム ── */
   if (canDownload && formatStreams.length > 0) {
@@ -188,7 +197,8 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       const quality = fmt.qualityLabel || fmt.quality || '?';
       const codec   = getStreamCodecLabel(fmt);
       const ext     = getStreamExt(fmt);
-      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, dlProxy(fmt, quality)));
+      const sz = sizeOf(fmt);
+      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}${sz ? ' · ' + sz : ''}`, dlProxy(fmt, quality), { kind: 'combined', quality }));
     });
     container.appendChild(sec);
   }
@@ -210,7 +220,8 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       const quality = `${fmt.qualityLabel || '?'}${fps}`;
       const codec   = getStreamCodecLabel(fmt);
       const ext     = getStreamExt(fmt);
-      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, dlProxy(fmt, fmt.qualityLabel || 'video')));
+      const sz = sizeOf(fmt);
+      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}${sz ? ' · ' + sz : ''}`, dlProxy(fmt, fmt.qualityLabel || 'video'), { kind: 'video', quality: fmt.qualityLabel || quality }));
     });
     container.appendChild(sec);
   }
@@ -223,7 +234,8 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       const kbps  = fmt.bitrate ? `${Math.round(parseInt(fmt.bitrate) / 1000)}kbps` : '?';
       const codec = getStreamCodecLabel(fmt);
       const ext   = getStreamExt(fmt);
-      list.appendChild(makeStreamRow(kbps, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}`, dlProxy(fmt, kbps)));
+      const sz = sizeOf(fmt);
+      list.appendChild(makeStreamRow(kbps, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}${sz ? ' · ' + sz : ''}`, dlProxy(fmt, kbps), { kind: 'audio', quality: kbps }));
     });
     container.appendChild(sec);
   }
@@ -286,6 +298,8 @@ function renderSections(videoId, streamData, meta, dlStatus) {
     thumbList.forEach(t => {
       const card = document.createElement('div');
       card.className = 'dls-thumb-card';
+      card.dataset.dlKind = 'thumb';
+      card.dataset.dlQuality = t.label;
       card.innerHTML = `
         <div class="dls-thumb-card-img">
           <div class="thumb-sk"></div>
@@ -512,19 +526,50 @@ function formatDlHistDate(ts) {
   return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
+// v2.51: 絞り込み・並び替えの状態（既定は従来通り新しい順・全件）
+const dlHistView = { query: '', kind: 'all', quality: 'all', sort: 'new' };
+function dlHistFiltered(hist) {
+  return (typeof abeDlFilterHistory === 'function')
+    ? abeDlFilterHistory(hist, dlHistView) : hist;
+}
+
 function renderDlHistory() {
   const list = document.getElementById('dlHistList');
   const empty = document.getElementById('dlHistEmpty');
   const clearBtn = document.getElementById('dlHistClearBtn');
   if (!list || !empty) return;
   const hist = getDlHistory();
+  const shown = dlHistFiltered(hist);
   list.innerHTML = '';
   empty.hidden = hist.length > 0;
   if (clearBtn) clearBtn.hidden = hist.length === 0;
-  hist.forEach(h => {
+  const tools = document.getElementById('dlHistTools');
+  if (tools) tools.hidden = hist.length === 0;
+  const count = document.getElementById('dlHistCount');
+  if (count) {
+    count.textContent = hist.length === 0 ? ''
+      : (shown.length === hist.length ? `${hist.length}件` : `${shown.length}件表示（全${hist.length}件）`);
+  }
+  const noMatch = document.getElementById('dlHistNoMatch');
+  if (noMatch) noMatch.hidden = !(hist.length > 0 && shown.length === 0);
+  // 画質フィルタの候補を実際の履歴に合わせて更新（選択は保持）
+  const qSel = document.getElementById('dlHistQuality');
+  if (qSel && typeof abeDlQualities === 'function') {
+    const cur = dlHistView.quality;
+    qSel.innerHTML = '<option value="all">画質: すべて</option>';
+    abeDlQualities(hist).forEach(q => {
+      const opt = document.createElement('option');
+      opt.value = q; opt.textContent = q;
+      qSel.appendChild(opt);
+    });
+    qSel.value = [...qSel.options].some(o => o.value === cur) ? cur : 'all';
+    dlHistView.quality = qSel.value;
+  }
+  shown.forEach(h => {
     const item = document.createElement('div');
     item.className = 'dl-history-item';
-    const meta = [h.author, h.label, formatDlHistDate(h.downloadedAt)].filter(Boolean).join(' · ');
+    const kindText = (typeof abeDlFormatText === 'function') ? abeDlFormatText(h) : (h.label || '');
+    const meta = [h.author, kindText, formatDlHistDate(h.downloadedAt)].filter(Boolean).join(' · ');
     item.innerHTML = `
       <a class="dl-history-link" href="/watch?v=${encodeURIComponent(h.videoId)}">
         <div class="dl-history-item-title">${escapeHtml(h.title || h.videoId)}</div>
@@ -545,8 +590,52 @@ function renderDlHistory() {
   });
 }
 
+function downloadTextFile(filename, text, mime) {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 function initDlHistory() {
   renderDlHistory();
+  // v2.51: 絞り込み・並び替え・書き出し・古い履歴の整理
+  const search = document.getElementById('dlHistSearch');
+  if (search) search.addEventListener('input', () => { dlHistView.query = search.value; renderDlHistory(); });
+  const kindSel = document.getElementById('dlHistKind');
+  if (kindSel) kindSel.addEventListener('change', () => { dlHistView.kind = kindSel.value; renderDlHistory(); });
+  const qSel = document.getElementById('dlHistQuality');
+  if (qSel) qSel.addEventListener('change', () => { dlHistView.quality = qSel.value; renderDlHistory(); });
+  const sortSel = document.getElementById('dlHistSort');
+  if (sortSel) sortSel.addEventListener('change', () => { dlHistView.sort = sortSel.value; renderDlHistory(); });
+  const expTxt = document.getElementById('dlHistExportTxtBtn');
+  if (expTxt) expTxt.addEventListener('click', () => {
+    if (typeof abeDlExportText === 'function') {
+      downloadTextFile('download-history.txt', abeDlExportText(dlHistFiltered(getDlHistory())), 'text/plain;charset=utf-8');
+    }
+  });
+  const expCsv = document.getElementById('dlHistExportCsvBtn');
+  if (expCsv) expCsv.addEventListener('click', () => {
+    if (typeof abeDlExportCsv === 'function') {
+      // Excelで文字化けしないようBOMを付ける
+      downloadTextFile('download-history.csv', '\uFEFF' + abeDlExportCsv(dlHistFiltered(getDlHistory())), 'text/csv;charset=utf-8');
+    }
+  });
+  const pruneBtn = document.getElementById('dlHistPruneBtn');
+  if (pruneBtn) pruneBtn.addEventListener('click', () => {
+    if (typeof abeDlPruneOld !== 'function') return;
+    const result = abeDlPruneOld(getDlHistory(), Date.now(), 90);
+    if (result.removed.length === 0) {
+      alert('90日より古い履歴はありません。');
+      return;
+    }
+    if (confirm(`90日より古い履歴 ${result.removed.length}件を削除しますか？この操作は取り消せません。`)) {
+      saveDlHistory(result.keep);
+      renderDlHistory();
+    }
+  });
   const clearBtn = document.getElementById('dlHistClearBtn');
   if (clearBtn) {
     clearBtn.addEventListener('click', () => {
@@ -581,11 +670,89 @@ function initDlHistory() {
         title: currentDlMeta.title,
         author: currentDlMeta.author,
         label,
+        kind: row ? (row.dataset.dlKind || '') : '',
+        quality: row ? (row.dataset.dlQuality || label) : label,
         url: a.getAttribute('href'),
         downloadedAt: Date.now(),
       });
     });
   }
+}
+
+/* ===== ダウンロード設定プリセット (v2.51、端末内のみ) ===== */
+const DL_PRESET_KEY = 'abe_dl_presets_v1';
+function getDlPresets() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DL_PRESET_KEY) || '[]');
+    return (typeof abeDlPresetNormalize === 'function') ? abeDlPresetNormalize(raw) : [];
+  } catch (_e) { return []; }
+}
+function saveDlPresets(list) {
+  try { localStorage.setItem(DL_PRESET_KEY, JSON.stringify(list)); } catch (_e) { /* 保存できなくても続ける */ }
+}
+function presetStatus(msg) {
+  const el = document.getElementById('dlPresetStatus');
+  if (el) el.textContent = msg || '';
+}
+function applyDlPreset(preset) {
+  const rows = [...document.querySelectorAll('#dlSections .dls-item[data-dl-kind]')];
+  if (rows.length === 0) {
+    presetStatus('先にURLを解析すると、この設定に合う形式へ移動できます。');
+    return;
+  }
+  const meta = rows.map(r => ({ kind: r.dataset.dlKind, quality: r.dataset.dlQuality || '' }));
+  const idx = (typeof abeDlPresetMatchIndex === 'function') ? abeDlPresetMatchIndex(meta, preset) : -1;
+  rows.forEach(r => r.classList.remove('dl-preset-hit'));
+  if (idx < 0) {
+    presetStatus(`「${preset.name}」に合う形式がこの動画にはありませんでした。`);
+    return;
+  }
+  rows[idx].classList.add('dl-preset-hit');
+  rows[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  presetStatus(`「${preset.name}」に合う形式を表示しました。ダウンロードボタンで保存できます。`);
+}
+function renderDlPresets() {
+  const list = document.getElementById('dlPresetList');
+  if (!list) return;
+  list.innerHTML = '';
+  getDlPresets().forEach(p => {
+    const chip = document.createElement('span');
+    chip.className = 'dl-preset-chip';
+    const sub = [abeDlKindLabel(p.kind), p.quality].filter(Boolean).join(' ');
+    chip.innerHTML = `
+      <button type="button" class="dl-preset-apply">${escapeHtml(p.name)}</button>
+      <span class="dl-preset-chip-sub">${escapeHtml(sub)}</span>
+      <button type="button" class="dl-preset-del" title="プリセットを削除" aria-label="プリセットを削除">×</button>`;
+    chip.querySelector('.dl-preset-apply').addEventListener('click', () => applyDlPreset(p));
+    chip.querySelector('.dl-preset-del').addEventListener('click', () => {
+      saveDlPresets(getDlPresets().filter(x => x.name !== p.name));
+      renderDlPresets();
+      presetStatus(`「${p.name}」を削除しました。`);
+    });
+    list.appendChild(chip);
+  });
+}
+function initDlPresets() {
+  renderDlPresets();
+  const saveBtn = document.getElementById('dlPresetSaveBtn');
+  if (!saveBtn) return;
+  saveBtn.addEventListener('click', () => {
+    const nameEl = document.getElementById('dlPresetName');
+    const kindEl = document.getElementById('dlPresetKind');
+    const qualityEl = document.getElementById('dlPresetQuality');
+    const preset = {
+      name: nameEl ? nameEl.value : '',
+      kind: kindEl ? kindEl.value : 'combined',
+      quality: qualityEl ? qualityEl.value : '',
+    };
+    if (!preset.name.trim()) { presetStatus('プリセットの名前を入力してください。'); return; }
+    if (typeof abeDlPresetUpsert === 'function') {
+      saveDlPresets(abeDlPresetUpsert(getDlPresets(), preset));
+    }
+    renderDlPresets();
+    presetStatus(`「${preset.name.trim()}」を保存しました。`);
+    if (nameEl) nameEl.value = '';
+  });
 }
 
 /* ===== Section skeletons (v1.79) =====
@@ -751,6 +918,7 @@ async function fetchAndRender(videoId) {
 document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
   initDlHistory();
+  initDlPresets();
 
   const form  = document.getElementById('dlUrlForm');
   const input = document.getElementById('dlUrlInput');
