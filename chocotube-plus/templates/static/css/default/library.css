@@ -733,7 +733,7 @@ body.page-library .fav-pl-card:hover {
 body.page-dl .dl-main {
   max-width: 900px;
   margin: 0 auto;
-  padding: 2.5rem 1.5rem 5rem;
+  padding: 56px 24px 64px;
 }
 
 /* ===== URL INPUT FORM ===== */
@@ -742,8 +742,12 @@ body.page-dl .dl-form-wrap {
   flex-direction: column;
   align-items: center;
   text-align: center;
-  padding: 3rem 1rem 2.5rem;
-  margin-bottom: 2rem;
+  max-width: 760px;
+  margin: 0 auto 32px;
+  padding: 32px 24px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
 }
 
 body.page-dl .dl-form-icon {
@@ -769,30 +773,33 @@ body.page-dl .dl-form-title {
 }
 
 body.page-dl .dl-form-desc {
-  font-size: 0.9rem;
+  font-size: 0.9375rem;
   color: var(--muted);
-  margin: 0 0 1.5rem;
+  margin: 0 0 16px;
+  line-height: 1.6;
 }
 
 body.page-dl .dl-url-form {
   width: 100%;
-  max-width: 640px;
+  max-width: 760px;
 }
 
 body.page-dl .dl-url-input-wrap {
   display: flex;
-  gap: 0.5rem;
+  gap: 12px;
   align-items: stretch;
 }
 
 body.page-dl .dl-url-input {
   flex: 1;
+  min-width: 0;
+  min-height: 48px;
   padding: 0.75rem 1.15rem;
   border-radius: var(--radius-pill);
   border: 1.5px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  font-size: 0.92rem;
+  font-size: 1rem;
   outline: none;
   transition: border-color 0.18s, box-shadow 0.18s;
   font-family: inherit;
@@ -806,7 +813,9 @@ body.page-dl .dl-url-input:focus {
 body.page-dl .dl-url-btn {
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.4rem;
+  min-height: 48px;
   padding: 0.75rem 1.3rem;
   border-radius: var(--radius-pill);
   border: none;
@@ -1560,8 +1569,8 @@ body.page-library .lib-subs-gateway-btn:hover { filter: brightness(1.07); }
 
 /* ===== DOWNLOAD HISTORY (v1.46) ===== */
 body.page-dl .dl-history {
-  max-width: 900px;
-  margin: 0 auto 2rem;
+  max-width: 760px;
+  margin: 0 auto 32px;
 }
 
 body.page-dl .dl-history-header {
@@ -1581,9 +1590,18 @@ body.page-dl .dl-history-title {
 
 body.page-dl .dl-history-empty {
   color: var(--muted);
-  font-size: 0.88rem;
-  padding: 1.2rem 0;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  padding: 32px 16px;
   text-align: center;
+  background: var(--surface);
+  border: 1px dashed var(--border);
+  border-radius: 16px;
+}
+body.page-dl .dl-history-empty .dl-empty-icon {
+  display: block;
+  margin: 0 auto 8px;
+  color: var(--muted);
 }
 
 body.page-dl .dl-history-list {

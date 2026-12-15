@@ -14,7 +14,7 @@
     color: var(--text);
     font-size: 0.875rem;
     line-height: 1.5;
-    text-align: center;
+    text-align: left;
   }
   #cse-captcha-overlay {
     display: none;
@@ -137,9 +137,9 @@
 
 <div class="filter-bar filter-collapsed" id="filterBar" data-search-source="invidious">
     <div class="filter-bar-inner">
-      <!-- v2.34: フィルター2段化。種別が2つあるのは検索ソース別
-           （invidious / youtubei）で、data-source 切替により
-           常に片方だけが表示される -->
+      <!-- フィルター2段化。種別が2つあるのは検索ソース別
+           （invidious系 / youtubei系）。v2.36で表示切替を
+           fail-safe 化し、常に片方だけが表示される -->
       <div class="filter-row filter-row--main">
         <div class="filter-group" data-source="invidious">
                 <label class="filter-label">並び順</label>
@@ -236,6 +236,8 @@
     });
   })();
   </script>
+
+  <div class="filter-chips" id="filterChips" hidden></div>
 
   <!-- v2.28 保存した検索 -->
   <style>

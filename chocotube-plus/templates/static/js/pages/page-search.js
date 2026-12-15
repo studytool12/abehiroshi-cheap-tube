@@ -20,6 +20,7 @@ let shortsShelfEl = null;
 let shortsAutoGen = 0;
 let currentSearchQuery = '';
 let shortsSourcesUsed = [];
+let shortsAnyError = false;
 
 function getFilters() {
   return {
@@ -95,7 +96,11 @@ function switchSourceUI(source) {
   if (currentSource === source) return;
   currentSource = source;
   const filterBar = document.getElementById('filterBar');
-  if (filterBar) filterBar.setAttribute('data-search-source', source);
+  // v2.36: フィルター表示は invidious系 / youtubei系 の2系統だけ。
+  // self（自作API）・worker・ytapi 等をそのまま属性に入れると
+  // CSSの非表示ルールが当たらず「種別」が2つ出ていたため正規化する。
+  if (filterBar) filterBar.setAttribute('data-search-source',
+    source === 'youtubei' ? 'youtubei' : 'invidious');
 }
 
 function setSourceBadge(source) {
@@ -177,7 +182,7 @@ function loadCache(filters) {
 function initShortsSection(q) {
   const section = document.getElementById('shortsSection');
   section.innerHTML = '';
-  const shelf = createShortsShelf([], { searchQuery: q });
+  const shelf = createShortsShelf([], { searchQuery: q, loading: true });
   const scroll = shelf.querySelector('.shorts-shelf-scroll');
   const spinner = document.createElement('div');
   spinner.className = 'shorts-shelf-spinner';
@@ -221,6 +226,7 @@ async function startShortsAutoFetch(q, region, gen) {
       const items = Array.isArray(raw) ? raw : (raw.results || []);
       return _addShorts(items);
     } catch (e) {
+      shortsAnyError = true;
       console.warn('Shorts fetch error (' + searchQ + ' p' + page + '):', e);
       return 0;
     }
@@ -389,13 +395,26 @@ async function startShortsAutoFetch(q, region, gen) {
   }
 
   if (gen === shortsAutoGen && allShortsFound.length === 0 && shortsShelfEl) {
+    // v2.36: 状態分離。読み込み中は件数を出さず、完了0件は
+    // 「見つかりませんでした」、全ソース失敗は再試行付きで別表示。
     const scroll = shortsShelfEl.querySelector('.shorts-shelf-scroll');
     if (scroll) {
       const spinner = scroll.querySelector('.shorts-shelf-spinner');
       if (spinner) spinner.remove();
+      shortsShelfEl.classList.add('shorts-shelf--empty');
       const empty = document.createElement('span');
       empty.className = 'shorts-empty-text';
-      empty.textContent = 'ショートが見つかりませんでした';
+      if (shortsSourcesUsed.length === 0 && shortsAnyError) {
+        empty.textContent = 'ショートを取得できませんでした ';
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'shorts-retry-btn';
+        retry.textContent = '再試行';
+        retry.addEventListener('click', () => doSearch(true));
+        empty.appendChild(retry);
+      } else {
+        empty.textContent = 'ショートは見つかりませんでした';
+      }
       scroll.appendChild(empty);
     }
   }
@@ -588,6 +607,7 @@ async function doSearch(resetPage = false) {
     workerNextpages = {};
     selfNextpages = {};
     shortsSourcesUsed = [];
+    shortsAnyError = false;
     const section = document.getElementById('shortsSection');
     if (section) { section.innerHTML = ''; section.hidden = true; }
   }
@@ -853,6 +873,58 @@ function restoreFilters() {
   if (q) document.title = `${q} — abehiroshi-cheap`;
 }
 
+// v2.36: 選択中のフィルター条件チップ（個別解除＋すべて解除）
+function renderFilterChips() {
+  const wrap = document.getElementById('filterChips');
+  if (!wrap) return;
+  const defs = [
+    ['sortSelect', 'relevance', '並び順'],
+    ['dateSelect', '', '投稿日'],
+    ['durationSelect', '', '動画長'],
+    ['typeSelect', 'all', '種別'],
+    ['regionSelect', 'JP', '地域'],
+  ];
+  const chips = [];
+  defs.forEach(([id, def, label]) => {
+    const sel = document.getElementById(id);
+    if (!sel || sel.value === def) return;
+    const text = sel.options[sel.selectedIndex]
+      ? sel.options[sel.selectedIndex].textContent : sel.value;
+    chips.push({ label: `${label}: ${text}`, clear: () => { sel.value = def; } });
+  });
+  document.querySelectorAll('#featuresDropdown input:checked').forEach(cb => {
+    chips.push({ label: `機能: ${cb.value.toUpperCase()}`,
+                 clear: () => { cb.checked = false; updateFeaturesLabel(); } });
+  });
+  wrap.innerHTML = '';
+  wrap.hidden = chips.length === 0;
+  chips.forEach(chip => {
+    const el = document.createElement('span');
+    el.className = 'filter-chip';
+    el.textContent = chip.label;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'filter-chip-clear';
+    btn.setAttribute('aria-label', `${chip.label} を解除`);
+    btn.textContent = '×';
+    btn.addEventListener('click', () => { chip.clear(); renderFilterChips(); doSearch(true); });
+    el.appendChild(btn);
+    wrap.appendChild(el);
+  });
+  if (chips.length > 1) {
+    const all = document.createElement('button');
+    all.type = 'button';
+    all.className = 'filter-chip-all-clear';
+    all.textContent = 'すべて解除';
+    all.addEventListener('click', () => {
+      chips.forEach(c => c.clear());
+      renderFilterChips();
+      doSearch(true);
+    });
+    wrap.appendChild(all);
+  }
+}
+
 function bindEvents() {
   const featuresToggle = document.getElementById('featuresToggle');
   const featuresDropdown = document.getElementById('featuresDropdown');
@@ -870,8 +942,16 @@ function bindEvents() {
     }
   });
 
+  // v2.36: 他のフィルターと同じく即時反映に統一（連続チェックは
+  // 600msデバウンスで1回にまとめる）。
+  let _featuresTimer = null;
   document.querySelectorAll('#featuresDropdown input').forEach(cb => {
-    cb.addEventListener('change', updateFeaturesLabel);
+    cb.addEventListener('change', () => {
+      updateFeaturesLabel();
+      renderFilterChips();
+      clearTimeout(_featuresTimer);
+      _featuresTimer = setTimeout(() => doSearch(true), 600);
+    });
   });
 
   document.getElementById('typeSelect').addEventListener('change', () => {
@@ -879,13 +959,18 @@ function bindEvents() {
     if (type !== 'video' && type !== 'all') {
       document.getElementById('durationSelect').value = '';
     }
+    renderFilterChips();
     doSearch(true);
   });
 
   const filterSelects = ['sortSelect', 'dateSelect', 'durationSelect', 'regionSelect'];
   filterSelects.forEach(id => {
-    document.getElementById(id).addEventListener('change', () => doSearch(true));
+    document.getElementById(id).addEventListener('change', () => {
+      renderFilterChips();
+      doSearch(true);
+    });
   });
+  renderFilterChips();
 
   // v1.66: アニメプリセット。入力が空なら定型クエリで検索し、
   // 入力があれば「アニメ 公式」を付けて公式動画に絞る。

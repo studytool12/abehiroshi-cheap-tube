@@ -323,7 +323,7 @@ button.primary:hover, .btn-primary:hover, .download-btn:hover, .submit-btn:hover
 /* ===== SIDEBAR (new) ===== */
 
 .sidebar-overlay {
-  background: rgba(0, 0, 0, 0.65);
+  background: rgba(0, 0, 0, 0.34);
 }
 
 .app-sidebar {

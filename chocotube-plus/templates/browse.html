@@ -4,43 +4,76 @@
 {% block head %}
 <style>
 .browse-main {
-  max-width: 760px;
+  max-width: 1120px;
   margin: 0 auto;
-  padding: 28px 16px 60px;
+  padding: 32px 24px 64px;
 }
 .browse-title {
-  font-size: 1.3rem;
+  font-size: 1.375rem;
   font-weight: 700;
-  color: var(--text-primary, #e2e8f0);
-  margin: 0 0 6px;
+  color: var(--text);
+  margin: 0 0 8px;
 }
 .browse-desc {
-  font-size: .875rem;
-  color: var(--text-secondary, #8a9bb0);
-  margin-bottom: 20px;
+  font-size: .9375rem;
+  color: var(--muted);
+  margin: 0 0 24px;
   line-height: 1.6;
 }
-.browse-form-wrap {
-  background: var(--card-bg, rgba(20,25,40,0.7));
-  border: 1px solid var(--card-border, rgba(99,115,150,0.18));
-  border-radius: 0;
-  padding: 18px;
-  margin-bottom: 18px;
+/* v2.36: 2方式を同じ幅・同じ階層のカードで並べる */
+.browse-modes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+  align-items: start;
 }
+@media (max-width: 860px) {
+  .browse-modes { grid-template-columns: 1fr; }
+  .browse-main { padding: 24px 20px 56px; }
+}
+.browse-mode-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px;
+}
+.browse-mode-title {
+  font-size: 1.125rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0 0 8px;
+}
+.browse-mode-desc {
+  font-size: .9375rem;
+  color: var(--muted);
+  line-height: 1.6;
+  margin: 0 0 16px;
+}
+.browse-mode-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 16px;
+  font-size: .875rem;
+  line-height: 1.55;
+}
+.browse-mode-meta div { display: flex; gap: 8px; }
+.browse-mode-meta dt { flex: none; font-weight: 700; color: var(--text); }
+.browse-mode-meta dd { margin: 0; color: var(--muted); }
 .browse-url-form {
   display: flex;
-  gap: 8px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 .browse-url-input {
   flex: 1;
-  min-width: 220px;
-  background: rgba(10,14,24,0.6);
-  border: 1px solid var(--card-border, rgba(99,115,150,0.25));
-  color: var(--text-primary, #e2e8f0);
-  border-radius: var(--radius-card);
-  min-height: 52px;
-  padding: 10px 12px;
+  min-width: 200px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: var(--radius-pill);
+  min-height: 48px;
+  padding: 10px 16px;
   /* 16px未満だとiPad Safariがフォーカス時に自動ズームして崩れる */
   font-size: 16px;
   font-family: inherit;
@@ -51,81 +84,108 @@
   justify-content: center;
   min-height: 48px;
   gap: 5px;
-  font-size: .875rem;
-  font-weight: 600;
-  color: var(--accent-secondary);
-  background: rgba(var(--accent-rgb), 0.08);
-  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  font-size: .9375rem;
+  font-weight: 700;
+  color: var(--on-accent);
+  background: var(--accent);
+  border: 1px solid var(--accent);
   border-radius: var(--radius-pill);
   padding: 8px 20px;
   cursor: pointer;
   white-space: nowrap;
+  font-family: inherit;
 }
-.browse-url-btn:hover { background: rgba(var(--accent-rgb), 0.18); }
-.browse-url-btn:disabled { opacity: .45; cursor: default; }
-.browse-url-btn:disabled:hover { background: rgba(var(--accent-rgb), 0.08); }
+.browse-url-btn:hover { filter: brightness(1.08); }
+.browse-url-btn:disabled { opacity: .55; cursor: default; }
 .browse-note {
   font-size: .875rem;
-  color: var(--text-secondary, #8a9bb0);
-  line-height: 1.7;
+  color: var(--muted);
+  line-height: 1.65;
   margin-top: 14px;
 }
-.browse-note a { color: var(--accent-secondary); text-decoration: none; }
-.browse-note a:hover { text-decoration: underline; }
-.browse-locked {
-  background: var(--card-bg, rgba(20,25,40,0.7));
-  border: 1px solid var(--card-border, rgba(99,115,150,0.18));
-  border-radius: 0;
-  padding: 22px 18px;
-  font-size: .85rem;
-  line-height: 1.7;
-  color: var(--text-primary, #e2e8f0);
+.browse-note a { color: var(--accent-bright); }
+.browse-details { margin-top: 14px; font-size: .875rem; color: var(--muted); line-height: 1.7; }
+.browse-details summary {
+  cursor: pointer;
+  color: var(--accent-bright);
+  font-weight: 600;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
-.browse-locked a { color: var(--accent-secondary); text-decoration: none; }
-.browse-locked a:hover { text-decoration: underline; }
+.browse-locked {
+  background: var(--surface2);
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  font-size: .9375rem;
+  line-height: 1.65;
+  color: var(--text);
+}
+.browse-locked a { color: var(--accent-bright); }
 </style>
 {% endblock %}
 {% block content %}
 <main class="browse-main">
   <h1 class="browse-title">ブラウジング</h1>
-  <p class="browse-desc">ウェブページを開くための統合ブラウザです。高機能ブラウザ（タブ・履歴・ブックマーク付き、VIP以上）と、軽量な簡易ブラウジング（VIP・owner専用）の2方式をここから使えます。</p>
+  <p class="browse-desc">ウェブページを開くための統合ブラウザです。用途に合わせて2つの方式から選べます。</p>
 
-  <div class="browse-form-wrap" id="webProxyCard">
-    <div style="font-weight:700;color:var(--text-primary,#e2e8f0);margin-bottom:6px;">高機能ブラウザ（Webプロキシ）</div>
-    <p class="browse-desc" style="margin-bottom:14px;">JavaScriptで動くサイトも表示できる本格ブラウザです。タブ、履歴、ブックマーク、よく使うサイトへのショートカット付き。URLか検索ワードを入れると、そのまま開いた状態で起動します。</p>
-    <form class="browse-url-form" id="webProxyForm" method="get" action="/web-proxy">
-      <input type="text" id="webProxyInput" name="u" class="browse-url-input"
-             placeholder="URLまたは検索ワード（空欄でも開けます）" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="8192" enterkeyhint="go" />
-      <button type="submit" class="browse-url-btn" id="webProxyBtn" disabled>ブラウザを開く</button>
-    </form>
-    <div class="browse-note" id="webProxyState">状態を確認しています…</div>
-  </div>
+  <div class="browse-modes">
+    <section class="browse-mode-card" id="webProxyCard">
+      <h2 class="browse-mode-title">高機能ブラウザ</h2>
+      <p class="browse-mode-desc">JavaScriptで動くサイトも表示できる本格ブラウザです。URLか検索ワードを入れると、そのページを開いた状態で起動します。</p>
+      <dl class="browse-mode-meta">
+        <div><dt>向いている用途</dt><dd>タブ・履歴・ブックマークを使いたいとき、ログインや動的なページ</dd></div>
+        <div><dt>利用条件</dt><dd>VIP以上</dd></div>
+      </dl>
+      <form class="browse-url-form" id="webProxyForm" method="get" action="/web-proxy">
+        <input type="text" id="webProxyInput" name="u" class="browse-url-input"
+               placeholder="URLまたは検索ワード" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="8192" enterkeyhint="go" />
+        <button type="submit" class="browse-url-btn" id="webProxyBtn" disabled>ブラウザを開く</button>
+      </form>
+      <div class="browse-note" id="webProxyState">状態を確認しています…</div>
+      <details class="browse-details">
+        <summary>対応範囲</summary>
+        <div>帯域保護のため速度・転送量に上限があります。動画配信サイトは開けません（画像配信サイトは対象外）。空欄で開くと、ブラウザのホーム画面が開きます。</div>
+      </details>
+    </section>
 
-  <h2 class="browse-title" style="font-size:1.05rem;">簡易ブラウジング</h2>
-  <p class="browse-desc">サーバー側でページを取得して表示する軽量方式です。リンクを踏んでもサイト内のプロキシに留まります。</p>
-
-  {% if browse_locked %}
-  <div class="browse-locked">
-    ブラウジングは <strong>VIP・owner専用</strong> です。帯域を保護するため、free では使えません。
-    <a href="/settings">設定のVIPタブ</a>から合言葉でアップグレードしてください。
+    <section class="browse-mode-card">
+      <h2 class="browse-mode-title">簡易ブラウジング</h2>
+      <p class="browse-mode-desc">サーバー側でページを取得して表示する軽量方式です。リンクを踏んでもサイト内のプロキシに留まります。</p>
+      <dl class="browse-mode-meta">
+        <div><dt>向いている用途</dt><dd>記事や静的なページを軽く読みたいとき</dd></div>
+        <div><dt>利用条件</dt><dd>VIP以上。JavaScriptが必要なページは表示できない場合があります</dd></div>
+      </dl>
+      {% if browse_locked %}
+      <div class="browse-locked">
+        ブラウジングは <strong>VIP以上専用</strong> です。帯域を保護するため、一般では使えません。
+        <a href="/settings">設定のVIPタブ</a>から合言葉でアップグレードしてください。
+      </div>
+      {% else %}
+      <form class="browse-url-form" id="browseUrlForm" method="get" action="/browse/go">
+        <input type="text" id="browseUrlInput" name="u" class="browse-url-input"
+               placeholder="URLまたは検索ワード" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="8192" enterkeyhint="go" />
+        <button type="submit" class="browse-url-btn" id="browseUrlBtn">このページを開く</button>
+      </form>
+      <div class="browse-note">
+        試しに開く：<a href="/browse/go?u=https%3A%2F%2Fexample.com">example.com</a>
+      </div>
+      <details class="browse-details">
+        <summary>対応範囲</summary>
+        <div>
+          ・1ページ 2MB・画像など 5MB までの上限があります。大きいページは開けません（動画・音声は少しずつ読み込むため、シークしながら再生できます）。<br>
+          ・開いたページの上部バーから「戻る／進む／再読み込み」とアドレス入力ができます。<br>
+          ・検索ワードを入れると検索結果が開きます。検索フォームやリンクもプロキシ内で動きます。<br>
+          ・安全のため、簡易表示では取得先サイトのスクリプトを実行しません。ログインが必要なページや、JavaScript で動的に読み込む内容は表示できません。その場合は高機能ブラウザを使ってください。<br>
+          ・表示が崩れるサイトもあります。まず基本のページ表示ができるところまで作っています。
+        </div>
+      </details>
+      {% endif %}
+    </section>
   </div>
-  {% else %}
-  <div class="browse-form-wrap">
-    <form class="browse-url-form" id="browseUrlForm" method="get" action="/browse/go">
-      <input type="text" id="browseUrlInput" name="u" class="browse-url-input"
-             placeholder="URLまたは検索ワード" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="8192" enterkeyhint="go" />
-      <button type="submit" class="browse-url-btn" id="browseUrlBtn">開く</button>
-    </form>
-    <div class="browse-note">
-      試しに開く：<a href="/browse/go?u=https%3A%2F%2Fexample.com">example.com</a><br>
-      ・1ページ 2MB・画像など 5MB までの上限があります。大きいページは開けません（動画・音声は少しずつ読み込むため、シークしながら再生できます）。<br>
-      ・開いたページの上部バーから「戻る／進む／再読み込み」とアドレス入力ができます。<br>
-      ・検索ワードを入れると検索結果が開きます。検索フォームやリンクもプロキシ内で動きます。<br>
-      ・安全のため、簡易表示では取得先サイトのスクリプトを実行しません。ログインが必要なページや、JavaScript で動的に読み込む内容は表示できません。その場合は高機能ブラウザを使ってください。<br>
-      ・表示が崩れるサイトもあります。まず基本のページ表示ができるところまで作っています。
-    </div>
-  </div>
-  {% endif %}
 </main>
 
 <script>

@@ -87,7 +87,7 @@
   padding: 8px 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
 }
 
 /* v2.34: フィルター2段化（1段目: 並び順・投稿日・長さ・種別 /
@@ -96,7 +96,7 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 12px 16px;
 }
 .filter-collapse-btn {
   display: none;
@@ -118,10 +118,15 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 0 4px 0 14px;
 }
 
 .filter-label {
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+  font-weight: 600;
   color: var(--muted);
   white-space: nowrap;
 }
@@ -137,6 +142,7 @@
   cursor: pointer;
   outline: none;
   font-family: inherit;
+  max-width: 190px;
 }
 
 .filter-select:focus,
@@ -160,7 +166,7 @@
 }
 .preset-chip:hover { border-color: var(--accent); color: var(--accent); }
 
-.region-select-sm { max-width: 150px; }
+.region-select-sm { max-width: 210px; }
 
 /* ===== FEATURES DROPDOWN ===== */
 .features-wrap { position: relative; }
@@ -228,10 +234,10 @@
 
 /* ===== RESULT HEADER ===== */
 .result-header {
-  margin-bottom: 0.75rem;
-  font-size: 1.05rem;
-  font-weight: 500;
-  color: var(--muted);
+  margin-bottom: 16px;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text);
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -392,7 +398,10 @@
 }
 
 /* ===== SOURCE FILTER VISIBILITY ===== */
-.filter-bar[data-search-source="invidious"] .filter-group[data-source="youtubei"] { display: none; }
+/* v2.36: youtubei系のときだけyoutubei用を出し、それ以外
+   （invidious/self/worker/ytapi/未知値）はinvidious系だけ出す。
+   旧ルールは self/worker 時に両方の「種別」が出るバグだった */
+.filter-bar:not([data-search-source="youtubei"]) .filter-group[data-source="youtubei"] { display: none; }
 .filter-bar[data-search-source="youtubei"] .filter-group[data-source="invidious"] { display: none; }
 
 /* ===== SOURCE BADGE ===== */
@@ -401,7 +410,8 @@
   align-items: center;
   gap: 4px;
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 500;
+  opacity: 0.75;
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   margin-left: 8px;
@@ -431,7 +441,19 @@ body.page-hashtag main,
 body.page-trending main,
 body.page-subscriptions main {
   max-width: 1440px;
-  padding: 24px 16px 48px;
+  padding: 24px 24px 48px;
+}
+@media (min-width: 1024px) {
+  body.page-search main,
+  body.page-hashtag main,
+  body.page-trending main,
+  body.page-subscriptions main { padding-left: 32px; padding-right: 32px; }
+}
+@media (max-width: 640px) {
+  body.page-search main,
+  body.page-hashtag main,
+  body.page-trending main,
+  body.page-subscriptions main { padding-left: 16px; padding-right: 16px; }
 }
 body.page-search #shortsSection {
   max-width: 1440px;
@@ -441,7 +463,7 @@ body.page-search #shortsSection {
 .video-grid--cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 24px 16px;
+  gap: 16px;
   align-items: start;
 }
 .video-grid--cards > .empty-state,
@@ -464,7 +486,9 @@ body.page-search #shortsSection {
   aspect-ratio: 16 / 9;
   border-radius: 12px;
 }
-.video-grid--cards .card-info { padding: 12px 4px 4px; }
+.video-grid--cards .card-info { padding: 8px 2px 2px; }
+.video-grid--cards .card-title { font-size: 1rem; line-height: 1.35; margin-bottom: 6px; }
+.video-grid--cards .card-meta { font-size: 0.875rem; gap: 2px; }
 .video-grid--cards .card-meta { gap: 2px; }
 .video-grid--cards .channel-card { margin-bottom: 0; height: 100%; border-radius: 16px; }
 .video-grid--cards .channel-card-inner {
@@ -488,7 +512,7 @@ body.page-search #shortsSection {
   .video-grid--cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .video-grid--cards { grid-template-columns: minmax(0, 1fr); gap: 20px; }
+  .video-grid--cards { grid-template-columns: minmax(0, 1fr); gap: 16px; }
 }
 /* カード密度設定（v1.57）をグリッドでも尊重する */
 html[data-density="compact"] .video-grid--cards { gap: 16px 12px; }
@@ -505,3 +529,68 @@ html[data-density="compact"] .video-grid--cards .card-meta { font-size: 0.8125re
 }
 html[data-density="large"] .video-grid--cards .thumb-wrap { flex: none; width: 100%; }
 html[data-density="large"] .video-grid--cards .card-title { font-size: 1.125rem; }
+
+/* v2.36: 選択中フィルターのチップ */
+.filter-chips {
+  max-width: 1440px;
+  margin: 12px auto 0;
+  padding: 0 24px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.filter-chips[hidden] { display: none; }
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 6px 4px 12px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: 0.875rem;
+  color: var(--text);
+}
+.filter-chip-clear {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  font-family: inherit;
+}
+.filter-chip-clear:hover { color: var(--text); background: var(--surface); }
+.filter-chip-all-clear {
+  min-height: 36px;
+  padding: 4px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.875rem;
+  cursor: pointer;
+  font-family: inherit;
+}
+.filter-chip-all-clear:hover { color: var(--text); border-color: var(--accent); }
+
+/* v2.36: ショート棚の空・失敗状態は高さを最小化 */
+.shorts-shelf--empty .shorts-shelf-scroll { min-height: 0; padding: 8px 0 4px; }
+.shorts-retry-btn {
+  min-height: 36px;
+  padding: 4px 14px;
+  margin-left: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.875rem;
+  cursor: pointer;
+  font-family: inherit;
+}
+.shorts-retry-btn:hover { border-color: var(--accent); }

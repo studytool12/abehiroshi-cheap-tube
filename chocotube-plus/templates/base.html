@@ -226,7 +226,7 @@
           <span class="header-shortcut-label">ダウンロード</span>
           </a>
         </div>
-        <button id="hardRefreshBtn" class="header-refresh-btn" title="キャッシュをクリアして再読み込み" aria-label="キャッシュをクリアして再読み込み">
+        <button id="hardRefreshBtn" class="header-refresh-btn" title="再読み込み（キャッシュをクリア）" aria-label="再読み込み">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
         </button>
       </nav>
@@ -243,7 +243,7 @@
     <button id="accessPanelClose" class="access-panel-close" aria-label="閉じる">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
     </button>
-    <span class="access-panel-label">TOTAL ACCESS</span>
+    <span class="access-panel-label">累計アクセス</span>
     <div class="access-panel-digits">
       {% for digit in access_count | string %}
       <div class="apd-box">
@@ -265,13 +265,13 @@
         var n = boxes.length;
         var boxW, boxH, fontSize;
         if (n <= 4) {
-          boxW = 28; boxH = 36; fontSize = '1.25rem';
+          boxW = 24; boxH = 32; fontSize = '1.05rem';
         } else if (n <= 6) {
-          boxW = 26; boxH = 36; fontSize = '1.15rem';
+          boxW = 22; boxH = 32; fontSize = '0.95rem';
         } else if (n <= 8) {
-          boxW = 23; boxH = 34; fontSize = '1.05rem';
+          boxW = 20; boxH = 30; fontSize = '0.9rem';
         } else {
-          boxW = 20; boxH = 32; fontSize = '0.95rem';
+          boxW = 18; boxH = 28; fontSize = '0.85rem';
         }
         boxes.forEach(function(b) {
           b.style.width = boxW + 'px';
@@ -372,6 +372,9 @@
       const closeBtn = document.getElementById('sidebarClose');
 
       function openSidebar() {
+        // v2.36: 開くたびに先頭（ホーム等）から見せる
+        var nav = sidebar.querySelector('.sidebar-nav');
+        if (nav) nav.scrollTop = 0;
         sidebar.classList.add('open');
         overlay.classList.add('active');
         document.body.style.overflow = 'hidden';

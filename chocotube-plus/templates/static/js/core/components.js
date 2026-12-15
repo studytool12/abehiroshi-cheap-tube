@@ -258,7 +258,7 @@ function updateShortsShelfSources(shelfEl, sources) {
   ).join('');
 }
 
-function createShortsShelf(shorts, { searchQuery = null } = {}) {
+function createShortsShelf(shorts, { searchQuery = null, loading = false } = {}) {
   const wrap = document.createElement('div');
   wrap.className = 'shorts-shelf';
   const header = document.createElement('div');
@@ -268,7 +268,7 @@ function createShortsShelf(shorts, { searchQuery = null } = {}) {
       <svg viewBox="0 0 24 24"><path d="M9 8l6 4-6 4V8z"/></svg>
     </div>
     <span class="shorts-shelf-title">ショート</span>
-    <span class="shorts-shelf-count">${shorts.length}件</span>
+    <span class="shorts-shelf-count"${loading || !shorts.length ? ' hidden' : ''}>${shorts.length ? shorts.length + '件' : ''}</span>
     <span class="shorts-shelf-sources"></span>
   `;
   const scroll = document.createElement('div');
@@ -289,7 +289,7 @@ function appendShortsToShelf(shelfEl, newShorts, allShorts, searchQuery) {
   if (spinner) spinner.remove();
   const shortsList = searchQuery ? allShorts.map(v => v.videoId).join(',') : null;
   newShorts.forEach(v => scroll.appendChild(createShortsCard(v, { searchQuery, shortsList })));
-  if (countEl) countEl.textContent = `${allShorts.length}件`;
+  if (countEl) { countEl.textContent = `${allShorts.length}件`; countEl.hidden = false; }
 }
 
 function createSkeletonCard() {

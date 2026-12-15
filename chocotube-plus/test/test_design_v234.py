@@ -47,9 +47,10 @@ def test_filter_two_rows_and_source_switch():
         assert marker in main, marker
     for marker in ["regionSelect", "featuresToggle", "presetAnime"]:
         assert marker in sub, marker
-    # 種別2つはソース別で片方だけ表示（誤認防止の設計を固定）
+    # 種別2つはソース別で片方だけ表示（v2.36でfail-safe化。
+    # self/worker時に両方出るバグがあったため旧ルールは廃止）
     css = read("templates/static/css/default/search.css")
-    assert '[data-search-source="invidious"] .filter-group[data-source="youtubei"]' in css
+    assert '.filter-bar:not([data-search-source="youtubei"]) .filter-group[data-source="youtubei"]' in css
     assert '[data-search-source="youtubei"] .filter-group[data-source="invidious"]' in css
     assert "min-height: 44px" in css  # フィルター操作部
 
@@ -73,8 +74,8 @@ def test_sidebar_groups_and_header_labels():
     css = read("templates/static/css/default/global.css")
     assert "width: min(340px, 85vw)" in css
     assert "box-shadow: inset 3px 0 0 var(--accent)" in css  # 現在地の左線
-    # オーバーレイは提案(.48)より既に薄い .4 を維持（暗くしない）
-    assert "background: rgba(0, 0, 0, 0.4)" in css
+    # オーバーレイは v2.36 でさらに弱めて .34
+    assert "background: rgba(0, 0, 0, 0.34)" in css
 
 
 def _lum(hex_color):

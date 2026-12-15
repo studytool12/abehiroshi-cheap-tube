@@ -11,7 +11,7 @@
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="32" height="32"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       </div>
       <h1 class="dl-form-title">動画をダウンロード</h1>
-      <p class="dl-form-desc">YouTubeの動画URLまたは動画IDを貼り付けてください</p>
+      <p class="dl-form-desc">URLを貼り付けて「解析」を押すと、ダウンロードできる形式が表示されます。動画IDだけでも大丈夫です。</p>
       <form class="dl-url-form" id="dlUrlForm">
         <div class="dl-url-input-wrap">
           <input
@@ -40,7 +40,10 @@
           すべて削除
         </button>
       </div>
-      <div class="dl-history-empty" id="dlHistEmpty">まだダウンロード履歴はありません</div>
+      <div class="dl-history-empty" id="dlHistEmpty">
+        <svg class="dl-empty-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" width="32" height="32" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        まだダウンロード履歴はありません。<br>ここに解析した動画とダウンロード履歴が表示されます。
+      </div>
       <div class="dl-history-list" id="dlHistList"></div>
     </div>
 

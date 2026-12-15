@@ -9,7 +9,7 @@
   position: fixed;
   inset: 0;
   z-index: 200;
-  background: rgba(0, 0, 0, 0.4);
+  background: rgba(0, 0, 0, 0.34);
   opacity: 0;
   transition: opacity 0.25s;
 }
@@ -81,7 +81,11 @@
   flex-direction: column;
   gap: 2px;
   overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
 }
+.sidebar-nav::-webkit-scrollbar { width: 6px; }
+.sidebar-nav::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 
 /* v2.34: サイドバーの用途別グループ見出し */
 .sidebar-group-label {
@@ -607,12 +611,11 @@ header::after {
 }
 
 .access-panel-label {
-  font-size: 0.62rem;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
   color: var(--muted);
   line-height: 1.35;
-  max-width: 48px;
+  white-space: nowrap;
   text-align: center;
 }
 
@@ -686,7 +689,7 @@ header::after {
   text-decoration: none;
   position: relative;
   overflow: hidden;
-  gap: 0.6rem;
+  gap: 0;
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: 0 1px 4px rgba(15, 23, 42, 0.06);
@@ -710,8 +713,9 @@ header::after {
 }
 
 .shortcut-icon-wrap {
-  width: 48px;
-  height: 48px;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 12px;
   border-radius: var(--radius-card-lg);
   display: flex;
   align-items: center;
@@ -722,14 +726,15 @@ header::after {
 }
 
 .shortcut-icon-wrap svg {
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   color: var(--accent);
 }
 
 .shortcut-label {
   font-size: 1rem;
   line-height: 1.4;
+  margin-bottom: 6px;
   text-align: center;
   font-weight: 700;
   color: var(--text);
@@ -753,7 +758,7 @@ header::after {
   .home-shortcuts { padding: 0 0 2rem; }
   .shortcut-grid { gap: 12px; }
   .shortcut-card { min-height: 148px; padding: 14px 10px; }
-  .shortcut-icon-wrap { width: 42px; height: 42px; }
+  .shortcut-icon-wrap { width: 48px; height: 48px; }
   .shortcut-icon-wrap svg { width: 22px; height: 22px; }
 }
 
@@ -1130,6 +1135,7 @@ main {
 .header-shortcut.active {
   color: var(--accent);
   background: var(--surface2);
+  box-shadow: inset 0 -3px 0 var(--accent);
 }
 
 .header-shortcut::after {
@@ -1164,6 +1170,7 @@ main {
   display: flex;
   align-items: center;
   gap: 0.4rem;
+  margin-left: 16px;
   flex-shrink: 0;
 }
 
@@ -1771,4 +1778,12 @@ body.page-home .vip-url-btn { color: var(--on-accent); }
 .header-shortcut:focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: -3px;
+}
+
+/* v2.36: 説明文・注記内のリンクは下線でも判別できるようにする */
+.browse-note a,
+.dl-form-desc a,
+.about-card a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }

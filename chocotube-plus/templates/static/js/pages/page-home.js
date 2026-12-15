@@ -161,11 +161,17 @@
     const err = document.getElementById('vipUrlError');
     if (!box || !form || !input) return;
     let isVip = false;
+    let judged = false;
     try {
       const res = await fetch('/api/vip/status', { credentials: 'same-origin', signal: AbortSignal.timeout(5000) });
-      if (res.ok) { const data = await res.json(); isVip = !!data.vip; }
-    } catch (_e) { /* 取れなければ出さない */ }
-    if (!isVip) return;
+      if (res.ok) { const data = await res.json(); isVip = !!data.vip; judged = true; }
+    } catch (_e) { /* 取れなければ出さない（判定不確実時は従来挙動） */ }
+    if (!isVip) {
+      // v2.36: 一般と判定できた場合だけ案内を出す
+      const locked = document.getElementById('vipLockedBox');
+      if (judged && locked) locked.hidden = false;
+      return;
+    }
     box.hidden = false;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
