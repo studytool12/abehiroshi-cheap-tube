@@ -33,7 +33,7 @@ check("ポーリング取得にタイムアウト付きfetchを使う",
 check("401で資格を取り直す", html.includes("refreshCreds") && html.includes("credsRefreshedFor401"));
 check("手動再試行ボタンがある", html.includes('id="retry-btn"') && html.includes("retryBtn.addEventListener"));
 check("失敗理由を表示する", html.includes("lastFetchDetail") && html.includes("ネットワークエラー"));
-check("自動再試行を継続する", /setTimeout\(poll, useRelay \? POLL_MS_RELAY : POLL_MS\)/.test(html));
+check("自動再試行を継続する（失敗時は指数バックオフ）", /setTimeout\(poll, delayMs\)/.test(html) && html.includes("Math.pow(2, pollFailures)"));
 check("投稿も中継経由に対応する",
   /fetchWithTimeout\('\/api\/chat\/relay', \{\s*\n\s*method: 'POST'/.test(html));
 check("bootstrap失敗でも再試行ボタンでやり直せる",

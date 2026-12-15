@@ -10,10 +10,10 @@ def check(name, cond):
     print(("ok  " if cond else "FAIL"), name)
     if not cond: fails.append(name)
 
-check("version sync", json.loads((ROOT/"version.json").read_text())["ver"]==core.APP_VERSION==CURRENT_VERSION=="2.16")
+check("version sync", json.loads((ROOT/"version.json").read_text())["ver"]==core.APP_VERSION==CURRENT_VERSION)
 about=(ROOT/"templates/about.html").read_text()
 check("about changelog", "v2.16" in about and "経路分離" in about)
-check("readme badge", "version-2.16" in (ROOT/"README.md").read_text())
+check("readme badge", f"version-{core.APP_VERSION}" in (ROOT/"README.md").read_text())
 import routers.links_data as ld
 check("links_data 186", len(ld.DISTRIBUTION_LINKS) == 186)
 
@@ -25,7 +25,7 @@ base = list(core.FALLBACK_INSTANCES)
 for cat in ["search", "search_suggestions", "trending", "trending_music",
             "popular", "hashtag", "channel_search"]:
     out = core._instances_for_category(base + [D], cat)
-    check(f"{cat}: search-only last", out[-1] == M and out[:len(base)] == base)
+    check(f"{cat}: search-only last", out[-len(core.SEARCH_ONLY_INSTANCES):] == list(core.SEARCH_ONLY_INSTANCES) and out[:len(base)] == base)
     check(f"{cat}: video-only excluded", D not in out)
 
 # 動画: 動画専用が末尾、検索専用は混ざっていても除外
@@ -40,7 +40,7 @@ for cat in ["comments", "channel", "channel_videos", "playlist", "captions"]:
 
 # 重複しない・順序維持
 out = core._instances_for_category([M] + base + [M], "search")
-check("dedup", out.count(M) == 1 and out[-1] == M)
+check("dedup", out.count(M) == 1 and out[-len(core.SEARCH_ONLY_INSTANCES):] == list(core.SEARCH_ONLY_INSTANCES))
 
 # get_instances / get_video_back_instances が分離を通る
 async def fake_list():

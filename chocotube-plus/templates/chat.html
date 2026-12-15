@@ -557,7 +557,14 @@
     } finally {
       pollRunning = false;
       clearTimeout(pollTimer);
-      pollTimer = setTimeout(poll, useRelay ? POLL_MS_RELAY : POLL_MS);
+      // 失敗が続くときは間隔を倍々に伸ばす（上限2分＋ゆらぎ）。
+      // 障害時に全端末が10秒ごとに叩き続けて復旧を妨げないため。
+      var baseMs = useRelay ? POLL_MS_RELAY : POLL_MS;
+      var delayMs = pollFailures > 0
+        ? Math.min(baseMs * Math.pow(2, pollFailures), 120000)
+          + Math.floor(Math.random() * 2000)
+        : baseMs;
+      pollTimer = setTimeout(poll, delayMs);
     }
   }
 

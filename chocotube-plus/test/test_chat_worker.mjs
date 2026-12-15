@@ -38,7 +38,11 @@ function fakeKv(throwOnGetPrefix = "") {
       map.set(key, String(value));
     },
     async delete(key) { map.delete(key); },
-    async list() { return { keys: [], list_complete: true, cursor: undefined }; },
+    async list({ prefix = "", limit = 1000 } = {}) {
+      const names = [...map.keys()].filter((k) => k.startsWith(prefix)).sort();
+      return { keys: names.slice(0, limit).map((name) => ({ name })),
+               list_complete: names.length <= limit, cursor: undefined };
+    },
   };
 }
 

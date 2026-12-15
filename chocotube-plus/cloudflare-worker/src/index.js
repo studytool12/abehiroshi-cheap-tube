@@ -1633,6 +1633,12 @@ const CHAT_MAX_NAME_LENGTH = 20;
 const CHAT_KEEP_MESSAGES = 200;
 const CHAT_RATE_INTERVAL_SECONDS = 3;
 const CHAT_MESSAGES_KEY = "chat:messages";
+// v2.17: 投稿は配列（chat:messages）とは別に1件1キーでも保存する。
+// 別 isolate の同時投稿で配列が後勝ち上書きされても、個別キーが
+// 残っていれば次の投稿時に自己修復マージで一覧へ戻せる。
+// 一覧取得（ポーリング）では list しない（KV list の無料枠が小さい）。
+const CHAT_MSG_PREFIX = "chat:msg:";
+const CHAT_MSG_TTL_SECONDS = 7 * 24 * 3600;
 // proof2（Render 発行のランダム短寿命トークン "chat2." + 43文字）の
 // introspect 結果キャッシュ。isolate 内メモリのみで、キーは
 // sha256(proof2)、値は { exp（UNIX秒）, generation }。
@@ -1785,6 +1791,59 @@ function withChatWriteLock(fn) {
   return run;
 }
 
+/** 保存済みメッセージ1件を正規化する。壊れていたら null。 */
+function normalizeChatMessage(m) {
+  if (!m || typeof m !== "object"
+      || (typeof m.id !== "string" && typeof m.id !== "number")
+      || typeof m.name !== "string" || typeof m.text !== "string"
+      || !Number.isFinite(m.ts)) return null;
+  return {
+    id: String(m.id),
+    name: m.name,
+    role: m.role === "owner" || m.role === "vip" ? m.role : "free",
+    text: m.text,
+    ts: m.ts,
+  };
+}
+
+function chatMsgKey(message) {
+  const ms = Number(String(message.id).split(":")[0]) || 0;
+  return CHAT_MSG_PREFIX + String(ms).padStart(15, "0") + ":" + message.id;
+}
+
+/**
+ * 個別キーにだけ残っている投稿（配列の競合上書きで消えた分）を拾う。
+ * 投稿時にだけ呼ぶ（ポーリングでは呼ばない）。失敗したら空配列。
+ */
+async function readOrphanChatMessages(env, knownIds) {
+  const orphans = [];
+  try {
+    let cursor;
+    for (let page = 0; page < 3; page++) {
+      const listed = await env.ABE_CONFIG.list({
+        prefix: CHAT_MSG_PREFIX, limit: 1000, cursor,
+      });
+      const keys = (listed.keys || []).map((k) => k.name)
+        .filter((name) => !knownIds.has(name.split(":").slice(3).join(":")));
+      const raws = await Promise.all(keys.map(async (name) => {
+        try { return await env.ABE_CONFIG.get(name); } catch (_e) { return null; }
+      }));
+      for (const raw of raws) {
+        if (!raw) continue;
+        try {
+          const m = normalizeChatMessage(JSON.parse(raw));
+          if (m && !knownIds.has(m.id)) orphans.push(m);
+        } catch (_e) { /* 壊れた個別キーは無視 */ }
+      }
+      if (listed.list_complete || !listed.cursor) break;
+      cursor = listed.cursor;
+    }
+  } catch (_e) {
+    return [];
+  }
+  return orphans;
+}
+
 /** 保存済みメッセージ（古い順の配列）を読む。壊れていたら空配列。 */
 async function readChatMessages(env) {
   try {
@@ -1793,18 +1852,7 @@ async function readChatMessages(env) {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     // 壊れたエントリ（null・型違い）が混ざっても一覧全体を落とさない。
-    return parsed
-      .filter((m) => m && typeof m === "object"
-        && (typeof m.id === "string" || typeof m.id === "number")
-        && typeof m.name === "string" && typeof m.text === "string"
-        && Number.isFinite(m.ts))
-      .map((m) => ({
-        id: String(m.id),
-        name: m.name,
-        role: m.role === "owner" || m.role === "vip" ? m.role : "free",
-        text: m.text,
-        ts: m.ts,
-      }));
+    return parsed.map(normalizeChatMessage).filter(Boolean);
   } catch (_e) {
     return [];
   }
@@ -1904,8 +1952,21 @@ async function handleChatPost(request, env) {
     text,
     ts: nowMs,
   };
-  messages.push(message);
-  const kept = messages.slice(-CHAT_KEEP_MESSAGES);
+  // まず1件1キーで保存する（競合で消えない保存）。次に、過去に
+  // 配列競合で消えた投稿が個別キーに残っていれば拾ってマージする。
+  let msgKeySaved = false;
+  try {
+    await env.ABE_CONFIG.put(chatMsgKey(message), JSON.stringify(message), {
+      expirationTtl: CHAT_MSG_TTL_SECONDS,
+    });
+    msgKeySaved = true;
+  } catch (_e) { /* 配列保存で代替する */ }
+  const knownIds = new Set(messages.map((m) => m.id));
+  knownIds.add(message.id);
+  const orphans = await readOrphanChatMessages(env, knownIds);
+  const kept = [...messages, ...orphans, message]
+    .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))
+    .slice(-CHAT_KEEP_MESSAGES);
   try {
     await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(kept));
     // 別 isolate の同時投稿に上書きされていたら、マージして書き直す。
@@ -1913,17 +1974,20 @@ async function handleChatPost(request, env) {
     // （書き込み枠の節約）：知らないメッセージが混ざっているときだけ
     // 競合とみなす。
     const after = await readChatMessages(env);
-    const knownIds = new Set(kept.map((m) => m.id));
+    const keptIds = new Set(kept.map((m) => m.id));
     if (!after.some((m) => m.id === message.id)
-        && after.some((m) => !knownIds.has(m.id))) {
-      const merged = [...after, message]
+        && after.some((m) => !keptIds.has(m.id))) {
+      const merged = [...after, ...kept.filter((m) => !after.some((a) => a.id === m.id))]
         .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))
         .slice(-CHAT_KEEP_MESSAGES);
       await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(merged));
     }
   } catch (_e) {
-    // 保存に失敗したら、CORS つきの JSON で 500 を返す（素の 500 にしない）。
-    return chatJsonResponse({ ok: false, error: "store_failed" }, 500);
+    // 個別キーが保存できていれば、次の投稿時の自己修復で一覧へ戻る。
+    // ここで 500 を返すと再送で二重投稿になるため成功として返す。
+    if (!msgKeySaved) {
+      return chatJsonResponse({ ok: false, error: "store_failed" }, 500);
+    }
   }
   return chatJsonResponse({ ok: true, message });
   });

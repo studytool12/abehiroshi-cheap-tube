@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
 DISPLAY_NAME = "abehiroshi-cheap"
-APP_VERSION = "2.16"
+APP_VERSION = "2.17"
 
 # v1.40 帯域監視：このプロセス起動から Render 経由で送った量。
 # Render の無料枠は月 5GB。サーバーを再起動すると 0 から数え直す
@@ -68,13 +68,17 @@ FALLBACK_INSTANCES = [
     "https://yt.chocolatemoo53.com",
     "https://invidious.ducks.party",
 ]
-# v2.16 検索／動画の経路分離。片方だけ通るインスタンスを、通る経路
+# v2.17 検索／動画の経路分離。片方だけ通るインスタンスを、通る経路
 # にだけ末尾の予備として足し、通らない経路からは（公式レジストリ
 # 経由で混ざっていても）外す。従来は混ぜると動画情報／検索の試行
 # 予算を失敗待ちで食うため、どちらも使えなかった。
 # 2026-12-15 実測: materialio は検索200（2.4秒）・動画500。
 # darkness.services は動画200（1.6秒）・検索は無応答（20秒超）。
-SEARCH_ONLY_INSTANCES = ["https://invidious.materialio.us"]
+# y.com.sb は 12/15 09:00 見回りで検索・trending・popular・suggestions
+# すべて200（動画は500 Companion起動中）のため検索専用に追加。
+# 01:00 回では接続切断だったので不安定な可能性あり（末尾予備のみ）。
+SEARCH_ONLY_INSTANCES = ["https://invidious.materialio.us",
+                         "https://y.com.sb"]
 VIDEO_ONLY_INSTANCES = ["https://invidious.darkness.services"]
 _DISCOVERY_CATEGORIES = {"search", "search_suggestions", "popular",
                          "hashtag", "channel_search"}

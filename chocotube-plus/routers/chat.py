@@ -75,6 +75,13 @@ _RELAY_BODY_LIMIT = 16384
 _PROOF2_TTL_SECONDS = 3600
 _PROOF2_MAX_TOKENS = 10000
 _PROOF2_TOKENS: dict[str, tuple[float, int]] = {}
+# 中継（relay）専用の proof2 再利用キャッシュ。中継はポーリングの
+# たびに呼ばれるため、毎回発行すると introspect 照会が増殖する。
+# キーは Cookie の sha256（生 Cookie は保持しない）、値は
+# (proof2, 有効期限, 世代)。proof2 はクライアントへ返さず中継内
+# だけで使う。bootstrap は従来通り毎回新規発行する。
+_RELAY_PROOF2_CACHE: dict[str, tuple[str, float, int]] = {}
+_RELAY_PROOF2_REUSE_MARGIN = 600  # 期限の10分前まで再利用
 # introspect の入力は {"proof_hash": "<64桁16進>"} だけなので小さい上限でよい。
 _INTROSPECT_BODY_LIMIT = 1024
 _PROOF_HASH_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -116,7 +123,28 @@ def _introspect_rate_limited(ip: str, now: float | None = None) -> bool:
     return count > _INTROSPECT_RATE_MAX
 
 
-async def _chat_creds(request: Request) -> tuple[str, str, str, str]:
+def _relay_proof2(cookie_value: str, generation: int,
+                  now: float | None = None) -> str:
+    """中継用 proof2 を再利用する（同じ Cookie・世代なら期限前まで）。"""
+    now = time.time() if now is None else now
+    key = hashlib.sha256(cookie_value.encode("utf-8")).hexdigest()
+    cached = _RELAY_PROOF2_CACHE.get(key)
+    if cached is not None:
+        proof2, exp, gen = cached
+        if gen == generation and exp - _RELAY_PROOF2_REUSE_MARGIN > now:
+            return proof2
+    for k in [k for k, (_p, exp, _g) in _RELAY_PROOF2_CACHE.items()
+              if exp <= now]:
+        del _RELAY_PROOF2_CACHE[k]
+    while len(_RELAY_PROOF2_CACHE) >= _PROOF2_MAX_TOKENS:
+        _RELAY_PROOF2_CACHE.pop(next(iter(_RELAY_PROOF2_CACHE)), None)
+    proof2 = _issue_proof2(generation, now)
+    _RELAY_PROOF2_CACHE[key] = (proof2, now + _PROOF2_TTL_SECONDS, generation)
+    return proof2
+
+
+async def _chat_creds(request: Request,
+                      reuse_proof2: bool = False) -> tuple[str, str, str, str]:
     """(role, token, proof, proof2) を返す。bootstrap と中継で共通。"""
     role = await _role_of(request) or "free"
     token = ""
@@ -144,7 +172,9 @@ async def _chat_creds(request: Request) -> tuple[str, str, str, str]:
         proof = hashlib.sha256(
             f"chatproof:choco_session_ok:{parsed[0]}".encode("utf-8")
         ).hexdigest()
-        proof2 = _issue_proof2(parsed[0])
+        cookie_value = request.cookies.get(AUTH_COOKIE_NAME, "")
+        proof2 = (_relay_proof2(cookie_value, parsed[0]) if reuse_proof2
+                  else _issue_proof2(parsed[0]))
     return role, token, proof, proof2
 
 
@@ -259,7 +289,7 @@ def _relay_failed() -> JSONResponse:
 @router.get("/api/chat/relay")
 async def chat_relay_list(request: Request):
     """直接通信が届かない環境向けの取得中継（差分だけ運ぶ）。"""
-    _role, token, proof, proof2 = await _chat_creds(request)
+    _role, token, proof, proof2 = await _chat_creds(request, reuse_proof2=True)
     params = {}
     if token:
         params["token"] = token
@@ -314,7 +344,7 @@ async def chat_relay_post(request: Request):
         return JSONResponse(
             {"ok": False, "error": "invalid_request"},
             status_code=400, headers=_NO_STORE)
-    _role, token, proof, proof2 = await _chat_creds(request)
+    _role, token, proof, proof2 = await _chat_creds(request, reuse_proof2=True)
     body = {
         "name": data.get("name") if isinstance(data.get("name"), str) else "",
         "text": data.get("text") if isinstance(data.get("text"), str) else "",
