@@ -1,3 +1,69 @@
+/* v2.35 ライブラリ整理: マイプレイリスト並び替え＋視聴履歴の日付グループ。
+   純粋関数はテストから読めるよう IIFE の外に置く。端末内処理のみ。 */
+
+/* 並び替えモードを正規化する（既定は現行順序のまま） */
+function abeLibNormalizePlSort(mode) {
+  return ['updated', 'name', 'count'].includes(mode) ? mode : 'updated';
+}
+
+/* プレイリストを並び替えた新しい配列を返す（元の配列は変えない）。
+   updated（既定）は現行の保存順そのまま。name / count は同順位で
+   元の順序を保つ安定ソート。 */
+function abeLibSortPlaylists(pls, mode) {
+  const list = Array.isArray(pls) ? pls.slice() : [];
+  const m = abeLibNormalizePlSort(mode);
+  if (m === 'updated') return list;
+  const decorated = list.map((pl, i) => ({ pl, i }));
+  if (m === 'name') {
+    decorated.sort((a, b) => {
+      const cmp = String((a.pl && a.pl.name) || '')
+        .localeCompare(String((b.pl && b.pl.name) || ''), 'ja');
+      return cmp !== 0 ? cmp : a.i - b.i;
+    });
+  } else {
+    const count = pl => (pl && Array.isArray(pl.videos) ? pl.videos.length : 0);
+    decorated.sort((a, b) => (count(b.pl) - count(a.pl)) || (a.i - b.i));
+  }
+  return decorated.map(d => d.pl);
+}
+
+/* 視聴履歴の日付グループ判定。今日 / 昨日 / 今週（直近7日）/ それ以前。
+   日時が無い・不正なものは「それ以前」に寄せる。未来の日時は今日扱い。 */
+function abeLibHistoryGroup(ts, nowMs) {
+  const t = Number(ts);
+  const now = Number(nowMs);
+  if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(now)) return 'older';
+  const dayStart = daysAgo => {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - daysAgo);
+    return d.getTime();
+  };
+  if (t >= dayStart(0)) return 'today';
+  if (t >= dayStart(1)) return 'yesterday';
+  if (t >= dayStart(6)) return 'week';
+  return 'older';
+}
+
+const ABE_LIB_HISTORY_GROUPS = [
+  ['today', '今日'],
+  ['yesterday', '昨日'],
+  ['week', '今週'],
+  ['older', 'それ以前'],
+];
+
+/* 履歴項目を日付グループに分ける。グループ内の順序は元のまま、
+   空のグループは返さない。 */
+function abeLibGroupHistory(items, nowMs) {
+  const buckets = { today: [], yesterday: [], week: [], older: [] };
+  for (const v of (Array.isArray(items) ? items : [])) {
+    buckets[abeLibHistoryGroup(v && v.watchedAt, nowMs)].push(v);
+  }
+  return ABE_LIB_HISTORY_GROUPS
+    .filter(([key]) => buckets[key].length)
+    .map(([key, label]) => ({ key, label, items: buckets[key] }));
+}
+
 ;(() => {
   if (!document.body.classList.contains('page-library')) return;
 document.addEventListener('DOMContentLoaded', () => {
@@ -16,6 +82,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('abe:watchlater-changed', () => renderWatchLater());
   initImportExport();
   initNewPlaylistModal();
+  initPlaylistSort();
 });
 
 /* ===== SEARCH & FILTER (v1.44) ===== */
@@ -59,9 +126,20 @@ function applyLibSearch() {
     if (!cards.length) return; // 元々空の場合は render 側の空表示のまま
     let visible = 0;
     cards.forEach(card => {
+      if (card.dataset && card.dataset.libGroupHead) return; // 見出しは後で判定
       const match = !q || (card.textContent || '').toLowerCase().includes(q);
       card.style.display = match ? '' : 'none';
       if (match) visible++;
+    });
+    // 日付グループ見出しは、配下に表示中のカードがあるときだけ出す
+    cards.forEach((card, idx) => {
+      if (!(card.dataset && card.dataset.libGroupHead)) return;
+      let anyVisible = false;
+      for (let j = idx + 1; j < cards.length; j++) {
+        if (cards[j].dataset && cards[j].dataset.libGroupHead) break;
+        if (cards[j].style.display !== 'none') { anyVisible = true; break; }
+      }
+      card.style.display = anyVisible ? '' : 'none';
     });
     if (visible === 0) {
       if (q) setLibEmptyNoMatch(emptyEl);
@@ -208,7 +286,14 @@ function renderHistory() {
   grid.innerHTML = '';
 
   const missingIcons = [];
-  hist.forEach(v => {
+  // v2.35 日付グループ見出し（今日／昨日／今週／それ以前）
+  for (const group of abeLibGroupHistory(hist, Date.now())) {
+    const head = document.createElement('div');
+    head.className = 'lib-hist-group-head';
+    head.dataset.libGroupHead = '1';
+    head.textContent = group.label + '（' + group.items.length + '件）';
+    grid.appendChild(head);
+    group.items.forEach(v => {
     const card = createVideoCard(v);
     if (card) {
       const dateEl = document.createElement('div');
@@ -230,7 +315,8 @@ function renderHistory() {
         missingIcons.push({ card, authorId: v.authorId });
       }
     }
-  });
+    });
+  }
   if (missingIcons.length > 0) fillMissingIcons(missingIcons);
 
   clearBtn.onclick = () => {
@@ -302,8 +388,26 @@ function renderShortsHistory() {
 /* ===== PLAYLISTS ===== */
 let currentPlId = null;
 
+/* v2.35 並び替え選択（端末に記憶。既定は現行順序） */
+const LIB_PL_SORT_KEY = 'abe_lib_pl_sort';
+function currentPlSort() {
+  try { return abeLibNormalizePlSort(localStorage.getItem(LIB_PL_SORT_KEY)); }
+  catch (_) { return 'updated'; }
+}
+function initPlaylistSort() {
+  const sel = document.getElementById('plSortSelect');
+  if (!sel) return;
+  sel.value = currentPlSort();
+  sel.addEventListener('change', () => {
+    try { localStorage.setItem(LIB_PL_SORT_KEY, abeLibNormalizePlSort(sel.value)); } catch (_) {}
+    renderPlaylistList();
+  });
+}
+
 function renderPlaylistList() {
-  const pls = getPlaylists();
+  const pls = abeLibSortPlaylists(getPlaylists(), currentPlSort());
+  const sortSel = document.getElementById('plSortSelect');
+  if (sortSel) sortSel.value = currentPlSort();
   const grid = document.getElementById('plGrid');
   const empty = document.getElementById('plEmpty');
   const count = document.getElementById('plCount');
@@ -323,7 +427,8 @@ function renderPlaylistList() {
   grid.innerHTML = '';
 
   pls.forEach(pl => {
-    const thumb = pl.videos.length > 0 ? getThumbnailUrl(pl.videos[0].videoId) : null;
+    const videos = Array.isArray(pl.videos) ? pl.videos : [];
+    const thumb = videos.length > 0 ? getThumbnailUrl(videos[0].videoId) : null;
     const card = document.createElement('div');
     card.className = 'lib-pl-card';
     card.innerHTML = `
@@ -332,7 +437,7 @@ function renderPlaylistList() {
           ? `<img src="${thumb}" alt="" loading="lazy" onload="this.classList.add('loaded')" />`
           : `<div class="lib-pl-card-thumb-empty"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" width="32" height="32"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></div>`
         }
-        <div class="lib-pl-card-count">${pl.videos.length}本</div>
+        <div class="lib-pl-card-count">${videos.length}本</div>
       </div>
       <div class="lib-pl-card-info">
         <div class="lib-pl-card-name">${escapeHtml(pl.name)}</div>

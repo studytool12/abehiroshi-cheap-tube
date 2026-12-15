@@ -262,11 +262,41 @@ body.page-library .lib-hist-resume {
   padding: 0 0.4rem 0.5rem;
 }
 
+/* v2.35 視聴履歴の日付グループ見出し */
+body.page-library .lib-hist-group-head {
+  grid-column: 1 / -1;
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--text);
+  margin: 0.6rem 0 -0.2rem;
+}
+
 /* ===== PLAYLIST GRID ===== */
 body.page-library .lib-pl-toolbar {
   display: flex;
   justify-content: flex-start;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
   margin-bottom: 1.2rem;
+}
+
+/* v2.35 プレイリスト並び替え選択 */
+body.page-library .lib-pl-sort-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+body.page-library .lib-pl-sort-select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 0.35rem 0.5rem;
+  font-size: 0.82rem;
+  cursor: pointer;
 }
 
 body.page-library .lib-pl-grid {

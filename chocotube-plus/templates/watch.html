@@ -208,6 +208,26 @@
     background: none; border: none; color: var(--accent-bright, #2dd4bf);
     font-weight: 700; cursor: pointer; padding: 0; font-size: 0.85rem;
   }
+  /* v2.35 再生統計オーバーレイ（左上・半透明。コピー以外は操作を通す） */
+  body.page-watch .stats-overlay {
+    position: absolute; left: 12px; top: 12px; z-index: 7;
+    background: rgba(0,0,0,0.62); color: #fff; font-size: 0.78rem;
+    line-height: 1.55; padding: 0.5rem 0.65rem; border-radius: 8px;
+    pointer-events: none; max-width: min(78%, 340px);
+  }
+  body.page-watch .stats-overlay[hidden] { display: none; }
+  body.page-watch .stats-overlay-text {
+    margin: 0; font: inherit; white-space: pre-wrap; word-break: break-all;
+  }
+  body.page-watch .stats-overlay-actions {
+    display: flex; align-items: center; gap: 0.5rem; margin-top: 0.35rem;
+  }
+  body.page-watch .stats-overlay-copy {
+    pointer-events: auto; background: rgba(255,255,255,0.14); color: #fff;
+    border: 1px solid rgba(255,255,255,0.35); border-radius: 6px;
+    font-size: 0.75rem; font-weight: 700; cursor: pointer; padding: 0.15rem 0.6rem;
+  }
+  body.page-watch .stats-overlay-msg { font-size: 0.72rem; opacity: 0.85; }
   body.page-watch .sb-cat-grid {
     display: grid; grid-template-columns: 1fr 1fr; gap: 0.35rem 0.8rem; margin-top: 0.45rem;
   }
@@ -257,6 +277,15 @@
           <div class="sb-notice" id="sbNotice" hidden>
             <span class="sb-notice-text"></span>
             <button type="button" class="sb-notice-undo">元に戻す</button>
+          </div>
+
+          <!-- v2.35 再生統計オーバーレイ（既定OFF・再生設定で切替） -->
+          <div class="stats-overlay" id="statsOverlay" hidden>
+            <pre class="stats-overlay-text" id="statsOverlayText"></pre>
+            <div class="stats-overlay-actions">
+              <button type="button" class="stats-overlay-copy" id="statsOverlayCopy">コピー</button>
+              <span class="stats-overlay-msg" id="statsOverlayMsg"></span>
+            </div>
           </div>
 
           <!-- Center play overlay -->
@@ -1019,6 +1048,16 @@
             </button>
           </div>
           <p class="sb-attribution">関連動画・コメント・説明・チャプター・文字起こしを隠して、プレイヤーと時刻付きメモだけにします。設定はこの端末に覚えます。</p>
+        </div>
+        <!-- v2.35 再生統計オーバーレイ -->
+        <div class="pbset-section">
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">再生統計を表示</span>
+            <button type="button" role="switch" class="switch-btn" id="statsOverlayToggle" aria-checked="false" data-state="unchecked">
+              <span class="switch-thumb" data-state="unchecked"></span>
+            </button>
+          </div>
+          <p class="sb-attribution">解像度・バッファ先読み・ドロップフレームなどをプレイヤー左上に表示します。端末内だけで測り、通信は増えません。設定はこの端末に覚えます。</p>
         </div>
         <!-- v2.10 ローカル推薦＋ホバー先読み -->
         <div class="pbset-section">
