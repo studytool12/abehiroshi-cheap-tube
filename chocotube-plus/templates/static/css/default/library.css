@@ -1865,6 +1865,87 @@ body.page-subscriptions .subs-feed-date {
   padding: 0 0.4rem 0.4rem;
 }
 
+/* v2.39: 絞り込み・並び替え・未視聴のみ・新着/視聴済みバッジ */
+body.page-subscriptions .subs-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.9rem;
+}
+body.page-subscriptions .subs-filter-input {
+  flex: 1;
+  min-width: 220px;
+  min-height: 44px;
+  padding: 0.55rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9rem;
+}
+body.page-subscriptions .subs-filter-input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+body.page-subscriptions .subs-sort-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+body.page-subscriptions .subs-sort-select {
+  min-height: 44px;
+  padding: 0.45rem 0.7rem;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+body.page-subscriptions .subs-toggle-btn {
+  min-height: 44px;
+  padding: 0.45rem 1.1rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+body.page-subscriptions .subs-toggle-btn.is-on {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  font-weight: 700;
+}
+body.page-subscriptions .subs-filter-empty {
+  color: var(--muted);
+  font-size: 0.88rem;
+  padding: 1rem 0.2rem;
+}
+body.page-subscriptions .subs-fresh-badge {
+  display: inline-block;
+  margin-top: 0.3rem;
+  padding: 0.12rem 0.55rem;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+body.page-subscriptions .subs-watched-badge {
+  display: inline-block;
+  margin: 0 0.4rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+body.page-subscriptions .subs-card--watched { opacity: 0.72; }
+
 /* v2.38: ダウンロード履歴カードをフォームと同じ幅・角丸・面に統一 */
 body.page-dl .dl-history {
   max-width: 920px;

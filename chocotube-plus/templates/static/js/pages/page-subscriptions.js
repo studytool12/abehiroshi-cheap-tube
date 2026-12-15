@@ -1,3 +1,48 @@
+/* ===== v2.39 登録・新着まわり強化パック（純粋関数・端末内処理のみ） =====
+   絞り込み・並び替え・未視聴判定はすべて手元のデータだけで行い、
+   追加の通信はしない。新着件数は取得済みフィードから数える。 */
+function abeSubsNormalize(s) {
+  return String(s == null ? '' : s).normalize('NFKC').trim().toLowerCase();
+}
+function abeSubsFilterChannels(subs, query) {
+  const list = Array.isArray(subs) ? subs.filter(c => c && c.authorId) : [];
+  const q = abeSubsNormalize(query);
+  if (!q) return list.slice();
+  return list.filter(c => abeSubsNormalize(c.author).includes(q));
+}
+function abeSubsCountByChannel(items) {
+  const counts = {};
+  (Array.isArray(items) ? items : []).forEach(v => {
+    if (v && v.authorId) counts[v.authorId] = (counts[v.authorId] || 0) + 1;
+  });
+  return counts;
+}
+function abeSubsSortChannels(subs, mode, counts) {
+  const list = (Array.isArray(subs) ? subs : []).slice();
+  if (mode === 'name') {
+    list.sort((a, b) => abeSubsNormalize(a.author)
+      .localeCompare(abeSubsNormalize(b.author), 'ja'));
+  } else if (mode === 'fresh') {
+    const c = counts || {};
+    list.sort((a, b) => ((c[b.authorId] || 0) - (c[a.authorId] || 0))
+      || abeSubsNormalize(a.author).localeCompare(abeSubsNormalize(b.author), 'ja'));
+  }
+  return list; // 'added'（登録順）と未知の値は元の順序のまま
+}
+function abeSubsFilterFeed(items, opts) {
+  const o = opts || {};
+  const q = abeSubsNormalize(o.query);
+  const watched = (o.watchedIds && typeof o.watchedIds.has === 'function')
+    ? o.watchedIds : new Set();
+  return (Array.isArray(items) ? items : []).filter(v => {
+    if (!v || !v.videoId) return false;
+    if (o.unwatchedOnly && watched.has(v.videoId)) return false;
+    if (!q) return true;
+    return abeSubsNormalize(v.title).includes(q)
+      || abeSubsNormalize(v.author).includes(q);
+  });
+}
+
 ;(() => {
   if (!document.body.classList.contains('page-subscriptions')) return;
 
@@ -20,6 +65,30 @@ const FEED_CHUNK = 5;            // v2.02: 5チャンネルずつ分割取得し
 const FEED_MAX_ITEMS = 120;      // フィード全体の表示上限（サムネ帯域の相殺）
 const FEED_CONCURRENCY = 4;      // 同時取得数（帯域と上流への配慮）
 let _feedGen = 0;                // 逐次描画の世代（更新連打・解除時の競合防止）
+// v2.39: 絞り込み・並び替え・未視聴のみの状態（並び替えと未視聴は端末に記憶）
+let _subsQuery = '';
+let _subsSort = 'added';
+let _unwatchedOnly = false;
+let _feedItems = [];             // 取得済みフィード（絞り込み再描画用）
+let _feedCounts = {};            // チャンネル別新着件数
+try {
+  const s = localStorage.getItem('abe_subs_sort');
+  if (s === 'name' || s === 'fresh' || s === 'added') _subsSort = s;
+  _unwatchedOnly = localStorage.getItem('abe_subs_unwatched') === '1';
+} catch (_e) { /* 記憶できなくても既定で動く */ }
+
+function watchedVideoIds() {
+  const ids = new Set();
+  try {
+    if (typeof getHistory === 'function') {
+      getHistory().forEach(h => { if (h && h.videoId) ids.add(h.videoId); });
+    }
+    if (typeof getShortsHistory === 'function') {
+      getShortsHistory().forEach(h => { if (h && h.videoId) ids.add(h.videoId); });
+    }
+  } catch (_e) { /* 履歴が読めなければ全て未視聴扱い */ }
+  return ids;
+}
 
 // v2.02: 登録数が少ないほど1チャンネルから深く取る
 function feedPerChannel(subCount) {
@@ -33,6 +102,42 @@ document.addEventListener('DOMContentLoaded', () => {
   initHeaderSearch();
   const refreshBtn = document.getElementById('subsRefreshBtn');
   if (refreshBtn) refreshBtn.addEventListener('click', () => renderFeed(true));
+  // v2.39: 絞り込み・並び替え・未視聴のみ
+  const filterInput = document.getElementById('subsFilterInput');
+  if (filterInput) {
+    let timer = null;
+    filterInput.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        _subsQuery = filterInput.value;
+        renderChannelList(getSubscriptions());
+        if (_feedItems.length) renderFeedItems(_feedItems);
+      }, 150);
+    });
+  }
+  const sortSelect = document.getElementById('subsSortSelect');
+  if (sortSelect) {
+    sortSelect.value = _subsSort;
+    sortSelect.addEventListener('change', () => {
+      _subsSort = sortSelect.value;
+      try { localStorage.setItem('abe_subs_sort', _subsSort); } catch (_e) {}
+      renderChannelList(getSubscriptions());
+    });
+  }
+  const unwatchedBtn = document.getElementById('subsUnwatchedToggle');
+  if (unwatchedBtn) {
+    const syncBtn = () => {
+      unwatchedBtn.setAttribute('aria-pressed', _unwatchedOnly ? 'true' : 'false');
+      unwatchedBtn.classList.toggle('is-on', _unwatchedOnly);
+    };
+    syncBtn();
+    unwatchedBtn.addEventListener('click', () => {
+      _unwatchedOnly = !_unwatchedOnly;
+      try { localStorage.setItem('abe_subs_unwatched', _unwatchedOnly ? '1' : '0'); } catch (_e) {}
+      syncBtn();
+      if (_feedItems.length) renderFeedItems(_feedItems);
+    });
+  }
   renderPage();
 });
 
@@ -59,10 +164,17 @@ function renderChannelList(subs) {
   const list = document.getElementById('subsChannelList');
   const count = document.getElementById('subsCount');
   if (!list) return;
-  count.textContent = subs.length ? `${subs.length}件` : '';
+  // v2.39: 絞り込み＋並び替え（元の登録順データは書き換えない）
+  const visible = abeSubsSortChannels(
+    abeSubsFilterChannels(subs, _subsQuery), _subsSort, _feedCounts);
+  count.textContent = !subs.length ? ''
+    : visible.length === subs.length ? `${subs.length}件`
+    : `${visible.length}件（全${subs.length}件）`;
+  const filterEmpty = document.getElementById('subsFilterEmpty');
+  if (filterEmpty) filterEmpty.hidden = !(subs.length && !visible.length);
   list.innerHTML = '';
 
-  subs.forEach(ch => {
+  visible.forEach(ch => {
     const thumb = (ch.authorThumbnails || []).find(t => (t.width || 0) >= 88)
       || (ch.authorThumbnails || [])[0];
     const iconUrl = thumb ? wsrv(thumb.url, 88) : '';
@@ -83,6 +195,8 @@ function renderChannelList(subs) {
         <div class="subs-channel-info">
           <div class="subs-channel-name">${escapeHtml(ch.author || '')}</div>
           ${subsText ? `<div class="subs-channel-meta">${escapeHtml(subsText)}</div>` : ''}
+          ${_feedCounts[ch.authorId]
+            ? `<div class="subs-fresh-badge">新着 ${_feedCounts[ch.authorId]}件</div>` : ''}
         </div>
       </a>
       <button class="subs-unsub-btn" type="button">登録解除</button>
@@ -210,16 +324,49 @@ function renderFeedItems(items) {
   const grid = document.getElementById('subsFeedGrid');
   const empty = document.getElementById('subsFeedEmpty');
   if (!grid || !empty) return;
+  // v2.39: 取得済みを保持し、絞り込み・未視聴のみは再取得なしで再描画する
+  _feedItems = Array.isArray(items) ? items : [];
+  const newCounts = abeSubsCountByChannel(_feedItems);
+  const countsChanged = JSON.stringify(newCounts) !== JSON.stringify(_feedCounts);
+  _feedCounts = newCounts;
+  if (countsChanged) renderChannelList(getSubscriptions());
+
+  const watched = watchedVideoIds();
+  const visible = abeSubsFilterFeed(_feedItems, {
+    query: _subsQuery, unwatchedOnly: _unwatchedOnly, watchedIds: watched,
+  });
+  const feedCount = document.getElementById('subsFeedCount');
+  if (feedCount) {
+    feedCount.textContent = !_feedItems.length ? ''
+      : visible.length === _feedItems.length ? `${_feedItems.length}件`
+      : `${visible.length}件（全${_feedItems.length}件）`;
+  }
   grid.innerHTML = '';
-  if (!items.length) {
+  if (!visible.length) {
     empty.hidden = false;
+    const title = empty.querySelector('p');
+    const hint = empty.querySelector('.subs-empty-hint');
+    if (_feedItems.length) {
+      if (title) title.textContent = '条件に合う新着動画はありません';
+      if (hint) hint.textContent = '絞り込みを消すか、「未視聴のみ」を切ってみてください';
+    } else {
+      if (title) title.textContent = '新着動画はまだありません';
+      if (hint) hint.textContent = '時間をおいて「新着を更新」を押してみてください';
+    }
     return;
   }
   empty.hidden = true;
   const missingIcons = [];
-  items.forEach(v => {
+  visible.forEach(v => {
     const card = createVideoCard(v);
     if (!card) return;
+    if (watched.has(v.videoId)) {
+      const badge = document.createElement('div');
+      badge.className = 'subs-watched-badge';
+      badge.textContent = '視聴済み';
+      card.appendChild(badge);
+      card.classList.add('subs-card--watched');
+    }
     const dateEl = document.createElement('div');
     dateEl.className = 'subs-feed-date';
     dateEl.textContent = v.published ? formatFeedDate(v.published * 1000) : formatPublishedText(v.publishedText || '');

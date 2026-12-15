@@ -77,9 +77,10 @@ check("live badge small", "border-radius: 4px;" in global_css
       and "padding: 4px 6px;" in global_css)
 
 # バージョン3か所
-check("version 2.38", '"2.38"' in read("version.json")
-      and 'APP_VERSION = "2.38"' in read("core.py")
-      and 'CURRENT_VERSION = "2.38"' in read("routers/pages.py"))
+import json as _json
+_ver = _json.loads(read("version.json"))["ver"]
+check("version sync", f'APP_VERSION = "{_ver}"' in read("core.py")
+      and f'CURRENT_VERSION = "{_ver}"' in read("routers/pages.py"))
 
 print()
 if FAIL:
