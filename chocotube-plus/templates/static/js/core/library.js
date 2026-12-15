@@ -173,6 +173,91 @@ function savedSearchFilterLabel(entry) {
   return parts.join(' / ');
 }
 
+/* ===== VIDEO NOTES (v2.29) =====
+   動画ごとの時刻付きメモ。端末内だけに保存しサーバーへ送らない。 */
+const VIDEO_NOTES_KEY = 'abe_video_notes_v1';
+const VIDEO_NOTES_PER_VIDEO_MAX = 200;
+const VIDEO_NOTE_TEXT_MAX = 500;
+
+function normalizeVideoNote(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  const t = Number(entry.t);
+  const text = String(entry.text || '').trim().slice(0, VIDEO_NOTE_TEXT_MAX);
+  if (!Number.isFinite(t) || t < 0 || t > 24 * 3600 || !text) return null;
+  const id = String(entry.id || '').slice(0, 40) ||
+    (Math.floor(t * 1000) + '-' + text.length);
+  return { id, t: Math.floor(t), text, ts: Number(entry.ts) || 0 };
+}
+
+function getAllVideoNotes() {
+  let raw = {};
+  try { raw = JSON.parse(localStorage.getItem(VIDEO_NOTES_KEY) || '{}') || {}; } catch {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [vid, list] of Object.entries(raw)) {
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(vid) || !Array.isArray(list)) continue;
+    const notes = list.map(normalizeVideoNote).filter(Boolean)
+      .sort((a, b) => a.t - b.t || a.ts - b.ts)
+      .slice(0, VIDEO_NOTES_PER_VIDEO_MAX);
+    if (notes.length) out[vid] = notes;
+  }
+  return out;
+}
+
+function saveAllVideoNotes(all) {
+  try { localStorage.setItem(VIDEO_NOTES_KEY, JSON.stringify(all || {})); } catch {}
+}
+
+function getVideoNotes(videoId) {
+  return getAllVideoNotes()[videoId] || [];
+}
+
+function addVideoNote(videoId, t, text) {
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(String(videoId || ''))) return null;
+  const note = normalizeVideoNote({
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    t, text, ts: Date.now(),
+  });
+  if (!note) return null;
+  const all = getAllVideoNotes();
+  const list = all[videoId] || [];
+  if (list.length >= VIDEO_NOTES_PER_VIDEO_MAX) return null;
+  list.push(note);
+  all[videoId] = list.sort((a, b) => a.t - b.t || a.ts - b.ts);
+  saveAllVideoNotes(all);
+  return note;
+}
+
+function removeVideoNote(videoId, noteId) {
+  const all = getAllVideoNotes();
+  if (!all[videoId]) return false;
+  const before = all[videoId].length;
+  all[videoId] = all[videoId].filter(n => n.id !== noteId);
+  if (!all[videoId].length) delete all[videoId];
+  saveAllVideoNotes(all);
+  return all[videoId] === undefined || before !== (all[videoId] || []).length;
+}
+
+/* バックアップ取り込み用: 既存と統合し、追加件数を返す。 */
+function mergeVideoNotes(incoming) {
+  if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) return 0;
+  const all = getAllVideoNotes();
+  let added = 0;
+  for (const [vid, list] of Object.entries(incoming)) {
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(vid) || !Array.isArray(list)) continue;
+    const cur = all[vid] || [];
+    const seen = new Set(cur.map(n => n.id));
+    for (const raw of list) {
+      const note = normalizeVideoNote(raw);
+      if (!note || seen.has(note.id) || cur.length >= VIDEO_NOTES_PER_VIDEO_MAX) continue;
+      cur.push(note); seen.add(note.id); added++;
+    }
+    if (cur.length) all[vid] = cur.sort((a, b) => a.t - b.t || a.ts - b.ts);
+  }
+  if (added) saveAllVideoNotes(all);
+  return added;
+}
+
 /* ===== LIBRARY STATS (v2.28) =====
    端末内の履歴だけから集計する（サーバー送信なし）。 */
 function computeLibraryStats(now) {
@@ -416,6 +501,7 @@ function exportLibrary() {
     settings: getSettings(),
     searchHistory: getSearchHistory(),
     savedSearches: getSavedSearches(),
+    videoNotes: getAllVideoNotes(),
     positions: (positions && typeof positions === 'object' && !Array.isArray(positions)) ? positions : {},
     blocker,
     prefs
@@ -463,6 +549,9 @@ function importLibrary(file) {
           }
           if (Array.isArray(data.savedSearches)) {
             summary.savedSearches = mergeSavedSearches(data.savedSearches);
+          }
+          if (data.videoNotes && typeof data.videoNotes === 'object') {
+            summary.videoNotes = mergeVideoNotes(data.videoNotes);
           }
           if (data.positions && typeof data.positions === 'object' && !Array.isArray(data.positions)) {
             let cur = {};

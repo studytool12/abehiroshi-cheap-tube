@@ -127,6 +127,42 @@
     background: var(--surface, rgba(255,255,255,0.06)); color: inherit;
     border: 1px solid var(--border, rgba(255,255,255,0.18)); border-radius: 8px; padding: 0.25rem 0.4rem;
   }
+  /* v2.29 時刻付きメモ＋集中モード */
+  body.page-watch .notes-section { margin-top: 0.75rem; }
+  body.page-watch .notes-tools { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0.5rem 0; }
+  body.page-watch .notes-tools input[type="text"] {
+    flex: 1 1 180px; min-width: 0; padding: 6px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: inherit; font-size: 0.85rem;
+  }
+  body.page-watch .note-time-label { font-weight: 700; color: var(--accent-bright, #2dd4bf); min-width: 3em; text-align: right; }
+  body.page-watch .notes-list { display: flex; flex-direction: column; gap: 4px; }
+  body.page-watch .note-row {
+    display: flex; gap: 8px; align-items: baseline; padding: 5px 8px;
+    border: 1px solid var(--border); border-radius: 10px;
+  }
+  body.page-watch .note-jump {
+    border: 0; background: transparent; color: var(--accent-bright, #2dd4bf);
+    font-weight: 700; cursor: pointer; padding: 0; white-space: nowrap; font-size: 0.85rem;
+  }
+  body.page-watch .note-text { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 0.9rem; }
+  body.page-watch .note-del {
+    border: 0; background: transparent; color: var(--muted); cursor: pointer;
+    font-size: 1rem; line-height: 1; padding: 2px 4px;
+  }
+  body.page-watch .notes-empty { color: var(--muted); font-size: 0.85rem; margin: 0.3rem 0; }
+  body.page-watch #noteMarkers { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+  body.page-watch .note-marker {
+    position: absolute; top: 50%; width: 7px; height: 7px; border-radius: 50%;
+    transform: translate(-50%, -50%); background: #fbbf24; border: 1px solid rgba(0,0,0,0.45);
+  }
+  /* 集中モード: 関連・コメント・説明・チャプター・文字起こしを隠す（メモは残す） */
+  body.page-watch.focus-mode .related-list,
+  body.page-watch.focus-mode .sidebar-chat-container,
+  body.page-watch.focus-mode .queue-panel,
+  body.page-watch.focus-mode .description-wrap,
+  body.page-watch.focus-mode .chapter-section,
+  body.page-watch.focus-mode .transcript-section,
+  body.page-watch.focus-mode .comments-section { display: none !important; }
   /* v2.03 SponsorBlock（区間マーカー・スキップ通知・カテゴリ設定） */
   body.page-watch #sbMarkers { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
   body.page-watch .sb-marker {
@@ -637,6 +673,20 @@
           </div>
         </div>
 
+        <!-- v2.29 時刻付きメモ（端末内のみ） -->
+        <div class="notes-section" id="notesSection">
+          <h3 class="transcript-title">時刻付きメモ</h3>
+          <div class="notes-tools">
+            <span class="note-time-label" id="noteTimeLabel">0:00</span>
+            <input type="text" id="noteInput" maxlength="500" placeholder="今の時刻にメモ（Enterで追加・キー N）" aria-label="今の時刻にメモ" autocomplete="off" />
+            <button type="button" class="transcript-tool-btn" id="noteAddBtn">追加</button>
+            <button type="button" class="transcript-tool-btn" id="notesCopyBtn">メモをコピー</button>
+            <button type="button" class="transcript-tool-btn" id="notesTxtBtn">.txt</button>
+          </div>
+          <p class="notes-empty" id="notesEmpty">まだメモはありません。気になった場面でメモすると、時刻を押してその場面へ戻れます。メモはこの端末だけに保存されます。</p>
+          <div class="notes-list" id="notesList"></div>
+        </div>
+
         <!-- Comments section -->
         <div class="comments-section" id="commentsSection">
           <div class="comments-header">
@@ -914,6 +964,16 @@
           </div>
           <p class="sb-attribution">A-Bリピートは聞き取り・練習用に、指定した区間だけを繰り返します。動画を変えると自動で解除されます。字幕の大きさはこの端末に覚えます。</p>
         </div>
+        <!-- v2.29 集中モード -->
+        <div class="pbset-section">
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">集中モード（関連・コメントを隠す）</span>
+            <button type="button" role="switch" class="switch-btn" id="focusModeToggle" aria-checked="false" data-state="unchecked">
+              <span class="switch-thumb" data-state="unchecked"></span>
+            </button>
+          </div>
+          <p class="sb-attribution">関連動画・コメント・説明・チャプター・文字起こしを隠して、プレイヤーと時刻付きメモだけにします。設定はこの端末に覚えます。</p>
+        </div>
         <!-- v2.10 ローカル推薦＋ホバー先読み -->
         <div class="pbset-section">
           <div class="pbset-set-row">
@@ -1005,6 +1065,7 @@
           <div class="kb-row"><kbd>&gt;</kbd><span>再生速度を上げる</span></div>
           <div class="kb-row"><kbd>A</kbd><span>A-Bリピートの開始点を設定／解除</span></div>
           <div class="kb-row"><kbd>B</kbd><span>A-Bリピートの終了点を設定／解除</span></div>
+          <div class="kb-row"><kbd>N</kbd><span>時刻付きメモの入力へ移動</span></div>
           <div class="kb-row"><kbd>?</kbd><span>このヘルプを表示</span></div>
         </div>
       </div>
