@@ -701,6 +701,16 @@ function setupSharePanel(btnEl, panelEl, getInfo) {
       showCopyToast('URLをコピーしました');
       panelEl.hidden = true;
     };
+    /* v2.22 現在時刻付きURL（対応していない画面では項目を隠す） */
+    const appTItem = panelEl.querySelector('[data-action="copy-app-t"]');
+    if (appTItem) {
+      appTItem.hidden = !info.appUrlT;
+      appTItem.onclick = () => {
+        copyText(info.appUrlT);
+        showCopyToast('現在の時刻から開くURLをコピーしました');
+        panelEl.hidden = true;
+      };
+    }
     if (nativeItem && navigator.share) {
       nativeItem.onclick = () => {
         navigator.share({ title: info.title || '', url: info.appUrl }).catch(() => {});

@@ -45,6 +45,31 @@
   }
   /* 操作パネル：角を丸めてプレイヤーとそろえる（従来は角0） */
   body.page-watch .player-controls { border-radius: var(--radius-card); }
+  /* v2.22 ミニプレイヤー（スクロールで右下に小さく固定） */
+  body.page-watch .player-wrap.mini-player {
+    position: fixed; right: 14px; bottom: 14px; z-index: 900;
+    width: min(400px, 72vw); border-radius: 12px;
+    box-shadow: 0 14px 40px rgba(0,0,0,0.55);
+  }
+  body.page-watch .mini-player-bar {
+    position: absolute; top: 6px; right: 6px; z-index: 8;
+    display: none; gap: 6px;
+  }
+  body.page-watch .player-wrap.mini-player .mini-player-bar { display: flex; }
+  body.page-watch .mini-player-btn {
+    border: 0; border-radius: 999px; cursor: pointer;
+    background: rgba(0,0,0,0.62); color: #fff; font-size: 12px;
+    padding: 4px 10px; line-height: 1.4;
+  }
+  body.page-watch .mini-player-placeholder { width: 100%; aspect-ratio: 16 / 9; }
+  body.page-watch .pl-mode-row { display: flex; gap: 6px; margin-top: 0.45rem; }
+  body.page-watch .pl-mode-btn {
+    border: 1px solid var(--border); background: transparent; color: inherit;
+    border-radius: 999px; font-size: 12px; padding: 3px 10px; cursor: pointer;
+  }
+  body.page-watch .pl-mode-btn.on {
+    background: var(--accent); border-color: var(--accent); color: var(--on-accent, #fff);
+  }
   /* v2.02 字幕オーバーレイ（siatubeのアイデアを自前実装） */
   body.page-watch .caption-overlay {
     position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%);
@@ -522,6 +547,10 @@
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
                   このURLをコピー
                 </button>
+                <button class="share-panel-item" data-action="copy-app-t">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                  現在の時刻から開くURLをコピー
+                </button>
                 <button class="share-panel-item" data-action="qr">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><path d="M14 14h3v3h-3zM21 14v7h-7"/></svg>
                   QRコードを表示
@@ -769,6 +798,15 @@
             <label class="sb-cat-item"><input type="checkbox" class="sb-cat-check" data-cat="filler"><span class="sb-cat-dot" style="background:#7300ff"></span>本題と無関係</label>
           </div>
           <p class="sb-attribution">区間データ: <a href="https://sponsor.ajay.app" target="_blank" rel="noopener noreferrer">SponsorBlock</a>（CC BY-NC-SA 4.0）。シークバーの色付き部分が対象区間です。</p>
+        </div>
+        <!-- v2.22 ミニプレイヤー -->
+        <div class="pbset-section">
+          <div class="pbset-set-row">
+            <span class="pbset-set-label">スクロールでミニプレイヤー</span>
+            <button type="button" role="switch" class="switch-btn" id="miniPlayerToggle" aria-checked="true" data-state="checked">
+              <span class="switch-thumb" data-state="checked"></span>
+            </button>
+          </div>
         </div>
         <!-- v2.11 低評価数表示 -->
         <div class="pbset-section">

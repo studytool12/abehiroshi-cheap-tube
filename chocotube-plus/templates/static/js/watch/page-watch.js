@@ -60,6 +60,18 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 // ── Utilities (also used by watch-*.js modules) ──
+/* v2.22 URLの t=（秒、または 1m30s / 1h2m3s 形式）で開始位置を指定できる。
+   明示指定なので保存済み再生位置より優先する。不正・0以下は 0。 */
+function parseStartTimeParam(search) {
+  try {
+    const raw = new URLSearchParams(search || '').get('t');
+    if (!raw) return 0;
+    if (/^\d+$/.test(raw)) return parseInt(raw, 10);
+    const m = raw.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    if (!m || (!m[1] && !m[2] && !m[3])) return 0;
+    return (+(m[1] || 0)) * 3600 + (+(m[2] || 0)) * 60 + (+(m[3] || 0));
+  } catch { return 0; }
+}
 function getSavedPosition(videoId) {
   try {
     const raw = localStorage.getItem('chocotube_positions');

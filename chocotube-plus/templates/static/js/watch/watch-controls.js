@@ -1483,8 +1483,10 @@ async function initWatch(videoId) {
     // ── 再生位置の復元と保存 ──
     {
       const _posPlayer = document.getElementById('videoPlayer');
-      const _savedPos = getSavedPosition(videoId);
-      if (getSettings().savePosition && _savedPos > 5) {
+      const _tParam = typeof parseStartTimeParam === 'function'
+        ? parseStartTimeParam(location.search) : 0;
+      const _savedPos = _tParam > 0 ? _tParam : getSavedPosition(videoId);
+      if ((_tParam > 0 || getSettings().savePosition) && _savedPos > 5) {
         _posPlayer.addEventListener('canplay', () => {
           if (_posPlayer.currentTime < 1) _posPlayer.currentTime = _savedPos;
         }, { once: true });

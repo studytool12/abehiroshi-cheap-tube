@@ -472,10 +472,15 @@ function initShareBtn(videoId) {
   btn.dataset.shareInit = '1';
   setupSharePanel(btn, panel, () => {
     const vid = (new URLSearchParams(location.search)).get('v') || videoId;
+    const _p = document.getElementById('videoPlayer');
+    const _t = _p && isFinite(_p.currentTime) ? Math.floor(_p.currentTime) : 0;
+    const _u = new URL(location.href);
+    if (_t > 0) _u.searchParams.set('t', String(_t)); else _u.searchParams.delete('t');
     return {
       videoId: vid,
       ytUrl: `https://www.youtube.com/watch?v=${vid}`,
       appUrl: location.href,
+      appUrlT: _u.toString(),
       title: document.title,
     };
   });

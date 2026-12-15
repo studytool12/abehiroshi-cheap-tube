@@ -1,5 +1,30 @@
 const PLAYLIST_CACHE_TTL = 30 * 60 * 1000;
 
+/* v2.22 シャッフル／リピート。次に再生する位置を決める純粋関数。
+   repeat: 'off' | 'all' | 'one'。戻り値 -1 は「次なし」。
+   リピート1曲は同じ位置、シャッフルは現在以外からランダム、
+   通常は次、末尾ではリピート全曲のときだけ先頭へ戻る。 */
+function plNextIndex(total, active, shuffle, repeat, rand) {
+  if (!total || total < 1) return -1;
+  if (repeat === 'one') return active;
+  if (shuffle && total > 1) {
+    const r = typeof rand === 'function' ? rand : Math.random;
+    let n = Math.floor(r() * (total - 1));
+    if (n >= active) n += 1;
+    return Math.min(n, total - 1);
+  }
+  if (active + 1 < total) return active + 1;
+  return repeat === 'all' ? 0 : -1;
+}
+
+function _plPrefs() {
+  try {
+    const s = typeof getSettings === 'function' ? getSettings() : {};
+    return { shuffle: !!s.playlistShuffle,
+             repeat: ['all', 'one'].includes(s.playlistRepeat) ? s.playlistRepeat : 'off' };
+  } catch { return { shuffle: false, repeat: 'off' }; }
+}
+
 function getPlaylistCache(key) {
   try {
     const raw = sessionStorage.getItem(key);
@@ -54,15 +79,53 @@ async function initPlaylistPanel(playlistId, globalIndex) {
       setTimeout(() => activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 100);
     }
 
-    if (activeIndex + 1 < total) {
-      const nextVideo = videos[activeIndex + 1];
-      const nextUrl = buildHref(nextVideo, activeIndex + 1);
-      document.getElementById('videoPlayer').addEventListener('ended', () => {
-        if (getSettings().autoplayNext) {
-          window.location.href = nextUrl;
-        }
+    /* v2.22 シャッフル／リピート切替ボタン（ヘッダーへ追加、設定に記憶） */
+    const header = panel.querySelector('.pl-panel-header');
+    if (header && !header.querySelector('.pl-mode-row')) {
+      const row = document.createElement('div');
+      row.className = 'pl-mode-row';
+      row.innerHTML = `
+        <button type="button" class="pl-mode-btn" data-pl-mode="shuffle" aria-pressed="false" title="シャッフル再生">シャッフル</button>
+        <button type="button" class="pl-mode-btn" data-pl-mode="repeat" aria-pressed="false" title="リピート（切替: なし→全曲→1曲）">リピート</button>`;
+      header.appendChild(row);
+      const syncBtns = () => {
+        const p = _plPrefs();
+        const sh = row.querySelector('[data-pl-mode="shuffle"]');
+        const rp = row.querySelector('[data-pl-mode="repeat"]');
+        sh.classList.toggle('on', p.shuffle);
+        sh.setAttribute('aria-pressed', String(p.shuffle));
+        rp.classList.toggle('on', p.repeat !== 'off');
+        rp.setAttribute('aria-pressed', String(p.repeat !== 'off'));
+        rp.textContent = p.repeat === 'one' ? 'リピート（1曲）'
+          : p.repeat === 'all' ? 'リピート（全曲）' : 'リピート';
+      };
+      row.querySelector('[data-pl-mode="shuffle"]').addEventListener('click', () => {
+        const s = getSettings();
+        saveSettings({ ...s, playlistShuffle: !s.playlistShuffle });
+        syncBtns();
       });
+      row.querySelector('[data-pl-mode="repeat"]').addEventListener('click', () => {
+        const s = getSettings();
+        const cur = ['all', 'one'].includes(s.playlistRepeat) ? s.playlistRepeat : 'off';
+        saveSettings({ ...s, playlistRepeat: cur === 'off' ? 'all' : cur === 'all' ? 'one' : 'off' });
+        syncBtns();
+      });
+      syncBtns();
     }
+
+    document.getElementById('videoPlayer').addEventListener('ended', () => {
+      if (!getSettings().autoplayNext) return;
+      const p = _plPrefs();
+      const n = plNextIndex(total, activeIndex, p.shuffle, p.repeat);
+      if (n < 0) return;
+      if (n === activeIndex) {
+        const player = document.getElementById('videoPlayer');
+        player.currentTime = 0;
+        player.play().catch(() => {});
+        return;
+      }
+      window.location.href = buildHref(videos[n], n);
+    });
   }
 
   /* ---- ユーザー自作プレイリスト (pl_xxxxx) ---- */

@@ -493,6 +493,8 @@ function getSettings() {
     showDislikes: true,
     /* v2.12 DeArrow（既定ON）／テレビモード（既定OFF） */
     dearrow: true, tvMode: false,
+    /* v2.22 ミニプレイヤー（既定ON）／プレイリストのシャッフル・リピート */
+    miniPlayer: true, playlistShuffle: false, playlistRepeat: 'off',
     searchRegion: 'JP', searchSort: 'relevance', searchDate: '', searchDuration: '',
     searchType: 'all', searchFeatures: '',
     searchIncludeShorts: true, searchSuggestions: true,
