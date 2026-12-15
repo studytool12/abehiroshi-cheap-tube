@@ -610,6 +610,11 @@
               コメント
               <span class="comments-count" id="commentCount"></span>
             </h3>
+            <div class="comments-search-wrap">
+              <input type="search" id="commentSearchInput" class="comment-search-input"
+                     placeholder="コメント内を検索" aria-label="コメント内を検索" autocomplete="off" />
+              <span class="comment-search-count" id="commentSearchCount"></span>
+            </div>
             <div class="comments-sort">
               <button class="sort-btn active" data-sort="top">話題順</button>
               <button class="sort-btn" data-sort="new">新しい順</button>
@@ -649,6 +654,7 @@
           </button>
         </div>
 
+        <div id="queuePanel" class="queue-panel" hidden></div>
         <div id="relatedList" class="related-list">
           <!-- skeletons injected by JS -->
         </div>

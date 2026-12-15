@@ -253,9 +253,43 @@ function createCommentSkeleton() {
   return div;
 }
 
+/* v2.25 コメント内検索: 空白区切りの全語を含むものだけ残す（大文字小文字無視） */
+function commentMatchesQuery(searchText, query) {
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) return true;
+  const text = String(searchText || '').toLowerCase();
+  return q.split(/\s+/).every(w => text.includes(w));
+}
+
+function applyCommentFilter() {
+  const input = document.getElementById('commentSearchInput');
+  const countEl = document.getElementById('commentSearchCount');
+  const list = document.getElementById('commentsList');
+  if (!input || !list) return;
+  const q = input.value;
+  let shown = 0, total = 0;
+  list.querySelectorAll('.comment-item').forEach(el => {
+    total++;
+    const hit = commentMatchesQuery(el.dataset.searchText || '', q);
+    el.style.display = hit ? '' : 'none';
+    if (hit) shown++;
+  });
+  let empty = list.querySelector('.comment-search-empty');
+  if (q.trim() && total > 0 && shown === 0) {
+    if (!empty) {
+      empty = document.createElement('p');
+      empty.className = 'comment-search-empty';
+      empty.textContent = '読み込み済みのコメントに一致するものはありません。「もっと読む」で増やしてから再検索できます。';
+      list.appendChild(empty);
+    }
+  } else if (empty) { empty.remove(); }
+  if (countEl) countEl.textContent = q.trim() ? `${shown} / ${total}件` : '';
+}
+
 function createCommentItem(c, videoId) {
   const div = document.createElement('div');
   div.className = 'comment-item';
+  div.dataset.searchText = `${c.author || ''} ${c.content || ''}`.toLowerCase();
 
   const authorHref = c.authorId ? `/channel?id=${encodeURIComponent(c.authorId)}` : null;
   const thumbs = c.authorThumbnails;
@@ -361,9 +395,20 @@ async function loadComments(videoId, sortBy, continuation = null, append = false
   }
 
   commentsLoading = false;
+  applyCommentFilter(); // v2.25: 追加読み込み分にも検索を効かせる
 }
 
 function initComments(videoId) {
+  // v2.25: コメント内検索の入力配線（1回だけ）
+  const _searchInput = document.getElementById('commentSearchInput');
+  if (_searchInput && !_searchInput.dataset.bound) {
+    _searchInput.dataset.bound = '1';
+    let _deb = null;
+    _searchInput.addEventListener('input', () => {
+      clearTimeout(_deb);
+      _deb = setTimeout(applyCommentFilter, 120);
+    });
+  }
   const sortBtns = document.querySelectorAll('.sort-btn');
   try {
     const saved = localStorage.getItem('abeCommentSort');

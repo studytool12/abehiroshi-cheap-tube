@@ -164,7 +164,29 @@ function createRelatedCard(video) {
       ${views ? `<div class="related-views">${views}</div>` : ''}
       ${video._recReason ? `<div class="related-reason">${escapeHtml(video._recReason)}</div>` : ''}
     </div>
+    <div class="related-queue-btns">
+      <button type="button" class="related-queue-btn" data-qnext title="次に再生" aria-label="次に再生">⏭</button>
+      <button type="button" class="related-queue-btn" data-qadd title="キューに追加" aria-label="キューに追加">＋</button>
+    </div>
   `;
+
+  // v2.25: 次に再生 / キューに追加
+  a.querySelectorAll('[data-qnext],[data-qadd]').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof addToPlayQueue !== 'function') return;
+      const n = addToPlayQueue(
+        { videoId: video.videoId, title: video.title || '',
+          author: video.author || '', lengthSeconds: video.lengthSeconds || 0 },
+        { next: btn.hasAttribute('data-qnext') });
+      if (n > 0) {
+        btn.classList.add('added');
+        btn.title = `キューに入れた（${n}件）`;
+        setTimeout(() => btn.classList.remove('added'), 1200);
+      }
+    });
+  });
 
   if (channelHref) {
     const chLink = a.querySelector('.related-ch-channel-link');

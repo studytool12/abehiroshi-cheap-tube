@@ -1552,6 +1552,15 @@ async function initWatch(videoId) {
       _player.addEventListener('ended', () => {
         const _currentSettings = getSettings();
         if (_player.loop) return;
+        // v2.25: 明示的に積んだ再生キューが最優先（自動再生OFFでも進む）
+        if (typeof takeNextFromPlayQueue === 'function') {
+          const _queued = takeNextFromPlayQueue(videoId);
+          if (_queued) {
+            sessionStorage.removeItem('chHomeVideoQueue');
+            window.location.href = `/watch?v=${encodeURIComponent(_queued.videoId)}`;
+            return;
+          }
+        }
         if (!_currentSettings.autoplayNext) return;
         if (_homeVideoQueue && _homeVideoQueueIdx >= 0 && _homeVideoQueueIdx < _homeVideoQueue.length - 1) {
           window.location.href = `/watch?v=${encodeURIComponent(_homeVideoQueue[_homeVideoQueueIdx + 1])}`;

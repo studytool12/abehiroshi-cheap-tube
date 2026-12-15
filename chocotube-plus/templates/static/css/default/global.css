@@ -1738,6 +1738,7 @@ body.page-home .vip-url-btn { color: var(--on-accent); }
 .card-wl-btn.active { opacity: 1; }
 .card-wl-btn.active { background: var(--accent); color: var(--on-accent, #fff); }
 @media (hover: none) { .card-wl-btn { opacity: .85; } }
+.card-queue-btn { right: 44px; }
 .card-progress {
   position: absolute; left: 0; right: 0; bottom: 0; height: 4px;
   background: rgba(255,255,255,.25); z-index: 2;

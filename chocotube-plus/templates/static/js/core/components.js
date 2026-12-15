@@ -34,6 +34,7 @@ function createVideoCard(video, { forceShorts = false } = {}) {
       }
       ${duration ? `<span class="duration-badge">${duration}</span>` : ''}
       ${badges.length ? `<div class="thumb-badges">${badges.join('')}</div>` : ''}
+      ${hasVideoId && !isShort ? '<button type="button" class="card-wl-btn card-queue-btn" aria-label="キューに追加" title="キューに追加"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></button>' : ''}
       ${hasVideoId && !isShort ? '<button type="button" class="card-wl-btn" aria-label="あとで見る" title="あとで見る"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="16" height="16"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg></button>' : ''}
     </div>
     <div class="card-info">
@@ -82,6 +83,25 @@ function createVideoCard(video, { forceShorts = false } = {}) {
       paintWl();
       document.dispatchEvent(new CustomEvent('abe:watchlater-changed',
         { detail: { videoId: video.videoId } }));
+    });
+  }
+  // v2.25: 再生キュー（カードのリストボタン。もう一度押すと外す）
+  const qBtn = el.querySelector('.card-queue-btn');
+  if (qBtn && typeof addToPlayQueue === 'function') {
+    const paintQ = () => {
+      const on = isInPlayQueue(video.videoId);
+      qBtn.classList.toggle('active', on);
+      qBtn.title = on ? 'キューから外す' : 'キューに追加';
+      qBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    };
+    paintQ();
+    qBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isInPlayQueue(video.videoId)) removeFromPlayQueue(video.videoId);
+      else addToPlayQueue({ videoId: video.videoId, title: video.title || '',
+        author: video.author || '', lengthSeconds: video.lengthSeconds || 0 });
+      paintQ();
     });
   }
   if (hasVideoId && !isShort && typeof getSavedPosition === 'function'

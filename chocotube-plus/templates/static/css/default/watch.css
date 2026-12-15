@@ -3639,3 +3639,65 @@ body.page-watch .watch-wl-btn:hover { color: var(--accent-bright, var(--accent))
 body.page-watch .watch-wl-btn.active {
   color: var(--on-accent, #fff); background: var(--accent); border-color: var(--accent);
 }
+
+/* v2.25 再生キュー＋コメント内検索 */
+body.page-watch .queue-panel {
+  border: 1px solid var(--border); border-radius: 12px;
+  padding: 0.6rem 0.7rem; margin-bottom: 0.8rem;
+  background: rgba(var(--accent-rgb), 0.06);
+}
+body.page-watch .queue-panel-head {
+  display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.4rem;
+}
+body.page-watch .queue-panel-title { font-weight: 700; font-size: 0.9rem; }
+body.page-watch .queue-clear-btn {
+  background: none; border: 1px solid var(--border); border-radius: 999px;
+  color: var(--muted); font-size: 0.75rem; padding: 0.15rem 0.6rem; cursor: pointer;
+}
+body.page-watch .queue-clear-btn:hover { color: var(--text); border-color: var(--accent); }
+body.page-watch .queue-item {
+  display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0;
+  border-top: 1px solid var(--border);
+}
+body.page-watch .queue-pos { color: var(--muted); font-size: 0.8rem; min-width: 1.2em; text-align: right; }
+body.page-watch .queue-item-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column;
+  text-decoration: none; color: inherit;
+}
+body.page-watch .queue-item-title {
+  font-size: 0.85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+body.page-watch .queue-item-main:hover .queue-item-title { color: var(--accent-bright, var(--accent)); }
+body.page-watch .queue-item-meta { font-size: 0.72rem; color: var(--muted); }
+body.page-watch .queue-remove-btn {
+  background: none; border: none; color: var(--muted);
+  font-size: 1rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.35rem;
+}
+body.page-watch .queue-remove-btn:hover { color: var(--text); }
+body.page-watch .related-queue-btns {
+  display: flex; flex-direction: column; gap: 0.25rem; align-self: center;
+}
+body.page-watch .related-queue-btn {
+  width: 28px; height: 28px; border-radius: 50%;
+  border: 1px solid var(--border); background: transparent; color: var(--muted);
+  font-size: 0.8rem; line-height: 1; cursor: pointer; opacity: 0;
+  transition: opacity .15s ease, color .15s ease, background .15s ease;
+}
+body.page-watch .related-card:hover .related-queue-btn,
+body.page-watch .related-card:focus-within .related-queue-btn { opacity: 1; }
+@media (hover: none) { body.page-watch .related-queue-btn { opacity: .8; } }
+body.page-watch .related-queue-btn:hover { color: var(--text); border-color: var(--accent); }
+body.page-watch .related-queue-btn.added {
+  opacity: 1; background: var(--accent); color: var(--on-accent, #fff); border-color: var(--accent);
+}
+body.page-watch .comments-search-wrap {
+  display: flex; align-items: center; gap: 0.4rem; flex: 1; max-width: 320px;
+}
+body.page-watch .comment-search-input {
+  flex: 1; min-width: 0; padding: 0.35rem 0.7rem; border-radius: 999px;
+  border: 1px solid var(--border); background: transparent; color: inherit;
+  font-size: 0.85rem; outline: none;
+}
+body.page-watch .comment-search-input:focus { border-color: var(--accent); }
+body.page-watch .comment-search-count { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
+body.page-watch .comment-search-empty { color: var(--muted); font-size: 0.85rem; padding: 0.5rem 0; }
