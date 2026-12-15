@@ -3674,6 +3674,13 @@ body.page-watch .queue-remove-btn {
   font-size: 1rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.35rem;
 }
 body.page-watch .queue-remove-btn:hover { color: var(--text); }
+body.page-watch .queue-panel-actions { display: flex; gap: 0.35rem; flex-wrap: wrap; justify-content: flex-end; }
+body.page-watch .queue-move-btn {
+  background: none; border: none; color: var(--muted);
+  font-size: 0.85rem; line-height: 1; cursor: pointer; padding: 0.2rem 0.15rem;
+}
+body.page-watch .queue-move-btn:hover:not(:disabled) { color: var(--text); }
+body.page-watch .queue-move-btn:disabled { opacity: 0.3; cursor: default; }
 body.page-watch .related-queue-btns {
   display: flex; flex-direction: column; gap: 0.25rem; align-self: center;
 }

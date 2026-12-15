@@ -12,6 +12,7 @@ document.addEventListener('DOMContentLoaded', () => {
   renderWatchLater();
   renderResumeShelf();
   renderStatsPanel();
+  renderNotesPanel();
   document.addEventListener('abe:watchlater-changed', () => renderWatchLater());
   initImportExport();
   initNewPlaylistModal();
@@ -922,5 +923,54 @@ function renderStatsPanel() {
       hist.appendChild(clear);
     }
   }
+}
+/* v2.30: 時刻付きメモ横断検索。タイトルは履歴・お気に入り・あとで見るから引く。 */
+function renderNotesPanel() {
+  const input = document.getElementById('notesSearchInput');
+  const listEl = document.getElementById('notesList');
+  const countEl = document.getElementById('notesCount');
+  if (!input || !listEl || typeof searchAllVideoNotes !== 'function') return;
+  const titles = {};
+  for (const src of [getHistory, getFavorites, getWatchLater]) {
+    try {
+      for (const v of src()) {
+        if (v && v.videoId && v.title && !titles[v.videoId]) titles[v.videoId] = v.title;
+      }
+    } catch {}
+  }
+  const fmt = (sec) => {
+    sec = Math.max(0, Math.floor(sec || 0));
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    const mm = h ? String(m).padStart(2, '0') : String(m);
+    return (h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0');
+  };
+  const render = () => {
+    const total = countAllVideoNotes();
+    const rows = searchAllVideoNotes(input.value);
+    countEl.textContent = total
+      ? 'メモ全' + total + '件' + (input.value.trim() ? '中 ' + rows.length + '件が一致' : '（新しい順）')
+      : 'まだメモがありません。動画ページで時刻にメモを付けられます';
+    listEl.textContent = '';
+    for (const n of rows) {
+      const row = document.createElement('div'); row.className = 'notes-row';
+      const time = document.createElement('a');
+      time.className = 'notes-time';
+      time.href = '/watch?v=' + encodeURIComponent(n.videoId) + '&t=' + n.t;
+      time.textContent = fmt(n.t);
+      const main = document.createElement('div'); main.className = 'notes-main';
+      const text = document.createElement('div'); text.className = 'notes-text';
+      text.textContent = n.text;
+      const vid = document.createElement('div'); vid.className = 'notes-video';
+      const va = document.createElement('a');
+      va.href = '/watch?v=' + encodeURIComponent(n.videoId);
+      va.textContent = titles[n.videoId] || n.videoId;
+      vid.appendChild(va);
+      main.appendChild(text); main.appendChild(vid);
+      row.appendChild(time); row.appendChild(main);
+      listEl.appendChild(row);
+    }
+  };
+  input.addEventListener('input', render);
+  render();
 }
 })();

@@ -258,6 +258,27 @@ function mergeVideoNotes(incoming) {
   return added;
 }
 
+/* v2.30: 全動画の時刻付きメモを横断検索（空白区切りAND・大小文字無視）。
+   空クエリは新しい順に全件（上限200）。端末内のみ。 */
+function searchAllVideoNotes(query) {
+  const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const out = [];
+  for (const [videoId, list] of Object.entries(getAllVideoNotes())) {
+    for (const n of list) {
+      const hay = n.text.toLowerCase();
+      if (terms.every(t => hay.includes(t))) {
+        out.push({ videoId, id: n.id, t: n.t, text: n.text, ts: n.ts });
+      }
+    }
+  }
+  out.sort((a, b) => (b.ts - a.ts) || (a.t - b.t));
+  return out.slice(0, 200);
+}
+
+function countAllVideoNotes() {
+  return Object.values(getAllVideoNotes()).reduce((s, l) => s + l.length, 0);
+}
+
 /* ===== LIBRARY STATS (v2.28) =====
    端末内の履歴だけから集計する（サーバー送信なし）。 */
 function computeLibraryStats(now) {
