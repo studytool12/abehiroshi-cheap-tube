@@ -594,6 +594,7 @@ function attachCommentExtras(div, c, videoId) {
 function createCommentItem(c, videoId) {
   const div = document.createElement('div');
   div.className = 'comment-item';
+  div.dataset.searchText = `${c.author || ''} ${c.content || ''}`.toLowerCase();
 
   const authorHref = c.authorId ? `/channel?id=${encodeURIComponent(c.authorId)}` : null;
   const thumbs = c.authorThumbnails;
@@ -629,7 +630,9 @@ function createCommentItem(c, videoId) {
         ${c.publishedText ? `<span class="comment-date">${escapeHtml(formatPublishedText(c.publishedText))}</span>` : ''}
         ${c.isPinned ? `<span class="comment-pinned">📌 固定</span>` : ''}
       </div>
-      <div class="comment-text">${escapeHtml(c.content || '')}</div>
+      <div class="comment-text">${typeof abeCommentFormatHtml === 'function'
+        ? abeCommentFormatHtml(c.content || '', { timestamps: false, br: false })
+        : escapeHtml(c.content || '')}</div>
       <div class="comment-footer">${likesHtml}${repliesHtml}</div>
     </div>
   `;

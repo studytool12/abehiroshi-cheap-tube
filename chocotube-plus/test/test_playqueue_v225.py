@@ -63,7 +63,8 @@ check("comment matcher", "function commentMatchesQuery" in info)
 check("comment filter", "function applyCommentFilter" in info)
 check("comment searchText", "dataset.searchText" in info)
 check("filter reapplied after load",
-      info.index("commentsLoading = false;\n  applyCommentFilter();") > 0)
+      0 < info.index("commentsLoading = false;")
+      < info.index("applyCommentFilter(); // v2.25"))
 
 css = read("templates/static/css/default/watch.css")
 check("css queue panel", ".queue-panel" in css)

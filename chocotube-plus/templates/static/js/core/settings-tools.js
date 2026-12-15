@@ -45,7 +45,8 @@ function abeStorageCategory(key) {
   for (const [name, keys] of ABE_STORAGE_CATEGORIES) {
     if (keys.includes(k)) return name;
   }
-  if (/^abe_pref_/.test(k) || k === 'abeCommentSort' || k === 'abe_shorts_speed'
+  if (/^abe_pref_/.test(k) || k === 'abeCommentSort' || k === 'abeCommentLocalSort'
+      || k === 'abeCommentMuteWords' || k === 'abe_shorts_speed'
       || k === 'abe_focus_mode_v1') return '設定・表示';
   return 'その他';
 }

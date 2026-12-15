@@ -40,7 +40,8 @@ check("contact radius unified", "border-radius: 0;" not in contact)
 # 2. チャット: surfaceヘッダー・幅・右寄せ・成人向け警告・保存注記
 check("chat topbar surface", "background: var(--surface);" in chat
       and "linear-gradient(135deg, var(--accent-grad-a), var(--accent-grad-b));\n      border-bottom" not in chat)
-check("chat width 1000", chat.count("max-width: 1000px") == 2)
+# 本文・入力欄に加え、後から追加されたチャット検索も同じ1000px軸に乗る
+check("chat width 1000", chat.count("max-width: 1000px") >= 2)
 check("chat own right", ".msg.own {" in chat and "align-self: flex-end" in chat)
 check("chat adult warn", "hasAdultLink" in chat and "成人向けサイトへのリンク" in chat
       and 'href="/contact"' in chat)

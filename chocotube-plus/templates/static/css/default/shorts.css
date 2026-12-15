@@ -780,3 +780,11 @@ body.page-shorts .sf-speed-value {
 @media (max-width: 600px) {
   body.page-shorts .sf-side { flex-wrap: wrap; overflow-y: visible; }
 }
+
+/* v2.45 コメント内リンク・メンション（ショート） */
+body.page-shorts .comment-ext-link {
+  color: var(--accent-bright); text-decoration: underline; text-underline-offset: 2px;
+  word-break: break-all;
+}
+body.page-shorts .comment-ext-mark { font-size: 0.75em; margin-left: 0.15em; }
+body.page-shorts .comment-mention { color: var(--accent-bright); font-weight: 700; }

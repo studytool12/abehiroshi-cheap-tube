@@ -382,13 +382,144 @@ function renderVideoInfo(meta, videoId) {
 let currentSortBy = 'top';
 let currentContinuation = null;
 let commentsLoading = false;
+/* v2.45: 取得済みコメントの端末内並び替え・ミュートワード */
+let currentLocalSort = 'default';
+let _commentOrigSeq = 0;
+let _commentMuteWords = null; // null=未読込
 
 function formatCommentText(text) {
   if (!text) return '';
+  if (typeof abeCommentFormatHtml === 'function') return abeCommentFormatHtml(text);
   const escaped = escapeHtml(text).replace(/\n/g, '<br>');
   return escaped.replace(/\b(\d{1,2}:\d{2}(?::\d{2})?)\b/g, (_, ts) =>
     `<button class="comment-ts-link" data-ts="${ts}">${ts}</button>`
   );
+}
+
+function _commentSecret() {
+  try { return typeof isSecretMode === 'function' && isSecretMode(); }
+  catch (e) { return false; }
+}
+
+function loadCommentMuteWords() {
+  if (_commentMuteWords !== null) return _commentMuteWords;
+  try {
+    _commentMuteWords = abeCommentMuteNormalize(
+      JSON.parse(localStorage.getItem(ABE_COMMENT_MUTE_KEY) || '[]'));
+  } catch (e) { _commentMuteWords = []; }
+  return _commentMuteWords;
+}
+
+function _saveCommentMuteWords(recorded) {
+  if (!recorded) return; // シークレットモード中は記録しない
+  try {
+    localStorage.setItem(ABE_COMMENT_MUTE_KEY, JSON.stringify(_commentMuteWords));
+  } catch (e) {}
+}
+
+function renderCommentMuteChips() {
+  const wrap = document.getElementById('commentMuteChips');
+  const count = document.getElementById('commentMuteCount');
+  const words = loadCommentMuteWords();
+  if (count) count.textContent = words.length ? `(${words.length})` : '';
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  if (!words.length) {
+    const p = document.createElement('p');
+    p.className = 'comment-mute-empty';
+    p.textContent = 'まだありません。';
+    wrap.appendChild(p);
+    return;
+  }
+  words.forEach(word => {
+    const chip = document.createElement('span');
+    chip.className = 'comment-mute-chip';
+    chip.appendChild(document.createTextNode(word));
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'comment-mute-chip-del';
+    del.textContent = '×';
+    del.setAttribute('aria-label', `ミュートワード「${word}」を削除`);
+    del.addEventListener('click', () => {
+      const r = abeCommentMuteRemove(loadCommentMuteWords(), word, _commentSecret());
+      _commentMuteWords = r.list;
+      _saveCommentMuteWords(r.recorded);
+      document.querySelectorAll('#commentsList .comment-item')
+        .forEach(el => { delete el.dataset.muteShown; });
+      renderCommentMuteChips();
+      applyCommentMute();
+      _commentMuteMsg(_commentSecret()
+        ? '削除しました（シークレットモード中のため記録しません）' : '削除しました');
+    });
+    chip.appendChild(del);
+    wrap.appendChild(chip);
+  });
+}
+
+function _commentMuteMsg(msg) {
+  const el = document.getElementById('commentMuteMsg');
+  if (!el) return;
+  el.textContent = msg || '';
+  clearTimeout(el._clearTimer);
+  if (msg) el._clearTimer = setTimeout(() => { el.textContent = ''; }, 4000);
+}
+
+/* ミュート一致コメントを折りたたむ。「表示する」でその場だけ開ける。
+   検索フィルタ（display）とは独立に効かせる。 */
+function applyCommentMute() {
+  const list = document.getElementById('commentsList');
+  if (!list || typeof abeCommentMuteMatch !== 'function') return;
+  const words = loadCommentMuteWords();
+  list.querySelectorAll('.comment-item').forEach(el => {
+    const hit = words.length
+      ? abeCommentMuteMatch(el.dataset.searchText || '', words) : null;
+    let note = el.querySelector(':scope > .comment-muted-note');
+    if (!hit || el.dataset.muteShown === '1') {
+      el.classList.remove('is-muted');
+      if (note) note.remove();
+      return;
+    }
+    el.classList.add('is-muted');
+    if (!note) {
+      note = document.createElement('div');
+      note.className = 'comment-muted-note';
+      const span = document.createElement('span');
+      span.textContent = 'ミュートワードを含むため非表示';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'comment-muted-show-btn';
+      btn.textContent = '表示する';
+      btn.addEventListener('click', () => {
+        el.dataset.muteShown = '1';
+        applyCommentMute();
+      });
+      note.appendChild(span);
+      note.appendChild(btn);
+      el.appendChild(note);
+    }
+  });
+}
+
+/* 取得済み分だけを端末内で並び替える（再取得しない）。
+   返信（入れ子）は対象外。スケルトン・検索の空表示は末尾に残す。 */
+function applyCommentLocalSort() {
+  const list = document.getElementById('commentsList');
+  if (!list || typeof abeCommentSort !== 'function') return;
+  const items = Array.from(list.querySelectorAll(':scope > .comment-item'));
+  if (items.length < 2) return;
+  const descriptors = items.map(el => ({
+    el,
+    likeCount: Number(el.dataset.likeCount) || 0,
+    replyCount: Number(el.dataset.replyCount) || 0,
+    published: Number(el.dataset.publishedTs) || 0,
+    isPinned: el.dataset.pinned === '1',
+    _orig: Number(el.dataset.origIndex) || 0,
+  }));
+  const ordered = currentLocalSort === 'default'
+    ? descriptors.slice().sort((a, b) => a._orig - b._orig)
+    : abeCommentSort(descriptors, currentLocalSort);
+  const anchor = list.querySelector(':scope > .comment-skeleton, :scope > .comment-search-empty');
+  ordered.forEach(d => list.insertBefore(d.el, anchor));
 }
 
 function tsStringToSeconds(ts) {
@@ -425,6 +556,9 @@ function createCommentSkeleton() {
 
 /* v2.25 コメント内検索: 空白区切りの全語を含むものだけ残す（大文字小文字無視） */
 function commentMatchesQuery(searchText, query) {
+  if (typeof abeTextMatchesQuery === 'function') {
+    return abeTextMatchesQuery(searchText, query);
+  }
   const q = String(query || '').trim().toLowerCase();
   if (!q) return true;
   const text = String(searchText || '').toLowerCase();
@@ -460,6 +594,12 @@ function createCommentItem(c, videoId) {
   const div = document.createElement('div');
   div.className = 'comment-item';
   div.dataset.searchText = `${c.author || ''} ${c.content || ''}`.toLowerCase();
+  div.dataset.likeCount = String(Number(c.likeCount) || 0);
+  div.dataset.replyCount = String(commentReplyInfo(c).count || 0);
+  div.dataset.publishedTs = String(
+    typeof abeCommentPublishedTs === 'function' ? abeCommentPublishedTs(c) : 0);
+  div.dataset.pinned = c.isPinned ? '1' : '';
+  div.dataset.origIndex = String(_commentOrigSeq++);
 
   const authorHref = c.authorId ? `/channel?id=${encodeURIComponent(c.authorId)}` : null;
   const thumbs = c.authorThumbnails;
@@ -524,6 +664,7 @@ async function loadComments(videoId, sortBy, continuation = null, append = false
 
   if (!append) {
     list.innerHTML = '';
+    _commentOrigSeq = 0;
     showCommentSkeletons(6);
   } else {
     showCommentSkeletons(3);
@@ -565,6 +706,8 @@ async function loadComments(videoId, sortBy, continuation = null, append = false
   }
 
   commentsLoading = false;
+  applyCommentLocalSort(); // v2.45: 取得済み分の並び替え（再取得なし）
+  applyCommentMute(); // v2.45: ミュートワードの折りたたみ
   applyCommentFilter(); // v2.25: 追加読み込み分にも検索を効かせる
 }
 
@@ -578,6 +721,52 @@ function initComments(videoId) {
       clearTimeout(_deb);
       _deb = setTimeout(applyCommentFilter, 120);
     });
+  }
+  // v2.45: 取得済みの並び替え（端末記憶）＋ミュートワード配線（1回だけ）
+  const _localSortSel = document.getElementById('commentLocalSortSelect');
+  if (_localSortSel && !_localSortSel.dataset.bound) {
+    _localSortSel.dataset.bound = '1';
+    try {
+      currentLocalSort = abeCommentNormalizeSort(
+        localStorage.getItem(ABE_COMMENT_SORT_KEY));
+    } catch (e) { currentLocalSort = 'default'; }
+    _localSortSel.value = currentLocalSort;
+    _localSortSel.addEventListener('change', () => {
+      currentLocalSort = abeCommentNormalizeSort(_localSortSel.value);
+      try { localStorage.setItem(ABE_COMMENT_SORT_KEY, currentLocalSort); } catch (e) {}
+      applyCommentLocalSort();
+    });
+  }
+  const _muteAddBtn = document.getElementById('commentMuteAddBtn');
+  const _muteInput = document.getElementById('commentMuteInput');
+  if (_muteAddBtn && _muteInput && !_muteAddBtn.dataset.bound) {
+    _muteAddBtn.dataset.bound = '1';
+    const addMuteWord = () => {
+      const r = abeCommentMuteAdd(loadCommentMuteWords(), _muteInput.value, _commentSecret());
+      if (!r.added) {
+        _commentMuteMsg(r.reason === 'duplicate' ? 'すでに登録されています'
+          : r.reason === 'full' ? `上限（${ABE_COMMENT_MUTE_MAX}件）に達しています`
+          : '言葉を入力してください');
+        return;
+      }
+      _commentMuteWords = r.list;
+      _saveCommentMuteWords(r.recorded);
+      _muteInput.value = '';
+      document.querySelectorAll('#commentsList .comment-item')
+        .forEach(el => { delete el.dataset.muteShown; });
+      renderCommentMuteChips();
+      applyCommentMute();
+      _commentMuteMsg(_commentSecret()
+        ? '追加しました（シークレットモード中のため記録しません）' : '追加しました');
+    };
+    _muteAddBtn.addEventListener('click', addMuteWord);
+    _muteInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        addMuteWord();
+      }
+    });
+    renderCommentMuteChips();
   }
   const sortBtns = document.querySelectorAll('.sort-btn');
   try {

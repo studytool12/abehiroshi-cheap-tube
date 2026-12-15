@@ -3713,6 +3713,70 @@ body.page-watch .comment-search-input:focus { border-color: var(--accent); }
 body.page-watch .comment-search-count { font-size: 0.75rem; color: var(--muted); white-space: nowrap; }
 body.page-watch .comment-search-empty { color: var(--muted); font-size: 0.85rem; padding: 0.5rem 0; }
 
+/* v2.45 コメント強化: 取得済み並び替え・ミュートワード・リンク/メンション */
+body.page-watch .comments-tools {
+  display: flex; align-items: flex-start; gap: 0.6rem; flex-wrap: wrap;
+  margin: -0.6rem 0 0.8rem;
+}
+body.page-watch .comments-local-sort-label { font-size: 0.78rem; color: var(--muted); padding-top: 0.45rem; }
+body.page-watch .comments-local-sort {
+  padding: 0.35rem 0.6rem; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font-size: 0.82rem; outline: none;
+}
+body.page-watch .comments-local-sort:focus { border-color: var(--accent); }
+body.page-watch .comment-mute-details { font-size: 0.82rem; }
+body.page-watch .comment-mute-details > summary {
+  cursor: pointer; color: var(--muted); padding: 0.4rem 0.2rem; list-style: none;
+}
+body.page-watch .comment-mute-details > summary::-webkit-details-marker { display: none; }
+body.page-watch .comment-mute-details > summary:hover { color: var(--text); }
+body.page-watch .comment-mute-panel {
+  margin-top: 0.4rem; padding: 0.7rem 0.8rem; border: 1px solid var(--border);
+  border-radius: 12px; background: var(--surface); max-width: 460px;
+}
+body.page-watch .comment-mute-note { color: var(--muted); font-size: 0.78rem; line-height: 1.55; margin-bottom: 0.55rem; }
+body.page-watch .comment-mute-add-row { display: flex; gap: 0.45rem; }
+body.page-watch .comment-mute-input {
+  flex: 1; min-width: 0; padding: 0.4rem 0.7rem; border-radius: 999px;
+  border: 1px solid var(--border); background: transparent; color: inherit;
+  font-size: 0.85rem; outline: none;
+}
+body.page-watch .comment-mute-input:focus { border-color: var(--accent); }
+body.page-watch .comment-mute-add-btn {
+  padding: 0.4rem 1rem; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--accent-bright); font-weight: 700;
+  font-size: 0.82rem; cursor: pointer;
+}
+body.page-watch .comment-mute-add-btn:hover { border-color: var(--accent-bright); }
+body.page-watch .comment-mute-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.55rem; }
+body.page-watch .comment-mute-empty { color: var(--muted); font-size: 0.8rem; }
+body.page-watch .comment-mute-chip {
+  display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.15rem 0.35rem 0.15rem 0.65rem;
+  border: 1px solid var(--border); border-radius: 999px; font-size: 0.8rem; color: var(--text);
+}
+body.page-watch .comment-mute-chip-del {
+  border: none; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 0.95rem; line-height: 1; padding: 0.1rem 0.25rem;
+}
+body.page-watch .comment-mute-chip-del:hover { color: var(--text); }
+body.page-watch .comment-mute-msg { color: var(--muted); font-size: 0.78rem; margin-top: 0.45rem; min-height: 1em; }
+body.page-watch .comment-item.is-muted .comment-avatar-wrap,
+body.page-watch .comment-item.is-muted .comment-body { display: none; }
+body.page-watch .comment-muted-note {
+  display: flex; align-items: center; gap: 0.6rem; color: var(--muted); font-size: 0.82rem;
+}
+body.page-watch .comment-muted-show-btn {
+  border: none; background: none; padding: 0; cursor: pointer; font: inherit;
+  font-size: 0.82rem; font-weight: 700; color: var(--accent-bright);
+  text-decoration: underline; text-underline-offset: 2px;
+}
+body.page-watch .comment-ext-link {
+  color: var(--accent-bright); text-decoration: underline; text-underline-offset: 2px;
+  word-break: break-all;
+}
+body.page-watch .comment-ext-mark { font-size: 0.75em; margin-left: 0.15em; }
+body.page-watch .comment-mention { color: var(--accent-bright); font-weight: 700; }
+
 /* v2.33 シーク目安・細かい速度・画面保存メッセージ */
 body.page-watch .vctrls-progress-wrap { position: relative; }
 body.page-watch .vctrls-seek-tip {

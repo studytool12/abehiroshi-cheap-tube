@@ -284,6 +284,36 @@
     }
     #retry-btn:hover { background: var(--surface2); }
     #retry-btn[hidden] { display: none; }
+    /* v2.45 チャット内検索・自分宛てメンション強調 */
+    .chat-search-bar {
+      display: flex; align-items: center; gap: 0.55rem;
+      padding: 0.5rem 1rem; border-bottom: 1px solid var(--border);
+      background: var(--surface);
+    }
+    .chat-search-inner {
+      display: flex; align-items: center; gap: 0.55rem;
+      max-width: 1000px; width: 100%; margin: 0 auto;
+    }
+    #chat-search-input {
+      flex: 1; min-width: 0; min-height: 40px; padding: 0.45rem 0.85rem;
+      border: 1px solid var(--border); border-radius: 999px;
+      font-size: 0.9rem; color: var(--text); background: var(--bg); outline: none;
+    }
+    #chat-search-input::placeholder { color: var(--muted); opacity: 1; }
+    #chat-search-input:focus {
+      border-color: var(--accent-text);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent);
+    }
+    #chat-search-count { font-size: 0.78rem; color: var(--muted); white-space: nowrap; }
+    .msg.mention {
+      border-color: var(--accent-bright);
+      box-shadow: 0 0 0 2px var(--accent-glow);
+    }
+    .mention-badge {
+      display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px;
+      font-size: 0.65rem; font-weight: 700;
+      background: var(--accent-grad-b); color: #fff;
+    }
   </style>
 </head>
 <body>
@@ -293,6 +323,13 @@
     <div class="spacer"></div>
     <a href="/chat/room" class="topbar-btn">チャットルーム（旧）</a>
   </header>
+
+  <div class="chat-search-bar">
+    <div class="chat-search-inner">
+      <input id="chat-search-input" type="search" placeholder="チャット内を検索（空白でAND）" aria-label="チャット内を検索" autocomplete="off">
+      <span id="chat-search-count"></span>
+    </div>
+  </div>
 
   <main id="messages">
     <div class="notice" id="loading-notice">読み込み中…</div>
@@ -317,6 +354,7 @@
     </div>
   </footer>
 
+<script src="/static/js/core/comment-tools.js"></script>
 <script>
 (function () {
   var WORKER_BASE = 'https://abe.abehiroshi-cheap.workers.dev';
@@ -332,6 +370,8 @@
   var retryBtn = document.getElementById('retry-btn');
   var roleEl = document.getElementById('my-role');
   var countEl = document.getElementById('char-count');
+  var searchEl = document.getElementById('chat-search-input');
+  var searchCountEl = document.getElementById('chat-search-count');
   var MAX_SHOWN = 300;
 
   var creds = { token: '', proof: '', proof2: '' };
@@ -417,7 +457,13 @@
     var myName = '';
     try { myName = (localStorage.getItem('chat_name') || '').trim(); } catch (e) {}
     var isOwn = !!sentIds[String(m.id)] || (myName && m.name === myName);
-    div.className = 'msg' + (isOwn ? ' own' : '');
+    // v2.45: 自分宛てメンション強調（表示名を含む他人の投稿、端末内判定のみ）
+    var isMention = !isOwn && typeof abeChatMentionMatch === 'function'
+      && abeChatMentionMatch(m.text, myName || nameEl.value, m.name);
+    div.className = 'msg' + (isOwn ? ' own' : '') + (isMention ? ' mention' : '');
+    div.dataset.searchText = String(m.name || '') + ' ' + String(m.text || '');
+    div.dataset.authorName = String(m.name || '');
+    div.dataset.bodyText = String(m.text || '');
     var bodyHtml = '<div class="text">' + esc(m.text) + '</div>';
     if (hasAdultLink(m.text)) {
       bodyHtml = '<div class="adult-warn">成人向けサイトへのリンクが含まれています。' +
@@ -427,6 +473,7 @@
     div.innerHTML =
       '<div class="meta"><span class="name">' + esc(m.name) + '</span>' +
       '<span class="role-badge ' + esc(m.role) + '">' + roleLabel(m.role) + '</span>' +
+      (isMention ? '<span class="mention-badge">あなた宛て</span>' : '') +
       '<span>' + fmtTime(m.ts) + '</span></div>' + bodyHtml;
     div.dataset.id = m.id;
     // id 順に差し込む。自分の投稿を先に表示した後で、その直前の
@@ -440,7 +487,56 @@
     // 長時間開きっぱなしでも DOM が際限なく増えないよう古い分を落とす。
     var shown = messagesEl.querySelectorAll('.msg');
     for (var i = 0; i < shown.length - MAX_SHOWN; i++) shown[i].remove();
+    applyChatSearch();
     return true;
+  }
+
+  /* v2.45: チャット内検索（取得済み分のみ、空白AND、件数表示。再取得しない） */
+  function applyChatSearch() {
+    if (!searchEl) return;
+    var q = searchEl.value;
+    var msgs = messagesEl.querySelectorAll('.msg');
+    var shownCount = 0;
+    msgs.forEach(function (el) {
+      var hit = typeof abeTextMatchesQuery === 'function'
+        ? abeTextMatchesQuery(el.dataset.searchText || '', q)
+        : true;
+      el.style.display = hit ? '' : 'none';
+      if (hit) shownCount++;
+    });
+    var empty = document.getElementById('chat-search-empty');
+    if (q.trim() && msgs.length > 0 && shownCount === 0) {
+      if (!empty) {
+        empty = document.createElement('div');
+        empty.className = 'notice';
+        empty.id = 'chat-search-empty';
+        empty.textContent = '読み込み済みのメッセージに一致するものはありません。';
+        messagesEl.appendChild(empty);
+      }
+    } else if (empty) { empty.remove(); }
+    if (searchCountEl) {
+      searchCountEl.textContent = q.trim() ? shownCount + ' / ' + msgs.length + '件' : '';
+    }
+  }
+
+  /* 表示名を変えたら、表示済み分のメンション強調を判定し直す */
+  function refreshMentions() {
+    if (typeof abeChatMentionMatch !== 'function') return;
+    var myName = nameEl.value.trim();
+    messagesEl.querySelectorAll('.msg').forEach(function (el) {
+      var isOwn = el.classList.contains('own');
+      var hit = !isOwn && abeChatMentionMatch(
+        el.dataset.bodyText || '', myName, el.dataset.authorName || '');
+      el.classList.toggle('mention', !!hit);
+      var badge = el.querySelector('.mention-badge');
+      if (hit && !badge) {
+        badge = document.createElement('span');
+        badge.className = 'mention-badge';
+        badge.textContent = 'あなた宛て';
+        var meta = el.querySelector('.meta');
+        if (meta) meta.appendChild(badge);
+      } else if (!hit && badge) { badge.remove(); }
+    });
   }
 
   function nearBottom() {
@@ -701,6 +797,14 @@
     }
   }
 
+  if (searchEl) {
+    var searchDeb = null;
+    searchEl.addEventListener('input', function () {
+      clearTimeout(searchDeb);
+      searchDeb = setTimeout(applyChatSearch, 120);
+    });
+  }
+  nameEl.addEventListener('input', refreshMentions);
   sendBtn.addEventListener('click', send);
   textEl.addEventListener('input', updateCount);
   textEl.addEventListener('keydown', function (e) {

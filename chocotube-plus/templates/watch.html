@@ -780,6 +780,28 @@
               <button class="sort-btn" data-sort="new">新しい順</button>
             </div>
           </div>
+          <div class="comments-tools">
+            <label class="comments-local-sort-label" for="commentLocalSortSelect">取得済みの並び替え</label>
+            <select id="commentLocalSortSelect" class="comments-local-sort" aria-label="取得済みコメントの並び替え">
+              <option value="default">既定順（取得順）</option>
+              <option value="likes">いいね順</option>
+              <option value="newest">投稿が新しい順</option>
+              <option value="replies">返信が多い順</option>
+            </select>
+            <details class="comment-mute-details" id="commentMuteDetails">
+              <summary>ミュートワード <span id="commentMuteCount"></span></summary>
+              <div class="comment-mute-panel">
+                <p class="comment-mute-note">含むコメントを折りたたみます。この端末の中だけに保存され、シークレットモード中は新規追加・削除を記録しません（その場だけ有効）。</p>
+                <div class="comment-mute-add-row">
+                  <input type="text" id="commentMuteInput" class="comment-mute-input" maxlength="40"
+                         placeholder="ミュートする言葉" aria-label="ミュートする言葉" autocomplete="off" />
+                  <button type="button" id="commentMuteAddBtn" class="comment-mute-add-btn">追加</button>
+                </div>
+                <div class="comment-mute-chips" id="commentMuteChips"></div>
+                <p class="comment-mute-msg" id="commentMuteMsg" role="status"></p>
+              </div>
+            </details>
+          </div>
           <div id="commentsList" class="comments-list"></div>
           <div class="load-more-wrap" id="loadMoreWrap" hidden>
             <button id="loadMoreBtn" class="load-more-btn">もっと読む</button>

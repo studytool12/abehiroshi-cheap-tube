@@ -1,4 +1,5 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
 
 import httpx
@@ -263,6 +264,20 @@ def _access_restricted_response(request, client_ip=None):
     )
 
 
+def _owner_only_enabled():
+    """サービス単位の owner 専用フラグ（環境変数 OWNER_ONLY）。
+
+    サイト設定（site_public 等）は Worker KV で全サービス共有のため、
+    同じコードを別サービス（移転先の準備中サイト等）で動かすときに
+    そのサービスだけを閉じたい場合はこちらを使う。有効時は KV の
+    site_public に関わらず非公開（owner のみ閲覧可）として扱い、
+    個人アカウント例外も適用しない。未設定のサービスでは従来通り。
+    """
+    return os.environ.get("OWNER_ONLY", "").strip().lower() in {
+        "1", "true", "yes", "on",
+    }
+
+
 class AccessControlMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         path = request.url.path
@@ -273,7 +288,10 @@ class AccessControlMiddleware(BaseHTTPMiddleware):
             # 止まらないよう許可する（サイト内容は出ない）。
             return await call_next(request)
         settings = await core.get_site_settings()
-        site_public = settings.get("site_public") is not False
+        # OWNER_ONLY 有効なサービスは KV の公開設定に関わらず非公開扱い。
+        # 個人アカウント例外は site_public が前提のため自動的に効かなくなる。
+        site_public = settings.get("site_public") is not False \
+            and not _owner_only_enabled()
         normalized = core.normalize_ip(core.client_ip_from(request))
         ip_blocked = normalized is not None and core.is_ip_blocked(normalized, settings)
         if site_public and not ip_blocked:

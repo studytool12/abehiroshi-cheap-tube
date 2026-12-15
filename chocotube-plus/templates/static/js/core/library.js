@@ -387,7 +387,7 @@ function clearShortsHistory() {
    取り込みは既存データを消さず統合し、未知キー・型違い・巨大値は捨てる。
    OPML（YouTube / FreeTube 等）と FreeTube / NewPipe の登録JSONも読める。 */
 const BACKUP_PREF_KEYS = ['ui-theme', 'abe_pref_density', 'abe_pref_accent', 'abe_pref_font_size',
-  'abe_pref_quality', 'abe_pref_speed', 'abeCommentSort'];
+  'abe_pref_quality', 'abe_pref_speed', 'abeCommentSort', 'abeCommentLocalSort'];
 const BACKUP_THEMES = ['pro', 'midnight', 'graphite', 'ember'];
 
 function _xmlEscape(s) {
