@@ -2254,8 +2254,9 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         return hit[1]
     # 単一経路指定時は劣化応答でも他経路へ逃げない（SVIP の単一選択仕様）。
     # 劣化の短 TTL キャッシュだけが効き、期限切れ後に取り直す。
-    if route in ("instance", "cloudflare"):
-        # v2.18: 旧 cloudflare 単一選択は新経路 instance へ読み替える
+    if route == "cloudflare":
+        return await _fetch_via_worker(video_id, cache_key, deadline)
+    if route == "instance":
         return await _fetch_via_instance(video_id, cache_key, deadline)
     if route == "gas":
         return await _fetch_via_gas(video_id, cache_key, deadline)
@@ -2269,13 +2270,16 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # 飛ばす。全部クールダウン中なら期限が一番早い経路だけを
     # プローブとして試す。exclude は単一経路失敗時に altstream が
     # auto へ逃がす際、失敗済み経路を再試行しないため。
+    # v2.56: Invidious 全滅・GAS bot 判定のため、実測で最も成功する
+    # Cloudflare Worker を auto の先頭に復活（2026-12-16 実測 6/8）。
     routes = [
+        ("cloudflare", _fetch_via_worker),
         ("instance", _fetch_via_instance),
         ("gas", _fetch_via_gas),
         ("vercel", _fetch_via_vercel),
         ("self", _fetch_via_direct),
     ]
-    _exclude = "instance" if exclude == "cloudflare" else exclude
+    _exclude = exclude
     routes = [(n, fn) for n, fn in routes if n != _exclude]
     active = [(name, fn) for name, fn in routes if not _route_cooling(name)]
     if not active:
@@ -2311,7 +2315,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # Vercel → 直結へ進むため、darkness 等で再生できる確実性は
     # 落とさない。instance が速く成功すれば GAS は開始しない。
     rest = active
-    if [n for n, _ in active[:2]] == ["instance", "gas"]:
+    if [n for n, _ in active[:2]] == ["cloudflare", "instance"]:
         rest = active[2:]
         _tasks = {}
         _started = time.monotonic()
@@ -2335,7 +2339,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                     if not _gas_started:
                         _gas_started = True
                         _tasks[asyncio.ensure_future(
-                            active[1][1](video_id, cache_key, deadline))] = "gas"
+                            active[1][1](video_id, cache_key, deadline))] = "instance"
                         continue
                     break
                 for _task in _done:
@@ -2355,7 +2359,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                         break
                     _gas_started = True
                     _tasks[asyncio.ensure_future(
-                        active[1][1](video_id, cache_key, deadline))] = "gas"
+                        active[1][1](video_id, cache_key, deadline))] = "instance"
         finally:
             for _task in list(_tasks):
                 _task.cancel()
@@ -2372,6 +2376,60 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         # 劣化のまま確定。短 TTL でだけキャッシュし、次回取り直せるようにする。
         _self_cache_put(cache_key, best)
         return best
+    return None
+
+
+async def _fetch_via_worker(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
+    """Cloudflare Worker（abe）の自作プレイヤー API で取得する。
+
+    v2.18 で再生経路から外したが、2026-12-16 実測で主経路の
+    Invidious インスタンスが全滅（403/404）し、GAS も bot 判定で
+    全滅、Worker だけが 6/8 成功したため、auto チェーンの先頭に
+    復活させる（見れること最優先）。形式 URL は googlevideo 直 URL
+    のため Render 帯域を通らない。"""
+    global _SELF_LAST_REASON
+    base = os.environ.get("VIP_WORKER_URL", "").strip().rstrip("/") or "https://abe.abehiroshi-cheap.workers.dev"
+    try:
+        cl = await get_client()
+        _timeout = _budget_timeout(deadline, 10.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        r = await cl.get(f"{base}/api/yt/player/{video_id}", timeout=httpx.Timeout(_timeout))
+        if r.status_code == 429:
+            _route_record_failure("cloudflare")
+        elif r.status_code == 200:
+            _route_record_success("cloudflare")
+        if r.status_code == 200:
+            data = r.json()
+            ps = data.get("playabilityStatus") or {}
+            status = ps.get("status")
+            if status in ("OK", None):
+                sd = data.get("streamingData") or {}
+                if sd.get("formats") or sd.get("adaptiveFormats"):
+                    out = _ny({"formats": sd.get("formats") or [], "adaptiveFormats": sd.get("adaptiveFormats") or []}, source="innertube-self-worker")
+                    if _has_stream_url(out):
+                        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                        _self_cache_put(cache_key, out)
+                        _SELF_LAST_REASON = ""
+                        return out
+                    _SELF_LAST_REASON = "worker_no_stream_url"
+                    return None
+                manifest = _manifest_entry(sd)
+                if manifest:
+                    out = _ny({"formats": [manifest], "adaptiveFormats": []}, source="innertube-self-worker")
+                    if _has_stream_url(out):
+                        out["title"] = ((data.get("videoDetails") or {}).get("title")) or ""
+                        out["isLive"] = True
+                        _SELF_LAST_REASON = ""
+                        return out
+                    _SELF_LAST_REASON = "worker_no_stream_url"
+                    return None
+            _SELF_LAST_REASON = f"worker_playability_{str(status).lower()}"
+            return None
+        _SELF_LAST_REASON = f"worker_http_{r.status_code}"
+    except Exception:
+        _route_record_failure("cloudflare")
     return None
 
 
@@ -2539,9 +2597,7 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     ただし経路の単一選択はプレミアム限定機能で、それ以外は auto に倒す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    if route == "cloudflare":
-        route = "instance"  # v2.18 旧設定の読み替え
-    if route not in ("auto", "instance", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of as _tier_of_delay
@@ -2630,9 +2686,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto", f
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     # v1.46: 再生ページのラジオで選んだ単一経路（cloudflare/gas/self）。
     # ただし単一選択はプレミアム限定機能で、それ以外は auto に倒す。
-    if route == "cloudflare":
-        route = "instance"  # v2.18 旧設定の読み替え
-    if route not in ("auto", "instance", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of
