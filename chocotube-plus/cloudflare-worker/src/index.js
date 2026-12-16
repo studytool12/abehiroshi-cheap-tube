@@ -129,6 +129,11 @@
  *   - POST /api/owner/chat/config     : チャット設定の変更（owner 専用・v2.54）。
  *   - POST /api/owner/chat/delete     : メッセージ1件の削除（owner 専用・v2.54）。
  *   - POST /api/owner/chat/clear      : メッセージ全削除（owner 専用・v2.54）。
+ *   - POST /api/owner/chat/pin        : メッセージの固定／解除（owner 専用・v2.58）。
+ *   - POST /api/owner/chat/mute       : 表示名の投稿禁止／解除（owner 専用・v2.58）。
+ *                                     v2.58：投稿の一時停止（readOnly）・
+ *                                     投稿できる最低ロール（postRole）・
+ *                                     返信（引用）にも対応。
  *   - GET  /api/stats/cache           : キャッシュの HIT／MISS 数とヒット率
  *                                     （v1.28・owner 専用）。保存中の件数も返す。
  *   - POST /api/owner/cache/clear     : キャッシュを全部削除する（v1.28・owner 専用）。
@@ -423,6 +428,15 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/owner/chat/clear") {
       return handleOwnerChatClear(request, env);
+    }
+
+    // v2.58 チャット管理（owner 専用）。固定メッセージと投稿禁止。
+    if (request.method === "POST" && url.pathname === "/api/owner/chat/pin") {
+      return handleOwnerChatPin(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/chat/mute") {
+      return handleOwnerChatMute(request, env);
     }
 
     // v1.28 キャッシュのヒット率と削除（owner 専用）。
@@ -1797,13 +1811,47 @@ const CHAT_READS_MAX = 100;
 const CHAT_READS_KEEP_MS = 14 * 24 * 3600 * 1000;
 const CHAT_CONFIG_KEY = "chat:config";
 const CHAT_CONFIG_CACHE_MS = 30000;
+// v2.58: owner だけが変えられる制限を増やす。
+// - readOnly: 投稿の一時停止（閲覧は可、owner だけ投稿可）
+// - postRole: 投稿できる最低ロール（"free" / "vip" / "owner"）
+// - mutedNames: 投稿禁止の表示名一覧（owner は対象外）
+// - pinned: owner が固定したメッセージ { id, name, text, ts }（無ければ null）
+// 変更はすべて owner 専用 API（/api/owner/chat/*）からだけ行える。
+const CHAT_MUTED_MAX = 100;
+const CHAT_POST_ROLES = ["free", "vip", "owner"];
 const CHAT_CONFIG_DEFAULTS = {
   closed: false,
   imagesAllowed: true,
   rateSeconds: CHAT_RATE_INTERVAL_SECONDS,
   keepMessages: CHAT_KEEP_MESSAGES,
   notice: "",
+  readOnly: false,
+  postRole: "free",
+  mutedNames: [],
+  pinned: null,
 };
+
+/** 表示名をチャット用に正規化する（制御文字除去・20文字まで）。 */
+function normalizeChatName(raw) {
+  if (typeof raw !== "string") return "";
+  return [...raw.replace(/[\u0000-\u001f\u007f]/g, "").trim()]
+    .slice(0, CHAT_MAX_NAME_LENGTH).join("").trim();
+}
+
+/** 固定メッセージを正規化する。壊れていたら null。 */
+function normalizeChatPinned(raw) {
+  if (!raw || typeof raw !== "object"
+      || typeof raw.id !== "string"
+      || !/^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(raw.id)
+      || typeof raw.name !== "string" || typeof raw.text !== "string"
+      || !Number.isFinite(raw.ts)) return null;
+  return {
+    id: raw.id,
+    name: normalizeChatName(raw.name) || "owner",
+    text: raw.text.slice(0, CHAT_MAX_TEXT_LENGTH),
+    ts: raw.ts,
+  };
+}
 let chatConfigCache = { value: null, at: 0 };
 
 /** 保存済み設定を正規化する。壊れていたら既定値。 */
@@ -1819,6 +1867,17 @@ function normalizeChatConfig(raw) {
     cfg.keepMessages = Math.min(500, Math.max(10, Math.floor(raw.keepMessages)));
   }
   if (typeof raw.notice === "string") cfg.notice = raw.notice.slice(0, 200);
+  if (typeof raw.readOnly === "boolean") cfg.readOnly = raw.readOnly;
+  if (CHAT_POST_ROLES.includes(raw.postRole)) cfg.postRole = raw.postRole;
+  if (Array.isArray(raw.mutedNames)) {
+    const seen = new Set();
+    cfg.mutedNames = raw.mutedNames
+      .map(normalizeChatName)
+      .filter((name) => name && name !== "owner" && !seen.has(name)
+        && seen.add(name))
+      .slice(0, CHAT_MUTED_MAX);
+  }
+  cfg.pinned = normalizeChatPinned(raw.pinned);
   return cfg;
 }
 
@@ -2027,7 +2086,25 @@ function normalizeChatMessage(m) {
   // v2.54: 写真つきメッセージ。写真本体は chat:img:<id> にあり、
   // ここには有無だけを持たせる（一覧を軽く保つ）。
   if (m.image === true) normalized.image = true;
+  // v2.58: 返信（引用）。引用元は投稿時にサーバー側で実在確認して
+  // 名前と本文の抜粋だけを写す（フロントの申告は信用しない）。
+  const reply = m.replyTo;
+  if (reply && typeof reply === "object"
+      && typeof reply.id === "string"
+      && /^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(reply.id)
+      && typeof reply.name === "string" && typeof reply.text === "string") {
+    normalized.replyTo = {
+      id: reply.id,
+      name: normalizeChatName(reply.name),
+      text: reply.text.slice(0, 80),
+    };
+  }
   return normalized;
+}
+
+/** ロールの強さ（postRole の最低ロール判定用）。 */
+function chatRoleRank(role) {
+  return role === "owner" ? 2 : role === "vip" ? 1 : 0;
 }
 
 function chatMsgKey(message) {
@@ -2128,12 +2205,22 @@ async function handleChatList(request, env, url) {
   // 差分取得の応答にも含める）。名前と位置だけの小さな配列。
   const reads = (await readChatReads(env))
     .map((r) => ({ name: r.name, upTo: r.upTo }));
+  // v2.58: 投稿禁止の一覧そのものは owner にだけ返す。一般・VIP には
+  // 「自分が禁止されているか」だけを返す（?name= の申告と照合。
+  // 実際の投稿判定は POST 側でサーバー確定名でも行う）。
+  const myName = normalizeChatName(
+    auth.fixedName || url.searchParams.get("name") || "");
   return chatJsonResponse({
     ok: true,
     role: auth.role,
     closed: cfg.closed,
     imagesAllowed: cfg.imagesAllowed,
     notice: cfg.notice,
+    readOnly: cfg.readOnly,
+    postRole: cfg.postRole,
+    pinned: cfg.pinned,
+    youMuted: auth.role !== "owner" && !!myName
+      && cfg.mutedNames.includes(myName),
     messages,
     reads,
   });
@@ -2209,6 +2296,17 @@ async function handleChatPost(request, env) {
     return chatJsonResponse(
       { ok: false, error: "chat_closed", notice: cfg.notice }, 403);
   }
+  // v2.58: 投稿の一時停止（readOnly）と最低ロール制限（postRole）。
+  // どちらも owner だけが設定でき、owner 自身は制限を受けない。
+  if (cfg.readOnly && role !== "owner") {
+    return chatJsonResponse(
+      { ok: false, error: "chat_readonly", notice: cfg.notice }, 403);
+  }
+  if (chatRoleRank(role) < chatRoleRank(cfg.postRole)) {
+    return chatJsonResponse(
+      { ok: false, error: "chat_post_restricted", postRole: cfg.postRole },
+      403);
+  }
 
   // v2.54: 写真（任意）。フロントで圧縮済みの data URL だけを受ける。
   // 形式（jpeg/png/webp）と大きさをここでも検証する（フロントを
@@ -2249,6 +2347,14 @@ async function handleChatPost(request, env) {
     .trim();
   name = [...name].slice(0, CHAT_MAX_NAME_LENGTH).join("").trim();
   if (!name) name = role === "owner" ? "owner" : role === "vip" ? "VIP" : "ゲスト";
+
+  // v2.58: owner が投稿禁止にした表示名は投稿できない（owner 除外）。
+  // 表示名は固定制なので、個人アカウントはアカウント名で確実に効く。
+  // 一般・共有VIPは端末固定名のため、名前を変えれば回避できてしまう
+  // 点は残る（その場合は postRole や閉鎖と併用する）。
+  if (role !== "owner" && cfg.mutedNames.includes(name)) {
+    return chatJsonResponse({ ok: false, error: "chat_muted" }, 403);
+  }
 
   // 連投判定〜保存までを直列化する（同時投稿の競合防止）。
   return withChatWriteLock(async () => {
@@ -2295,6 +2401,20 @@ async function handleChatPost(request, env) {
     ts: nowMs,
   };
   if (imageDataUrl) message.image = true;
+  // v2.58: 返信（引用）。引用元の id だけを受け取り、名前と本文の
+  // 抜粋は保存済みメッセージから写す（なりすまし引用の防止）。
+  // 引用元が保持範囲外・削除済みなら引用なしで通常投稿にする。
+  const replyToId = typeof body.replyToId === "string" ? body.replyToId : "";
+  if (/^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(replyToId)) {
+    const target = messages.find((m) => m.id === replyToId);
+    if (target) {
+      message.replyTo = {
+        id: target.id,
+        name: target.name,
+        text: target.text ? [...target.text].slice(0, 80).join("") : "（写真）",
+      };
+    }
+  }
   // v2.54: 写真本体を先に保存する。失敗したらまだ何も保存していない
   // ので、安全にエラーを返して再送してもらえる（写真の消えた
   // メッセージを残さない）。
@@ -2436,6 +2556,12 @@ async function handleOwnerChatConfig(request, env) {
       .trim()
       .slice(0, 200);
   }
+  // v2.58: 投稿の一時停止・最低ロール・投稿禁止一覧・固定解除。
+  // 固定の設定は /api/owner/chat/pin（実在確認つき）から行う。
+  if (typeof body.readOnly === "boolean") next.readOnly = body.readOnly;
+  if (CHAT_POST_ROLES.includes(body.postRole)) next.postRole = body.postRole;
+  if (Array.isArray(body.mutedNames)) next.mutedNames = body.mutedNames;
+  if (body.pinned === null) next.pinned = null;
   try {
     const saved = await writeChatConfig(env, next);
     return jsonResponse({ ok: true, config: saved });
@@ -2460,6 +2586,14 @@ async function deleteChatMessage(env, id) {
     } catch (_e) { /* ベストエフォート */ }
     try {
       await env.ABE_CONFIG.delete(CHAT_IMG_PREFIX + id);
+    } catch (_e) { /* ベストエフォート */ }
+    // v2.58: 固定中のメッセージを消したら固定も外す（消えた投稿の
+    // 内容が固定表示に残り続けないように）。
+    try {
+      const cfg = await readChatConfig(env);
+      if (cfg.pinned && cfg.pinned.id === id) {
+        await writeChatConfig(env, { ...cfg, pinned: null });
+      }
     } catch (_e) { /* ベストエフォート */ }
     return !!target;
   });
@@ -2492,6 +2626,11 @@ async function handleOwnerChatClear(request, env) {
       // 配列を空にし、個別キーと写真も全部消す（残ると自己修復で
       // 復活する）。list は無料枠が小さいので owner の明示操作時だけ。
       await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, "[]");
+      // v2.58: 固定メッセージも一緒に外す。
+      try {
+        const cfg = await readChatConfig(env);
+        if (cfg.pinned) await writeChatConfig(env, { ...cfg, pinned: null });
+      } catch (_e) { /* ベストエフォート */ }
       // v2.55: 既読記録も一緒に消す（消えた投稿への既読を残さない）。
       try {
         await env.ABE_CONFIG.put(CHAT_READS_KEY, "[]");
@@ -2510,6 +2649,69 @@ async function handleOwnerChatClear(request, env) {
       }
     });
     return jsonResponse({ ok: true });
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "store_failed" }, 500);
+  }
+}
+
+/**
+ * POST /api/owner/chat/pin（v2.58・owner 専用）
+ * { id: "<メッセージid>" } で固定、{ id: null } で固定解除。
+ * 固定内容は保存済みメッセージから写す（実在しない id は 404）。
+ * 写真だけの投稿は本文が無いので固定できない（400）。
+ */
+async function handleOwnerChatPin(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "owner_only" }, 403);
+  try {
+    const cfg = await readChatConfig(env);
+    if (body.id === null) {
+      const saved = await writeChatConfig(env, { ...cfg, pinned: null });
+      return jsonResponse({ ok: true, config: saved });
+    }
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!/^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(id)) {
+      return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+    }
+    const messages = await readChatMessages(env);
+    const target = messages.find((m) => m.id === id);
+    if (!target) return jsonResponse({ ok: false, error: "not_found" }, 404);
+    if (!target.text) {
+      return jsonResponse({ ok: false, error: "pin_text_only" }, 400);
+    }
+    const pinned = {
+      id: target.id, name: target.name, text: target.text, ts: target.ts,
+    };
+    const saved = await writeChatConfig(env, { ...cfg, pinned });
+    return jsonResponse({ ok: true, config: saved });
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "store_failed" }, 500);
+  }
+}
+
+/**
+ * POST /api/owner/chat/mute（v2.58・owner 専用）
+ * { name: "表示名", muted: true/false } で投稿禁止／解除。
+ * owner 自身は禁止できない。
+ */
+async function handleOwnerChatMute(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "owner_only" }, 403);
+  const name = normalizeChatName(body.name);
+  if (!name || name === "owner" || typeof body.muted !== "boolean") {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  try {
+    const cfg = await readChatConfig(env);
+    const mutedNames = body.muted
+      ? [...new Set([...cfg.mutedNames, name])].slice(0, CHAT_MUTED_MAX)
+      : cfg.mutedNames.filter((n) => n !== name);
+    const saved = await writeChatConfig(env, { ...cfg, mutedNames });
+    return jsonResponse({ ok: true, config: saved });
   } catch (_e) {
     return jsonResponse({ ok: false, error: "store_failed" }, 500);
   }

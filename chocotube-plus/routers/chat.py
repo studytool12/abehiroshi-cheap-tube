@@ -329,6 +329,10 @@ async def chat_relay_list(request: Request):
     after = request.query_params.get("after", "")
     if after and _AFTER_RE.match(after):
         params["after"] = after
+    # v2.58: 自分が投稿禁止か判定するため表示名も運ぶ（判定は Worker）。
+    name = request.query_params.get("name", "")
+    if name and len(name) <= 20:
+        params["name"] = name
     try:
         status, data = await _relay_worker("GET", params, None)
     except Exception:
@@ -401,6 +405,11 @@ async def chat_relay_post(request: Request):
         # GET 中継と同じく proof 欄に proof2 を優先して入れる。
         "proof": proof2 or proof,
     }
+    # v2.58: 返信先 id も運ぶ（引用内容は Worker が実在確認して写す）。
+    reply_to_id = data.get("replyToId")
+    if isinstance(reply_to_id, str) and re.fullmatch(
+            r"[0-9]{1,16}:[A-Za-z0-9_-]{1,32}", reply_to_id):
+        body["replyToId"] = reply_to_id
     # v2.54: 写真（圧縮済み data URL）も中継する。形式と大きさは
     # ここでも検証し、不正なら Worker へ送らずに弾く。
     image = data.get("image")

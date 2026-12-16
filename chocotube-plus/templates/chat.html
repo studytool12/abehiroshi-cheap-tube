@@ -360,6 +360,41 @@
     }
     #photo-overlay[hidden] { display: none; }
     #photo-overlay img { max-width: 100%; max-height: 100%; border-radius: 8px; }
+    /* v2.58: 固定メッセージ・返信（引用）・投稿制限の表示 */
+    .chat-banner.pinned {
+      text-align: left; font-size: 0.88rem; line-height: 1.5;
+      border-left: 4px solid var(--accent-bright);
+      max-width: 1000px; width: 100%; margin: 0 auto;
+    }
+    .chat-banner.pinned .pinned-label {
+      font-weight: 700; color: var(--accent-text); margin-right: 0.5rem;
+    }
+    .chat-banner.pinned .pinned-name { font-weight: 700; margin-right: 0.4rem; }
+    .msg .quote {
+      border-left: 3px solid var(--accent-bright);
+      padding: 0.25rem 0.6rem; margin-bottom: 0.4rem;
+      font-size: 0.82rem; color: var(--muted);
+      background: rgba(0, 0, 0, 0.18); border-radius: 6px;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    .msg.own .quote { color: rgba(255,255,255,.85); }
+    .msg .quote .quote-name { font-weight: 700; margin-right: 0.4rem; }
+    .reply-btn {
+      border: none; background: none; color: inherit; opacity: 0.75;
+      font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;
+    }
+    .reply-btn:hover { opacity: 1; text-decoration: underline; }
+    #reply-chip-row[hidden] { display: none; }
+    #reply-chip {
+      flex: 1; min-width: 0; font-size: 0.82rem; color: var(--muted);
+      border-left: 3px solid var(--accent-bright); padding: 0.25rem 0.6rem;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    #reply-cancel-btn {
+      padding: 0.25rem 0.9rem; border: 1.5px solid var(--accent-text);
+      border-radius: 999px; background: var(--bg); color: var(--accent-text);
+      font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
   </style>
 </head>
 <body>
@@ -379,6 +414,8 @@
 
   <div class="chat-banner closed" id="closed-banner" hidden></div>
   <div class="chat-banner" id="notice-banner" hidden></div>
+  <div class="chat-banner pinned" id="pinned-banner" hidden></div>
+  <div class="chat-banner closed" id="restrict-banner" hidden></div>
 
   <main id="messages">
     <div class="notice" id="loading-notice">読み込み中…</div>
@@ -391,6 +428,10 @@
         <span class="role-badge" id="my-role">…</span>
         <span id="name-fixed-note" hidden>表示名は固定されています</span>
         <span id="char-count">0 / 500</span>
+      </div>
+      <div class="composer-row" id="reply-chip-row" hidden>
+        <span id="reply-chip"></span>
+        <button id="reply-cancel-btn" type="button">返信を取り消す</button>
       </div>
       <div class="composer-row" id="photo-preview-row" hidden>
         <img id="photo-preview" alt="送信する写真のプレビュー">
@@ -440,6 +481,11 @@
   var nameFixedNote = document.getElementById('name-fixed-note');
   var closedBanner = document.getElementById('closed-banner');
   var noticeBanner = document.getElementById('notice-banner');
+  var pinnedBanner = document.getElementById('pinned-banner');
+  var restrictBanner = document.getElementById('restrict-banner');
+  var replyChipRow = document.getElementById('reply-chip-row');
+  var replyChip = document.getElementById('reply-chip');
+  var replyCancelBtn = document.getElementById('reply-cancel-btn');
   var photoOverlay = document.getElementById('photo-overlay');
   var photoOverlayImg = document.getElementById('photo-overlay-img');
   var MAX_SHOWN = 300;
@@ -453,6 +499,11 @@
   var serverFixedName = '';   // bootstrap の fixedName（owner・個人アカウント）
   var chatReads = [];         // v2.55: 既読位置 [{ name, upTo }]
   var lastReadSent = '';      // v2.55: 送信済みの既読位置（重複送信防止）
+  // v2.58: owner 設定の投稿制限と返信先。
+  var chatReadOnly = false;   // 投稿の一時停止中（owner は投稿可）
+  var chatPostRole = 'free';  // 投稿できる最低ロール
+  var youMuted = false;       // 自分が投稿禁止にされている
+  var replyTarget = null;     // 返信先 { id, name, text }
 
   var creds = { token: '', proof: '', proof2: '' };
   var lastId = '';
@@ -564,7 +615,14 @@
     div.dataset.searchText = String(m.name || '') + ' ' + String(m.text || '');
     div.dataset.authorName = String(m.name || '');
     div.dataset.bodyText = String(m.text || '');
-    var bodyHtml = m.text ? '<div class="text">' + esc(m.text) + '</div>' : '';
+    // v2.58: 返信（引用）の表示。
+    var quoteHtml = '';
+    if (m.replyTo && m.replyTo.name != null) {
+      quoteHtml = '<div class="quote"><span class="quote-name">'
+        + esc(m.replyTo.name) + '</span>' + esc(m.replyTo.text || '') + '</div>';
+    }
+    var bodyHtml = quoteHtml
+      + (m.text ? '<div class="text">' + esc(m.text) + '</div>' : '');
     if (m.image) {
       // v2.54: 写真は別取得（直接接続は Worker、中継環境は同一オリジン）。
       // 取得に失敗したらプレースホルダに差し替える。
@@ -581,7 +639,8 @@
       '<span class="role-badge ' + esc(m.role) + '">' + roleLabel(m.role) + '</span>' +
       (isMention ? '<span class="mention-badge">あなた宛て</span>' : '') +
       '<span>' + fmtTime(m.ts) + '</span>' +
-      '<span class="read-badge" hidden></span></div>' + bodyHtml;
+      '<span class="read-badge" hidden></span>' +
+      '<button class="reply-btn" type="button">返信</button></div>' + bodyHtml;
     div.dataset.id = m.id;
     // id 順に差し込む。自分の投稿を先に表示した後で、その直前の
     // 他人の投稿がポーリングで届いても順序が逆にならない。
@@ -691,6 +750,31 @@
     photoOverlayImg.removeAttribute('src');
   });
 
+  /* v2.58: 返信先の選択と取り消し。 */
+  function setReplyTarget(target) {
+    replyTarget = target;
+    if (target) {
+      replyChip.textContent = target.name + ' さんへの返信：' + (target.text || '（写真）');
+      replyChipRow.hidden = false;
+      textEl.focus();
+    } else {
+      replyChipRow.hidden = true;
+      replyChip.textContent = '';
+    }
+  }
+  messagesEl.addEventListener('click', function (e) {
+    var btn = e.target;
+    if (!btn || !btn.classList || !btn.classList.contains('reply-btn')) return;
+    var msgEl = btn.closest('.msg');
+    if (!msgEl) return;
+    setReplyTarget({
+      id: msgEl.dataset.id,
+      name: msgEl.dataset.authorName || '',
+      text: (msgEl.dataset.bodyText || '').slice(0, 80),
+    });
+  });
+  replyCancelBtn.addEventListener('click', function () { setReplyTarget(null); });
+
   // 失敗理由を状態欄に出すための直近の詳細（HTTP ステータス等）。
   var lastFetchDetail = '';
 
@@ -699,11 +783,14 @@
     if (useRelay) {
       var rp = new URLSearchParams();
       if (lastId) rp.set('after', lastId);
+      // v2.58: 自分が投稿禁止かの判定用に表示名を添える。
+      if (nameEl.value.trim()) rp.set('name', nameEl.value.trim());
       res = await fetchWithTimeout('/api/chat/relay?' + rp.toString(),
         { credentials: 'same-origin', cache: 'no-store' });
     } else {
       var p = authParams();
       if (lastId) p.set('after', lastId);
+      if (nameEl.value.trim()) p.set('name', nameEl.value.trim());
       res = await fetchWithTimeout(WORKER_BASE + '/api/chat?' + p.toString(), { mode: 'cors' });
     }
     if (res.status === 401) throw new Error('login_required');
@@ -726,13 +813,25 @@
     return res.json();
   }
 
-  /* v2.54: 閉鎖・お知らせ・写真許可の表示反映。 */
+  /* v2.54: 閉鎖・お知らせ・写真許可の表示反映。
+     v2.58: 固定メッセージ・投稿の一時停止・最低ロール・投稿禁止も反映。 */
+  function roleRank(role) { return role === 'owner' ? 2 : role === 'vip' ? 1 : 0; }
+  function postBlocked() {
+    if (chatClosed) return true;
+    if (myRole === 'owner') return false;
+    return chatReadOnly || youMuted
+      || roleRank(myRole) < roleRank(chatPostRole);
+  }
   function applyChatState(data) {
     var wasClosed = chatClosed;
     chatClosed = !!(data && data.closed);
     if (data && typeof data.imagesAllowed === 'boolean') {
       imagesAllowed = data.imagesAllowed;
     }
+    if (data && typeof data.readOnly === 'boolean') chatReadOnly = data.readOnly;
+    if (data && data.postRole) chatPostRole = data.postRole;
+    if (data && typeof data.youMuted === 'boolean') youMuted = data.youMuted;
+    if (data && data.role) myRole = data.role;
     var notice = (data && data.notice) || '';
     if (chatClosed) {
       closedBanner.textContent = 'チャットは現在閉鎖中です'
@@ -744,11 +843,33 @@
       noticeBanner.textContent = notice;
       noticeBanner.hidden = !notice;
     }
-    // 閉鎖中は入力を止める（owner は閉鎖中も使えるので chatClosed は
-    // owner の応答では立たない。Worker が owner には通常応答を返す）。
-    textEl.disabled = chatClosed;
-    sendBtn.disabled = chatClosed || !ready;
-    photoBtn.disabled = chatClosed || !ready;
+    // v2.58: owner が固定したメッセージを上部に出す。
+    var pinned = data && data.pinned;
+    if (pinned && pinned.text) {
+      pinnedBanner.innerHTML = '<span class="pinned-label">固定</span>'
+        + '<span class="pinned-name">' + esc(pinned.name || '') + '</span>'
+        + esc(pinned.text);
+      pinnedBanner.hidden = false;
+    } else if (data && 'pinned' in data) {
+      pinnedBanner.hidden = true;
+      pinnedBanner.textContent = '';
+    }
+    // v2.58: 自分が投稿できない理由を出す（owner は制限を受けない）。
+    var restrictText = '';
+    if (!chatClosed && myRole !== 'owner') {
+      if (youMuted) restrictText = 'あなたは現在、投稿を禁止されています。閲覧はできます。';
+      else if (chatReadOnly) restrictText = '投稿は現在一時停止中です。閲覧はできます。';
+      else if (roleRank(myRole) < roleRank(chatPostRole)) {
+        restrictText = '現在は' + roleLabel(chatPostRole) + '以上だけが投稿できます。閲覧はできます。';
+      }
+    }
+    restrictBanner.textContent = restrictText;
+    restrictBanner.hidden = !restrictText;
+    // 閉鎖中・投稿制限中は入力を止める（owner は制限を受けない）。
+    var blocked = postBlocked();
+    textEl.disabled = blocked;
+    sendBtn.disabled = blocked || !ready;
+    photoBtn.disabled = blocked || !ready;
     photoBtn.hidden = !imagesAllowed && myRole !== 'owner';
     if (wasClosed && !chatClosed) {
       setStatus('チャットが再開されました。', false);
@@ -1046,12 +1167,12 @@
       clearPendingPhoto();
       setStatus('写真を読み込めませんでした。別の写真で試してください。', true);
     }).finally(function () {
-      photoBtn.disabled = chatClosed || !ready;
+      photoBtn.disabled = postBlocked() || !ready;
     });
   });
 
   async function send() {
-    if (sending || !ready || chatClosed) return;   // 二重投稿防止／bootstrap 前・閉鎖中は送らない
+    if (sending || !ready || postBlocked()) return;   // 二重投稿防止／bootstrap 前・閉鎖中・制限中は送らない
     var sentValue = textEl.value;
     var text = sentValue.trim();
     var image = pendingPhoto;
@@ -1067,6 +1188,7 @@
     async function postMessage() {
       var payload = { name: name, text: text };
       if (image) payload.image = image;
+      if (replyTarget) payload.replyToId = replyTarget.id;
       if (useRelay) {
         return fetchWithTimeout('/api/chat/relay', {
           method: 'POST',
@@ -1106,6 +1228,18 @@
         if (data.error === 'chat_closed') {
           applyChatState({ closed: true, notice: data.notice || '' });
           setStatus('チャットは現在閉鎖中です（入力内容は残っています）。', true);
+        } else if (data.error === 'chat_readonly') {
+          chatReadOnly = true;
+          applyChatState({ readOnly: true });
+          setStatus('投稿は現在一時停止中です（入力内容は残っています）。', true);
+        } else if (data.error === 'chat_post_restricted') {
+          if (data.postRole) chatPostRole = data.postRole;
+          applyChatState({ postRole: chatPostRole });
+          setStatus('現在は' + roleLabel(chatPostRole) + '以上だけが投稿できます（入力内容は残っています）。', true);
+        } else if (data.error === 'chat_muted') {
+          youMuted = true;
+          applyChatState({ youMuted: true });
+          setStatus('あなたは現在、投稿を禁止されています（入力内容は残っています）。', true);
         } else if (data.error === 'images_disabled') {
           imagesAllowed = false;
           photoBtn.hidden = myRole !== 'owner';
@@ -1128,6 +1262,7 @@
       // 送信中に書き足した分まで消さない。
       if (textEl.value === sentValue) textEl.value = '';
       if (image && pendingPhoto === image) clearPendingPhoto();
+      setReplyTarget(null);
       updateCount();
       setStatus('', false);
       if (data.message && data.message.id != null) sentIds[String(data.message.id)] = true;
@@ -1138,8 +1273,8 @@
       setStatus('送信に失敗しました。接続を確認してください（入力内容は残っています）。', true);
     } finally {
       sending = false;
-      sendBtn.disabled = chatClosed || !ready;
-      photoBtn.disabled = chatClosed || !ready;
+      sendBtn.disabled = postBlocked() || !ready;
+      photoBtn.disabled = postBlocked() || !ready;
       textEl.focus();
     }
   }

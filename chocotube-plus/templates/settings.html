@@ -1049,13 +1049,29 @@
           <div class="settings-row settings-row--col">
             <div class="settings-row-info">
               <div class="settings-row-label">チャットの閉鎖と設定</div>
-              <div class="settings-row-desc">閉鎖すると owner 以外はチャットを<strong>閲覧も投稿もできなくなります</strong>（owner は閉鎖中も読めて投稿できます）。写真の投稿許可、連投の間隔、保持するメッセージ数、チャット上部に出すお知らせ文もここで変えられます。表示名は固定制です（owner・個人アカウントはアカウント名、一般・共有VIPは端末で最初に決めた名前）。変更は最大30秒で全員に反映されます</div>
+              <div class="settings-row-desc">閉鎖すると owner 以外はチャットを<strong>閲覧も投稿もできなくなります</strong>（owner は閉鎖中も読めて投稿できます）。投稿の一時停止は閲覧だけ残して投稿を止めます。投稿できる最低ロール、写真の投稿許可、連投の間隔、保持するメッセージ数、チャット上部に出すお知らせ文もここで変えられます。これらの制限は owner だけが変更でき、owner 自身は制限を受けません。表示名は固定制です（owner・個人アカウントはアカウント名、一般・共有VIPは端末で最初に決めた名前）。変更は最大30秒で全員に反映されます</div>
             </div>
             <div class="settings-row-desc" id="ownerChatState">読み込み中…</div>
             <div class="wallpaper-custom-row">
               <label class="settings-row-desc"><input type="checkbox" id="ownerChatClosed" /> チャットを閉鎖する</label>
+              <label class="settings-row-desc"><input type="checkbox" id="ownerChatReadOnly" /> 投稿を一時停止する（閲覧のみ）</label>
               <label class="settings-row-desc"><input type="checkbox" id="ownerChatImagesAllowed" /> 写真の投稿を許可する</label>
             </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc">投稿できるのは
+                <select class="settings-text-input" id="ownerChatPostRole">
+                  <option value="free">全員</option>
+                  <option value="vip">VIP以上</option>
+                  <option value="owner">ownerだけ</option>
+                </select>
+              </label>
+            </div>
+            <div class="settings-row-desc" id="ownerChatPinned">固定メッセージ：なし</div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn" id="ownerChatUnpinBtn" type="button">固定を外す</button>
+            </div>
+            <div class="settings-row-desc">投稿禁止中の表示名（下のメッセージ一覧の「投稿禁止」でも追加できます）</div>
+            <div id="ownerChatMutedList"></div>
             <div class="wallpaper-custom-row">
               <label class="settings-row-desc">連投の間隔
                 <input type="number" class="settings-text-input" id="ownerChatRateSeconds" min="0" max="60" step="1" inputmode="numeric" /> 秒

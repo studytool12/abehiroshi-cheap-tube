@@ -2123,6 +2123,11 @@ function initOwnerPanel() {
    * メッセージの個別削除・全削除。一覧の文章は textContent で入れる。 */
   const chatState = document.getElementById('ownerChatState');
   const chatClosedEl = document.getElementById('ownerChatClosed');
+  const chatReadOnlyEl = document.getElementById('ownerChatReadOnly');
+  const chatPostRoleEl = document.getElementById('ownerChatPostRole');
+  const chatPinnedEl = document.getElementById('ownerChatPinned');
+  const chatUnpinBtn = document.getElementById('ownerChatUnpinBtn');
+  const chatMutedListEl = document.getElementById('ownerChatMutedList');
   const chatImagesEl = document.getElementById('ownerChatImagesAllowed');
   const chatRateEl = document.getElementById('ownerChatRateSeconds');
   const chatKeepEl = document.getElementById('ownerChatKeepMessages');
@@ -2137,13 +2142,67 @@ function initOwnerPanel() {
 
   function renderChatAdmin(data) {
     const cfg = data.config || {};
+    const postRoleLabel = cfg.postRole === 'owner' ? 'ownerだけ'
+      : cfg.postRole === 'vip' ? 'VIP以上' : '全員';
     if (chatState) {
       chatState.textContent = '今の状態：' + (cfg.closed ? '閉鎖中' : '開いています')
+        + (cfg.readOnly ? '／投稿は一時停止中' : '')
+        + '／投稿できるのは' + postRoleLabel
         + '／写真投稿は' + (cfg.imagesAllowed ? '許可' : '禁止')
         + '／連投間隔 ' + (cfg.rateSeconds ?? 3) + '秒'
         + '／保持 ' + (cfg.keepMessages ?? 200) + '件';
     }
     if (chatClosedEl) chatClosedEl.checked = cfg.closed === true;
+    if (chatReadOnlyEl) chatReadOnlyEl.checked = cfg.readOnly === true;
+    if (chatPostRoleEl) chatPostRoleEl.value = cfg.postRole || 'free';
+    if (chatPinnedEl) {
+      chatPinnedEl.textContent = cfg.pinned
+        ? '固定メッセージ：' + (cfg.pinned.name || '') + '「' + (cfg.pinned.text || '') + '」'
+        : '固定メッセージ：なし';
+    }
+    if (chatUnpinBtn) chatUnpinBtn.disabled = !cfg.pinned;
+    if (chatMutedListEl) {
+      chatMutedListEl.textContent = '';
+      const muted = Array.isArray(cfg.mutedNames) ? cfg.mutedNames : [];
+      if (muted.length === 0) {
+        const none = document.createElement('div');
+        none.className = 'settings-row-desc';
+        none.textContent = '投稿禁止中の人はいません';
+        chatMutedListEl.appendChild(none);
+      }
+      muted.forEach((name) => {
+        const row = document.createElement('div');
+        row.className = 'wallpaper-custom-row';
+        const label = document.createElement('span');
+        label.className = 'settings-row-desc';
+        label.textContent = name;
+        const unmuteBtn = document.createElement('button');
+        unmuteBtn.className = 'settings-danger-btn';
+        unmuteBtn.type = 'button';
+        unmuteBtn.textContent = '禁止を解除';
+        unmuteBtn.addEventListener('click', async () => {
+          unmuteBtn.disabled = true;
+          try {
+            const res = await fetch('/api/owner/chat/mute', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name, muted: false }),
+            });
+            const result = await res.json().catch(() => ({}));
+            if (res.ok && result.ok) { showChatMessage('投稿禁止を解除しました'); loadChatAdmin(); }
+            else showChatMessage(result.message || '解除に失敗しました');
+          } catch (_e) {
+            showChatMessage('認証サーバーに接続できませんでした');
+          } finally {
+            unmuteBtn.disabled = false;
+          }
+        });
+        row.appendChild(label);
+        row.appendChild(unmuteBtn);
+        chatMutedListEl.appendChild(row);
+      });
+    }
     if (chatImagesEl) chatImagesEl.checked = cfg.imagesAllowed !== false;
     if (chatRateEl) chatRateEl.value = cfg.rateSeconds ?? 3;
     if (chatKeepEl) chatKeepEl.value = cfg.keepMessages ?? 200;
@@ -2201,6 +2260,58 @@ function initOwnerPanel() {
         }
       });
       actionRow.appendChild(delBtn);
+      // v2.58: 固定と投稿禁止（owner 専用）。
+      if (m.text) {
+        const pinBtn = document.createElement('button');
+        pinBtn.className = 'settings-danger-btn';
+        pinBtn.type = 'button';
+        pinBtn.textContent = '固定する';
+        pinBtn.addEventListener('click', async () => {
+          pinBtn.disabled = true;
+          try {
+            const res = await fetch('/api/owner/chat/pin', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: m.id }),
+            });
+            const result = await res.json().catch(() => ({}));
+            if (res.ok && result.ok) { showChatMessage('固定しました'); loadChatAdmin(); }
+            else showChatMessage(result.message || '固定に失敗しました');
+          } catch (_e) {
+            showChatMessage('認証サーバーに接続できませんでした');
+          } finally {
+            pinBtn.disabled = false;
+          }
+        });
+        actionRow.appendChild(pinBtn);
+      }
+      if (m.name && m.name !== 'owner' && m.role !== 'owner') {
+        const muteBtn = document.createElement('button');
+        muteBtn.className = 'settings-danger-btn';
+        muteBtn.type = 'button';
+        muteBtn.textContent = '投稿禁止にする';
+        muteBtn.addEventListener('click', async () => {
+          if (!window.confirm('「' + m.name + '」を投稿禁止にしますか？閲覧はできます。')) return;
+          muteBtn.disabled = true;
+          try {
+            const res = await fetch('/api/owner/chat/mute', {
+              method: 'POST',
+              credentials: 'same-origin',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name: m.name, muted: true }),
+            });
+            const result = await res.json().catch(() => ({}));
+            if (res.ok && result.ok) { showChatMessage('投稿禁止にしました'); loadChatAdmin(); }
+            else showChatMessage(result.message || '投稿禁止に失敗しました');
+          } catch (_e) {
+            showChatMessage('認証サーバーに接続できませんでした');
+          } finally {
+            muteBtn.disabled = false;
+          }
+        });
+        actionRow.appendChild(muteBtn);
+      }
       row.appendChild(actionRow);
       chatListEl.appendChild(row);
     });
@@ -2229,6 +2340,8 @@ function initOwnerPanel() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             closed: !!(chatClosedEl && chatClosedEl.checked),
+            readOnly: !!(chatReadOnlyEl && chatReadOnlyEl.checked),
+            postRole: (chatPostRoleEl && chatPostRoleEl.value) || 'free',
             imagesAllowed: !!(chatImagesEl && chatImagesEl.checked),
             rateSeconds: Number(chatRateEl && chatRateEl.value),
             keepMessages: Number(chatKeepEl && chatKeepEl.value),
@@ -2250,6 +2363,26 @@ function initOwnerPanel() {
     });
   }
   if (chatRefreshBtn) chatRefreshBtn.addEventListener('click', loadChatAdmin);
+  if (chatUnpinBtn) {
+    chatUnpinBtn.addEventListener('click', async () => {
+      chatUnpinBtn.disabled = true;
+      try {
+        const res = await fetch('/api/owner/chat/pin', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: null }),
+        });
+        const result = await res.json().catch(() => ({}));
+        if (res.ok && result.ok) { showChatMessage('固定を外しました'); loadChatAdmin(); }
+        else showChatMessage(result.message || '固定解除に失敗しました');
+      } catch (_e) {
+        showChatMessage('認証サーバーに接続できませんでした');
+      } finally {
+        chatUnpinBtn.disabled = false;
+      }
+    });
+  }
   if (chatClearBtn) {
     chatClearBtn.addEventListener('click', async () => {
       if (!window.confirm('チャットのメッセージと写真を全部消しますか？取り消せません。')) return;

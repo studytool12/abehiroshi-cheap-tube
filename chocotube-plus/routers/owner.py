@@ -716,6 +716,18 @@ async def api_owner_chat_config(request: Request):
         payload["closed"] = data["closed"]
     if isinstance(data.get("imagesAllowed"), bool):
         payload["imagesAllowed"] = data["imagesAllowed"]
+    # v2.58: 投稿の一時停止・最低ロール・投稿禁止一覧・固定解除。
+    if isinstance(data.get("readOnly"), bool):
+        payload["readOnly"] = data["readOnly"]
+    if data.get("postRole") in ("free", "vip", "owner"):
+        payload["postRole"] = data["postRole"]
+    if isinstance(data.get("mutedNames"), list):
+        payload["mutedNames"] = [
+            name[:20] for name in data["mutedNames"]
+            if isinstance(name, str) and name.strip()
+        ][:100]
+    if data.get("pinned") is None and "pinned" in data:
+        payload["pinned"] = None
     for key in ("rateSeconds", "keepMessages"):
         value = data.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -761,6 +773,65 @@ async def api_owner_chat_clear(request: Request):
     if status != 200 or not result.get("ok"):
         return _chat_worker_error(status, "メッセージの全削除に失敗しました")
     return {"ok": True}
+
+
+async def _owner_chat_body(request: Request):
+    """owner 認証と JSON ボディ取得をまとめる。(token, data, error) を返す。"""
+    if not await is_owner(request):
+        return None, None, JSONResponse(
+            {"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return None, None, JSONResponse(
+            {"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        return None, None, JSONResponse(
+            {"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    return token, data, None
+
+
+@router.post("/api/owner/chat/pin")
+async def api_owner_chat_pin(request: Request):
+    """メッセージの固定／解除（v2.58・owner 専用）。id が null なら解除。"""
+    token, data, error = await _owner_chat_body(request)
+    if error is not None:
+        return error
+    if data.get("id") is not None and not _valid_chat_message_id(data.get("id")):
+        return JSONResponse(
+            {"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/chat/pin", {"token": token, "id": data.get("id")})
+    if status != 200 or not result.get("ok"):
+        message = ("そのメッセージは見つかりませんでした"
+                   if result.get("error") == "not_found"
+                   else "写真だけの投稿は固定できません"
+                   if result.get("error") == "pin_text_only"
+                   else "固定の変更に失敗しました")
+        return _chat_worker_error(status, message)
+    return {"ok": True, "config": result.get("config") or {}}
+
+
+@router.post("/api/owner/chat/mute")
+async def api_owner_chat_mute(request: Request):
+    """表示名の投稿禁止／解除（v2.58・owner 専用）。"""
+    token, data, error = await _owner_chat_body(request)
+    if error is not None:
+        return error
+    name = data.get("name")
+    if (not isinstance(name, str) or not name.strip() or len(name) > 20
+            or not isinstance(data.get("muted"), bool)):
+        return JSONResponse(
+            {"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/chat/mute",
+        {"token": token, "name": name.strip(), "muted": data["muted"]})
+    if status != 200 or not result.get("ok"):
+        return _chat_worker_error(status, "投稿禁止の変更に失敗しました")
+    return {"ok": True, "config": result.get("config") or {}}
 
 
 # ---------------------------------------------------------------------------
