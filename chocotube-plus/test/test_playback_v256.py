@@ -1,4 +1,4 @@
-"""v2.56 再生修理の回帰テスト：auto チェーン先頭が cloudflare であること。"""
+"""v2.56/v2.57 再生修理の回帰テスト：auto チェーン先頭が instance、次が cloudflare。"""
 import ast
 import pathlib
 
@@ -12,8 +12,9 @@ def test_worker_route_exists_and_is_first():
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "routes":
             names = [elt.elts[0].value for elt in node.value.elts]
-            assert names[0] == "cloudflare", names
-            assert "instance" in names and "gas" in names
+            assert names[0] == "instance", names
+            assert names[1] == "cloudflare", names
+            assert "gas" in names
             return
     raise AssertionError("routes list not found")
 

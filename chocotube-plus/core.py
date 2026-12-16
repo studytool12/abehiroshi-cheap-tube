@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # 表示専用のブランド名・バージョン（abehiroshi-cheap として独立）。
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
-APP_VERSION = "2.56"
+APP_VERSION = "2.57"
 
 
 def _site_name_from_env() -> str:
@@ -100,6 +100,8 @@ INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
 # - yt.chocolatemoo53.com: trending / search / 動画情報すべて応答。動画は
 #   adaptiveFormats（映像・音声分離）のみ返すため、前端は HQ モードで再生する。
 # - invidious.ducks.party: search / 動画情報とも応答（2026-12-14 確認）。
+# 2026-12-16 再実測（公開43件）: chocolatemoo 8/8 で回復、ducks は
+# 動画1/8（キャッシュ済みのみ）・検索は応答。Piped系も動画1/8止まり。
 FALLBACK_INSTANCES = [
     "https://yt.chocolatemoo53.com",
     "https://invidious.ducks.party",
@@ -115,7 +117,9 @@ FALLBACK_INSTANCES = [
 # 01:00 回では接続切断だったので不安定な可能性あり（末尾予備のみ）。
 SEARCH_ONLY_INSTANCES = ["https://invidious.materialio.us",
                          "https://y.com.sb"]
-VIDEO_ONLY_INSTANCES = ["https://invidious.darkness.services"]
+# v2.57: darkness.services は検索400未回復・動画もキャッシュ済みのみ
+# （2026-12-16実測）のため対象外。動画専用予備は現在なし。
+VIDEO_ONLY_INSTANCES = []
 _DISCOVERY_CATEGORIES = {"search", "search_suggestions", "popular",
                          "hashtag", "channel_search"}
 

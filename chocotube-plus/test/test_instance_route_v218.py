@@ -20,7 +20,7 @@ async def main():
     check("no worker playback fn", "_fetch_via_worker" not in src.split("async def _fetch_via_instance")[1].split("async def _fetch_via_vercel")[0]
           and '("cloudflare", _fetch' not in src)
     check("auto head is instance", '("instance", _fetch_via_instance)' in src)
-    check("3 instances", len(W._ALT_INVIDIOUS_INSTANCES)==3)
+    check("2 instances", len(W._ALT_INVIDIOUS_INSTANCES)==2)
     wh=(ROOT/"templates/watch.html").read_text()
     check("radio instance not cloudflare", 'value="instance">インスタンス' in wh and 'value="cloudflare"' not in wh)
 

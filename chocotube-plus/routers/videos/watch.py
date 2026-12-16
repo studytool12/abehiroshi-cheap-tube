@@ -1675,10 +1675,15 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
 # 2026-12-15実測: chocolatemoo 3/3・darkness 2/3・ducks 1/3 で
 # URL入り形式（googlevideo直URL）取得。健全性順に直列フェイルオーバーし、
 # 失敗したインスタンスは core の健全性記録で後回しになる。
+# v2.57: 公開インスタンス43件（Invidious公式レジストリ＋既知候補＋
+# Piped公式リスト）を2026-12-16に実測。URL入り形式が安定して返るのは
+# yt.chocolatemoo53.com のみ（8/8、googlevideo直URL、1.1〜3.3秒）。
+# invidious.ducks.party と Piped（private.coffee／ducks.party）は
+# 1/8（キャッシュ済み動画のみ、他は404／bot判定500）で予備止まり。
+# darkness.services は検索400未回復のため対象外として外した。
 _ALT_INVIDIOUS_INSTANCES = [
     "https://yt.chocolatemoo53.com",
     "https://invidious.ducks.party",
-    "https://invidious.darkness.services",
 ]
 _ALT_TIMEOUT = 10.0
 # altstream 全体デッドライン45秒（フロント打ち切り50秒に収める）。
@@ -2270,11 +2275,14 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # 飛ばす。全部クールダウン中なら期限が一番早い経路だけを
     # プローブとして試す。exclude は単一経路失敗時に altstream が
     # auto へ逃がす際、失敗済み経路を再試行しないため。
-    # v2.56: Invidious 全滅・GAS bot 判定のため、実測で最も成功する
-    # Cloudflare Worker を auto の先頭に復活（2026-12-16 実測 6/8）。
+    # v2.56: Cloudflare Worker を auto の先頭に復活（実測 6/8）。
+    # v2.57: 公開インスタンス43件の実測で yt.chocolatemoo53.com が
+    # 8/8 成功と回復していたため、データセンターIPでbot判定に弱い
+    # Cloudflare より前にインスタンス経路を戻し、Cloudflare は
+    # 2秒ヘッジの予備に回した（owner指摘 2026-12-16）。
     routes = [
-        ("cloudflare", _fetch_via_worker),
         ("instance", _fetch_via_instance),
+        ("cloudflare", _fetch_via_worker),
         ("gas", _fetch_via_gas),
         ("vercel", _fetch_via_vercel),
         ("self", _fetch_via_direct),
@@ -2315,7 +2323,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # Vercel → 直結へ進むため、darkness 等で再生できる確実性は
     # 落とさない。instance が速く成功すれば GAS は開始しない。
     rest = active
-    if [n for n, _ in active[:2]] == ["cloudflare", "instance"]:
+    if [n for n, _ in active[:2]] == ["instance", "cloudflare"]:
         rest = active[2:]
         _tasks = {}
         _started = time.monotonic()
