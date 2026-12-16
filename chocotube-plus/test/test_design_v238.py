@@ -29,11 +29,10 @@ global_css = read("templates/static/css/default/global.css")
 library_css = read("templates/static/css/default/library.css")
 
 # 1. 問い合わせ: 外部フォーム分離・遅延読み込み・送信先不変
-check("contact external details", 'class="contact-external"' in contact)
-check("contact iframe lazy data-src", 'data-src="https://docs.google.com/forms/' in contact
-      and '<iframe\n      src=' not in contact)
-check("contact destination unchanged",
-      contact.count("1FAIpQLSdjozOQ4mH-QdhKxro6O8VgRB1EgxSDu_oqcBqDgfOQ5P2bBg") == 3)
+# v2.53: Googleフォームと付随リンク・ボタンは削除済み
+check("contact google form removed", "docs.google.com/forms" not in contact
+      and "contact-external" not in contact
+      and "contact-direct-btn" not in contact)
 check("contact send label", "要望を送信" in contact)
 check("contact radius unified", "border-radius: 0;" not in contact)
 

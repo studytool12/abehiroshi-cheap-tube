@@ -26,54 +26,6 @@
   margin-bottom: 20px;
   line-height: 1.6;
 }
-.contact-form-wrap {
-  background: var(--card-bg, rgba(20,25,40,0.7));
-  border: 1px solid var(--card-border, rgba(99,115,150,0.18));
-  border-radius: 16px;
-  overflow: hidden;
-  margin-top: 32px;
-}
-.contact-form-wrap iframe {
-  width: 100%;
-  height: calc(100vh - 240px);
-  min-height: 560px;
-  border: none;
-  display: block;
-}
-.contact-note {
-  padding: 12px 18px;
-  font-size: .8125rem;
-  color: var(--text-secondary, #8a9bb0);
-  border-top: 1px solid var(--card-border, rgba(99,115,150,0.15));
-  text-align: center;
-}
-.contact-note a {
-  color: var(--accent-secondary);
-  text-decoration: none;
-}
-.contact-note a:hover { text-decoration: underline; }
-.contact-direct-btn {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: .875rem;
-  font-weight: 600;
-  color: var(--accent-secondary);
-  text-decoration: none;
-  min-height: 48px;
-  padding: 8px 16px;
-  border: 1px solid rgba(var(--accent-rgb), 0.35);
-  border-radius: 999px;
-  background: rgba(var(--accent-rgb), 0.08);
-  transition: background .15s, border-color .15s, color .15s;
-  white-space: nowrap;
-}
-.contact-direct-btn:hover {
-  background: rgba(var(--accent-rgb), 0.18);
-  border-color: rgba(var(--accent-rgb), 0.6);
-  color: #f5ead8;
-}
 /* 要望フォーム（v1.25・ブラウザから直接 Worker へ送る） */
 .contact-feedback-wrap {
   background: var(--card-bg, rgba(20,25,40,0.7));
@@ -129,22 +81,6 @@
   color: var(--text-secondary, #8a9bb0);
   line-height: 1.5;
 }
-/* v2.38: 外部フォームは折りたたんで分離（白い埋め込みを常時出さない） */
-.contact-external { margin-top: 32px; }
-.contact-external > summary {
-  display: flex; align-items: center; gap: 10px; cursor: pointer;
-  min-height: 48px; padding: 12px 20px; list-style: none;
-  background: var(--card-bg, rgba(20,25,40,0.7));
-  border: 1px solid var(--card-border, rgba(99,115,150,0.18));
-  border-radius: 16px; font-size: 1rem; font-weight: 700;
-  color: var(--text-primary, #e2e8f0);
-}
-.contact-external > summary::-webkit-details-marker { display: none; }
-.contact-external .contact-external-desc {
-  font-size: .875rem; color: var(--text-secondary, #8a9bb0);
-  line-height: 1.65; margin: 14px 4px 0;
-}
-.contact-external[open] .contact-form-wrap { margin-top: 16px; }
 </style>
 {% endblock %}
 {% block content %}
@@ -152,10 +88,6 @@
   <div class="contact-header">
     <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="22" height="22"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></svg>
     <h1 class="contact-title">お問い合わせ</h1>
-    <a href="https://docs.google.com/forms/d/e/1FAIpQLSdjozOQ4mH-QdhKxro6O8VgRB1EgxSDu_oqcBqDgfOQ5P2bBg/viewform" target="_blank" rel="noopener" class="contact-direct-btn">
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" width="14" height="14"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-      外部フォームを開く
-    </a>
   </div>
   <p class="contact-desc">バグ報告・機能追加のリクエスト・質問など、なんでもお気軽にどうぞ。</p>
 
@@ -170,35 +102,10 @@
     </div>
   </div>
 
-  <!-- v2.38: 白い外部フォームは折りたたみ、開いたときだけ読み込む。
-       送信先は従来どおり Google フォーム（変更なし）。 -->
-  <details class="contact-external" id="contactExternal">
-    <summary>外部フォーム（Googleフォーム）を使う</summary>
-    <p class="contact-external-desc">こちらは外部サービス（Googleフォーム）です。開くと Google のフォームが表示され、入力内容は Google へ送信されます。上の要望フォームで足りる場合は、そちらがおすすめです。</p>
-  <div class="contact-form-wrap">
-    <iframe
-      data-src="https://docs.google.com/forms/d/e/1FAIpQLSdjozOQ4mH-QdhKxro6O8VgRB1EgxSDu_oqcBqDgfOQ5P2bBg/viewform?embedded=true"
-      title="お問い合わせフォーム（Googleフォーム）"
-      loading="lazy"
-    >読み込み中...</iframe>
-    <div class="contact-note">
-      フォームが表示されない場合は
-      <a href="https://docs.google.com/forms/d/e/1FAIpQLSdjozOQ4mH-QdhKxro6O8VgRB1EgxSDu_oqcBqDgfOQ5P2bBg/viewform" target="_blank" rel="noopener">こちら</a>
-      から直接開いてください。
-    </div>
-  </div>
-  </details>
 </main>
 
 <script>
 (function(){
-  /* v2.38: 外部フォームは開いたときだけ iframe を読み込む（白画面と帯域対策） */
-  var ext = document.getElementById('contactExternal');
-  if (ext) ext.addEventListener('toggle', function () {
-    if (!ext.open) return;
-    var frame = ext.querySelector('iframe[data-src]');
-    if (frame) { frame.src = frame.getAttribute('data-src'); frame.removeAttribute('data-src'); }
-  });
   /* 要望フォーム（v1.25）：ブラウザから直接 Worker へ送る（Render は通らない）。 */
   var WORKER_FEEDBACK_URL = 'https://abe.abehiroshi-cheap.workers.dev/api/feedback';
   var textEl = document.getElementById('feedbackText');
