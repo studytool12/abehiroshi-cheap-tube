@@ -1116,6 +1116,7 @@ function initOwnerPanel() {
       // 個人ユーザー一覧も最初から読み込む（以前は「更新」を押すまで
       // 空に見えていた）。
       if (typeof loadUsers === 'function') loadUsers();
+      if (typeof loadChatAdmin === 'function') loadChatAdmin();
     }
   };
 
@@ -2113,6 +2114,161 @@ function initOwnerPanel() {
         showUserMessage(e.message);
       } finally {
         userCreateBtn.disabled = false;
+      }
+    });
+  }
+
+  /* チャット管理（v2.54・owner 専用）。
+   * 閉鎖・写真許可・連投間隔・保持件数・お知らせ文の設定と、
+   * メッセージの個別削除・全削除。一覧の文章は textContent で入れる。 */
+  const chatState = document.getElementById('ownerChatState');
+  const chatClosedEl = document.getElementById('ownerChatClosed');
+  const chatImagesEl = document.getElementById('ownerChatImagesAllowed');
+  const chatRateEl = document.getElementById('ownerChatRateSeconds');
+  const chatKeepEl = document.getElementById('ownerChatKeepMessages');
+  const chatNoticeEl = document.getElementById('ownerChatNotice');
+  const chatSaveBtn = document.getElementById('ownerChatConfigSaveBtn');
+  const chatRefreshBtn = document.getElementById('ownerChatRefreshBtn');
+  const chatClearBtn = document.getElementById('ownerChatClearBtn');
+  const chatCountEl = document.getElementById('ownerChatCount');
+  const chatListEl = document.getElementById('ownerChatList');
+  const chatMessageEl = document.getElementById('ownerChatMessage');
+  const showChatMessage = (text) => { if (chatMessageEl) chatMessageEl.textContent = text; };
+
+  function renderChatAdmin(data) {
+    const cfg = data.config || {};
+    if (chatState) {
+      chatState.textContent = '今の状態：' + (cfg.closed ? '閉鎖中' : '開いています')
+        + '／写真投稿は' + (cfg.imagesAllowed ? '許可' : '禁止')
+        + '／連投間隔 ' + (cfg.rateSeconds ?? 3) + '秒'
+        + '／保持 ' + (cfg.keepMessages ?? 200) + '件';
+    }
+    if (chatClosedEl) chatClosedEl.checked = cfg.closed === true;
+    if (chatImagesEl) chatImagesEl.checked = cfg.imagesAllowed !== false;
+    if (chatRateEl) chatRateEl.value = cfg.rateSeconds ?? 3;
+    if (chatKeepEl) chatKeepEl.value = cfg.keepMessages ?? 200;
+    if (chatNoticeEl) chatNoticeEl.value = cfg.notice || '';
+    if (chatCountEl) chatCountEl.textContent = '保存中 ' + (data.count ?? 0) + ' 件';
+    if (!chatListEl) return;
+    chatListEl.textContent = '';
+    const messages = Array.isArray(data.messages) ? data.messages : [];
+    if (messages.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'settings-row-desc';
+      empty.textContent = 'メッセージはありません';
+      chatListEl.appendChild(empty);
+      return;
+    }
+    messages.forEach((m) => {
+      const row = document.createElement('div');
+      row.className = 'settings-row settings-row--col';
+      row.style.marginBottom = '8px';
+      const head = document.createElement('div');
+      head.className = 'settings-row-label';
+      const when = m.ts ? new Date(m.ts).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      head.textContent = (m.name || '') + '（' + (m.role || 'free') + '）' + when + (m.image ? '・写真つき' : '');
+      row.appendChild(head);
+      if (m.text) {
+        const body = document.createElement('div');
+        body.className = 'settings-row-desc';
+        body.style.whiteSpace = 'pre-wrap';
+        body.textContent = m.text;
+        row.appendChild(body);
+      }
+      const actionRow = document.createElement('div');
+      actionRow.className = 'wallpaper-custom-row';
+      const delBtn = document.createElement('button');
+      delBtn.className = 'settings-danger-btn';
+      delBtn.type = 'button';
+      delBtn.textContent = '削除';
+      delBtn.addEventListener('click', async () => {
+        if (!window.confirm('このメッセージを削除しますか？取り消せません。')) return;
+        delBtn.disabled = true;
+        try {
+          const res = await fetch('/api/owner/chat/delete', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: m.id }),
+          });
+          const result = await res.json().catch(() => ({}));
+          if (res.ok && result.ok) { showChatMessage('削除しました'); loadChatAdmin(); }
+          else showChatMessage(result.message || '削除に失敗しました');
+        } catch (_e) {
+          showChatMessage('認証サーバーに接続できませんでした');
+        } finally {
+          delBtn.disabled = false;
+        }
+      });
+      actionRow.appendChild(delBtn);
+      row.appendChild(actionRow);
+      chatListEl.appendChild(row);
+    });
+  }
+
+  async function loadChatAdmin() {
+    if (!chatState) return;
+    try {
+      const res = await fetch('/api/owner/chat', { credentials: 'same-origin' });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok) renderChatAdmin(data);
+      else chatState.textContent = data.message || '読み込めませんでした';
+    } catch (_e) {
+      chatState.textContent = '認証サーバーに接続できませんでした';
+    }
+  }
+
+  if (chatSaveBtn) {
+    chatSaveBtn.addEventListener('click', async () => {
+      chatSaveBtn.disabled = true;
+      showChatMessage('保存中…');
+      try {
+        const res = await fetch('/api/owner/chat/config', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            closed: !!(chatClosedEl && chatClosedEl.checked),
+            imagesAllowed: !!(chatImagesEl && chatImagesEl.checked),
+            rateSeconds: Number(chatRateEl && chatRateEl.value),
+            keepMessages: Number(chatKeepEl && chatKeepEl.value),
+            notice: (chatNoticeEl && chatNoticeEl.value) || '',
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) {
+          showChatMessage('保存しました（最大30秒で全員に反映されます）');
+          loadChatAdmin();
+        } else {
+          showChatMessage(data.message || '保存に失敗しました');
+        }
+      } catch (_e) {
+        showChatMessage('認証サーバーに接続できませんでした');
+      } finally {
+        chatSaveBtn.disabled = false;
+      }
+    });
+  }
+  if (chatRefreshBtn) chatRefreshBtn.addEventListener('click', loadChatAdmin);
+  if (chatClearBtn) {
+    chatClearBtn.addEventListener('click', async () => {
+      if (!window.confirm('チャットのメッセージと写真を全部消しますか？取り消せません。')) return;
+      chatClearBtn.disabled = true;
+      showChatMessage('削除中…');
+      try {
+        const res = await fetch('/api/owner/chat/clear', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({}),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok) { showChatMessage('全部消しました'); loadChatAdmin(); }
+        else showChatMessage(data.message || '全削除に失敗しました');
+      } catch (_e) {
+        showChatMessage('認証サーバーに接続できませんでした');
+      } finally {
+        chatClearBtn.disabled = false;
       }
     });
   }

@@ -117,6 +117,16 @@
  *                                     KV（ABE_CONFIG）に chat:messages として
  *                                     最新200件だけ保存する。IP ごとに
  *                                     3秒の連投制限つき。
+ *                                     v2.54：写真投稿（圧縮済み data URL を
+ *                                     chat:img:<id> に保存）、表示名固定
+ *                                     （owner・個人アカウントはサーバー側で
+ *                                     名前を固定）、owner のチャット閉鎖・
+ *                                     設定（chat:config）に対応。
+ *   - GET  /api/chat/image            : チャット写真の取得（ログイン必須・v2.54）。
+ *   - GET  /api/owner/chat            : チャット管理の状態取得（owner 専用・v2.54）。
+ *   - POST /api/owner/chat/config     : チャット設定の変更（owner 専用・v2.54）。
+ *   - POST /api/owner/chat/delete     : メッセージ1件の削除（owner 専用・v2.54）。
+ *   - POST /api/owner/chat/clear      : メッセージ全削除（owner 専用・v2.54）。
  *   - GET  /api/stats/cache           : キャッシュの HIT／MISS 数とヒット率
  *                                     （v1.28・owner 専用）。保存中の件数も返す。
  *   - POST /api/owner/cache/clear     : キャッシュを全部削除する（v1.28・owner 専用）。
@@ -379,6 +389,30 @@ export default {
     if (request.method === "POST" && url.pathname === "/api/chat") {
       return handleChatPost(request, env).catch(() =>
         chatJsonResponse({ ok: false, error: "chat_error" }, 500));
+    }
+
+    // v2.54 チャット写真の取得（ログイン必須）。img タグから直接読むため
+    // CORS つき。失敗しても素の 500 にしない。
+    if (request.method === "GET" && url.pathname === "/api/chat/image") {
+      return handleChatImage(request, env, url).catch(() =>
+        chatJsonResponse({ ok: false, error: "chat_error" }, 500));
+    }
+
+    // v2.54 チャット管理（owner 専用）。設定・閉鎖・削除。
+    if (request.method === "GET" && url.pathname === "/api/owner/chat") {
+      return handleOwnerChatGet(request, env, url);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/chat/config") {
+      return handleOwnerChatConfig(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/chat/delete") {
+      return handleOwnerChatDelete(request, env);
+    }
+
+    if (request.method === "POST" && url.pathname === "/api/owner/chat/clear") {
+      return handleOwnerChatClear(request, env);
     }
 
     // v1.28 キャッシュのヒット率と削除（owner 専用）。
@@ -1726,6 +1760,75 @@ const CHAT_MESSAGES_KEY = "chat:messages";
 // 一覧取得（ポーリング）では list しない（KV list の無料枠が小さい）。
 const CHAT_MSG_PREFIX = "chat:msg:";
 const CHAT_MSG_TTL_SECONDS = 7 * 24 * 3600;
+// v2.54: 写真投稿。フロントが canvas で長辺1280px・300KB目標に圧縮した
+// data URL（jpeg/png/webp）を送る。Worker は形式と大きさを検証して
+// chat:img:<メッセージid> に保存し（TTL 7日）、メッセージ本体には
+// image:true だけを持たせる（一覧ポーリングに写真本体を含めない）。
+// 上限は base64 部分で約560KB（実バイト約420KB）。KV の値上限（25MB）
+// には十分収まるが、無料枠の容量（1GB）と帯域を守るため厳しめにする。
+const CHAT_IMG_PREFIX = "chat:img:";
+const CHAT_IMG_TTL_SECONDS = 7 * 24 * 3600;
+const CHAT_IMAGE_MAX_B64_LENGTH = 560 * 1024;
+const CHAT_IMAGE_DATA_URL_RE =
+  /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/;
+// v2.54: チャット設定（owner パネルから変更）。chat:config に JSON で保存。
+// closed=true の間は owner 以外は閲覧も投稿もできない（閉鎖）。
+// 読み取りはポーリングのたびに KV を叩かないよう isolate 内に30秒
+// キャッシュする（owner の変更は最大30秒で全 isolate に行き渡る。
+// 変更した isolate 自身は即時反映する）。
+const CHAT_CONFIG_KEY = "chat:config";
+const CHAT_CONFIG_CACHE_MS = 30000;
+const CHAT_CONFIG_DEFAULTS = {
+  closed: false,
+  imagesAllowed: true,
+  rateSeconds: CHAT_RATE_INTERVAL_SECONDS,
+  keepMessages: CHAT_KEEP_MESSAGES,
+  notice: "",
+};
+let chatConfigCache = { value: null, at: 0 };
+
+/** 保存済み設定を正規化する。壊れていたら既定値。 */
+function normalizeChatConfig(raw) {
+  const cfg = { ...CHAT_CONFIG_DEFAULTS };
+  if (!raw || typeof raw !== "object") return cfg;
+  if (typeof raw.closed === "boolean") cfg.closed = raw.closed;
+  if (typeof raw.imagesAllowed === "boolean") cfg.imagesAllowed = raw.imagesAllowed;
+  if (Number.isFinite(raw.rateSeconds)) {
+    cfg.rateSeconds = Math.min(60, Math.max(0, Math.floor(raw.rateSeconds)));
+  }
+  if (Number.isFinite(raw.keepMessages)) {
+    cfg.keepMessages = Math.min(500, Math.max(10, Math.floor(raw.keepMessages)));
+  }
+  if (typeof raw.notice === "string") cfg.notice = raw.notice.slice(0, 200);
+  return cfg;
+}
+
+/** チャット設定を読む（30秒キャッシュつき）。読めなければ既定値。 */
+async function readChatConfig(env) {
+  const now = Date.now();
+  if (chatConfigCache.value && now - chatConfigCache.at < CHAT_CONFIG_CACHE_MS) {
+    return chatConfigCache.value;
+  }
+  let cfg = { ...CHAT_CONFIG_DEFAULTS };
+  try {
+    const raw = await env.ABE_CONFIG.get(CHAT_CONFIG_KEY);
+    if (raw) cfg = normalizeChatConfig(JSON.parse(raw));
+  } catch (_e) {
+    // 読めないときは既定値（閉鎖されていない扱い）で続行する。
+    // 設定取得の障害でチャット全体を止めないため。
+    return cfg;
+  }
+  chatConfigCache = { value: cfg, at: now };
+  return cfg;
+}
+
+/** チャット設定を保存し、この isolate のキャッシュも即時更新する。 */
+async function writeChatConfig(env, cfg) {
+  const normalized = normalizeChatConfig(cfg);
+  await env.ABE_CONFIG.put(CHAT_CONFIG_KEY, JSON.stringify(normalized));
+  chatConfigCache = { value: normalized, at: Date.now() };
+  return normalized;
+}
 // proof2（Render 発行のランダム短寿命トークン "chat2." + 43文字）の
 // introspect 結果キャッシュ。isolate 内メモリのみで、キーは
 // sha256(proof2)、値は { exp（UNIX秒）, generation }。
@@ -1812,7 +1915,11 @@ async function chatProof2Role(proof, gen) {
 }
 
 /**
- * チャットの認証を行う。戻り値は role（"owner" / "vip" / "free"）か null。
+ * チャットの認証を行う。戻り値は { role, fixedName } か null。
+ * role は "owner" / "vip" / "free"。fixedName は v2.54 の表示名固定用で、
+ * サーバー側で名前を確定できる場合だけ入る（owner は "owner"、個人
+ * アカウントはアカウント名）。共有合言葉の VIP と free は個人を特定
+ * できないため fixedName は空で、フロントの端末固定に任せる。
  * - token があれば既存の VIP／owner トークンとして KV で照合する。
  * - token が無ければ proof を見る。proof 欄にはアプリ（Render）の
  *   /api/chat/bootstrap がログイン済みブラウザにだけ返す資格が入る。
@@ -1827,13 +1934,17 @@ async function chatAuthRole(env, creds) {
   if (creds && typeof creds.token === "string" && creds.token) {
     try {
       const shared = await getTokenRole(env, creds.token);
-      if (shared) return shared;
+      if (shared) {
+        return { role: shared, fixedName: shared === "owner" ? "owner" : "" };
+      }
       // v1.78：個人トークンでも照合する。レベル1以上は VIP バッジ扱い、
       // 一般レベルは free バッジ扱い。停止中・無効な個人トークンは null。
+      // v2.54：表示名はアカウント名で固定する（なりすまし防止）。
       const rec = await resolveUserToken(env, creds.token);
       if (rec) {
         const level = USER_LEVELS.includes(rec.level) ? rec.level : 0;
-        return level >= 1 ? "vip" : "free";
+        const fixedName = typeof rec.name === "string" ? rec.name.trim() : "";
+        return { role: level >= 1 ? "vip" : "free", fixedName };
       }
     } catch (_e) {
       // KV 照合が例外を投げても 500 で落とさず、下の proof 照合へ
@@ -1855,7 +1966,10 @@ async function chatAuthRole(env, creds) {
   } catch (_e) {
     gen = 0;
   }
-  if (proof.startsWith("chat2.")) return chatProof2Role(proof, gen);
+  if (proof.startsWith("chat2.")) {
+    const role = await chatProof2Role(proof, gen);
+    return role ? { role, fixedName: "" } : null;
+  }
   // 旧 proof（第1段階の移行互換）。照合候補は「世代つき」の値だけに
   // する。世代なしの公開マーカー（RENDER_AUTH_COOKIE_VALUE そのもの）
   // は、公開情報から誰でも
@@ -1863,7 +1977,7 @@ async function chatAuthRole(env, creds) {
   // Cookie 値を必ず「マーカー:世代」で発行するので、正規の free
   // ユーザーが締め出されることはない。
   const expected = await sha256Hex(`chatproof:${RENDER_AUTH_COOKIE_VALUE}:${gen}`);
-  if (timingSafeEqual(expected, proof)) return "free";
+  if (timingSafeEqual(expected, proof)) return { role: "free", fixedName: "" };
   return null;
 }
 
@@ -1884,13 +1998,17 @@ function normalizeChatMessage(m) {
       || (typeof m.id !== "string" && typeof m.id !== "number")
       || typeof m.name !== "string" || typeof m.text !== "string"
       || !Number.isFinite(m.ts)) return null;
-  return {
+  const normalized = {
     id: String(m.id),
     name: m.name,
     role: m.role === "owner" || m.role === "vip" ? m.role : "free",
     text: m.text,
     ts: m.ts,
   };
+  // v2.54: 写真つきメッセージ。写真本体は chat:img:<id> にあり、
+  // ここには有無だけを持たせる（一覧を軽く保つ）。
+  if (m.image === true) normalized.image = true;
+  return normalized;
 }
 
 function chatMsgKey(message) {
@@ -1949,32 +2067,76 @@ async function readChatMessages(env) {
  * GET /api/chat?after=<id>&token=...&proof=...
  * ログイン済みユーザーだけが読める。after より新しいメッセージだけを
  * 古い順で返す（after 無しなら保持している全件）。
- * 成功: { ok: true, role, messages: [{ id, name, role, text, ts }] }
+ * 成功: { ok: true, role, closed, imagesAllowed, notice,
+ *         messages: [{ id, name, role, text, ts, image? }] }
  * 未ログイン: 401 { ok: false, error: "login_required" }
+ * 閉鎖中（owner 以外）: 403 { ok: false, error: "chat_closed", notice }
  */
 async function handleChatList(request, env, url) {
-  const role = await chatAuthRole(env, {
+  const auth = await chatAuthRole(env, {
     token: url.searchParams.get("token") || "",
     proof: url.searchParams.get("proof") || "",
   });
-  if (!role) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+  if (!auth) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+  const cfg = await readChatConfig(env);
+  // v2.54: 閉鎖中は owner 以外は閲覧もできない。owner は確認と
+  // 告知のために通常通り読める。
+  if (cfg.closed && auth.role !== "owner") {
+    return chatJsonResponse(
+      { ok: false, error: "chat_closed", notice: cfg.notice }, 403);
+  }
   const after = url.searchParams.get("after") || "";
   const all = await readChatMessages(env);
   const messages = after ? all.filter((m) => String(m.id) > after) : all;
-  return chatJsonResponse({ ok: true, role, messages });
+  return chatJsonResponse({
+    ok: true,
+    role: auth.role,
+    closed: cfg.closed,
+    imagesAllowed: cfg.imagesAllowed,
+    notice: cfg.notice,
+    messages,
+  });
 }
 
 /**
  * POST /api/chat
- * リクエスト JSON: { "name": "表示名", "text": "本文", "token": "VIP/owner トークン（あれば）", "proof": "free 用 proof（あれば）" }
- * 成功: { ok: true, message: { id, name, role, text, ts } }
- * 未ログイン: 401 / 連投: 429 { ok: false, error: "too_fast" } / 入力不正: 400
+ * リクエスト JSON: { "name": "表示名", "text": "本文",
+ *   "image": "圧縮済み写真の data URL（任意・v2.54）",
+ *   "token": "VIP/owner トークン（あれば）", "proof": "free 用 proof（あれば）" }
+ * 成功: { ok: true, message: { id, name, role, text, ts, image? } }
+ * 未ログイン: 401 / 閉鎖中: 403 chat_closed / 写真禁止中: 403 images_disabled
+ * 連投: 429 { ok: false, error: "too_fast" } / 入力不正: 400
  */
 async function handleChatPost(request, env) {
   const body = await readJsonBody(request);
   if (!body) return chatJsonResponse({ ok: false, error: "invalid_request" }, 400);
-  const role = await chatAuthRole(env, body);
-  if (!role) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+  const auth = await chatAuthRole(env, body);
+  if (!auth) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+  const role = auth.role;
+  const cfg = await readChatConfig(env);
+  // v2.54: 閉鎖中は owner 以外は投稿できない。
+  if (cfg.closed && role !== "owner") {
+    return chatJsonResponse(
+      { ok: false, error: "chat_closed", notice: cfg.notice }, 403);
+  }
+
+  // v2.54: 写真（任意）。フロントで圧縮済みの data URL だけを受ける。
+  // 形式（jpeg/png/webp）と大きさをここでも検証する（フロントを
+  // 信用しない）。写真があるときは本文が空でもよい。
+  let imageDataUrl = "";
+  if (body.image !== undefined && body.image !== null && body.image !== "") {
+    if (!cfg.imagesAllowed && role !== "owner") {
+      return chatJsonResponse({ ok: false, error: "images_disabled" }, 403);
+    }
+    if (typeof body.image !== "string") {
+      return chatJsonResponse({ ok: false, error: "invalid_image" }, 400);
+    }
+    const match = CHAT_IMAGE_DATA_URL_RE.exec(body.image);
+    if (!match || match[2].length > CHAT_IMAGE_MAX_B64_LENGTH) {
+      return chatJsonResponse({ ok: false, error: "invalid_image" }, 400);
+    }
+    imageDataUrl = body.image;
+  }
 
   // 改行・タブ以外の制御文字は取り除く（表示崩れ・なりすまし対策。
   // HTML エスケープは表示側でも行う）。
@@ -1982,14 +2144,17 @@ async function handleChatPost(request, env) {
     .replace(/\r\n?/g, "\n")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "")
     .trim();
-  if (!text || [...text].length > CHAT_MAX_TEXT_LENGTH) {
+  if ((!text && !imageDataUrl) || [...text].length > CHAT_MAX_TEXT_LENGTH) {
     return chatJsonResponse({ ok: false, error: "invalid_text" }, 400);
   }
-  // 名前に改行・制御文字は入れない。長すぎる名前はエラーにせず
-  // 20文字で切り捨てる（保存済み表示名が長いだけで全投稿が
-  // 失敗する事態を避ける。サロゲートペアを割らないよう
-  // コードポイント単位で切る）。
-  let name = (typeof body.name === "string" ? body.name : "")
+  // v2.54: 表示名は固定。owner・個人アカウントはサーバー側で確定した
+  // 名前を使い、入力された名前は無視する（なりすまし防止）。
+  // 共有合言葉の VIP と free はフロントの端末固定に任せ、ここでは
+  // 従来通り入力名を受ける。名前に改行・制御文字は入れない。
+  // 長すぎる名前はエラーにせず20文字で切り捨てる（保存済み表示名が
+  // 長いだけで全投稿が失敗する事態を避ける。サロゲートペアを
+  // 割らないようコードポイント単位で切る）。
+  let name = (auth.fixedName || (typeof body.name === "string" ? body.name : ""))
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .trim();
   name = [...name].slice(0, CHAT_MAX_NAME_LENGTH).join("").trim();
@@ -1997,14 +2162,14 @@ async function handleChatPost(request, env) {
 
   // 連投判定〜保存までを直列化する（同時投稿の競合防止）。
   return withChatWriteLock(async () => {
-  // 連投制限：同一 IP の前回投稿から3秒未満なら 429。
+  // 連投制限：同一 IP の前回投稿から設定間隔（既定3秒）未満なら 429。
   const clientIp = getClientIp(request);
   const rateKey = `chat_rate:${clientIp}`;
   const nowMs = Date.now();
   try {
     const lastRaw = await env.ABE_CONFIG.get(rateKey);
     const last = lastRaw === null ? 0 : Number(lastRaw) || 0;
-    if (nowMs - last < CHAT_RATE_INTERVAL_SECONDS * 1000) {
+    if (nowMs - last < cfg.rateSeconds * 1000) {
       return chatJsonResponse({ ok: false, error: "too_fast" }, 429);
     }
   } catch (_e) {
@@ -2016,7 +2181,7 @@ async function handleChatPost(request, env) {
   // 全ロールの送信が失敗する（実際に起きた障害）。必ず 60 以上にする。
   try {
     await env.ABE_CONFIG.put(rateKey, String(nowMs), {
-      expirationTtl: Math.max(60, CHAT_RATE_INTERVAL_SECONDS * 10),
+      expirationTtl: Math.max(60, cfg.rateSeconds * 10),
     });
   } catch (_e) {
     // 記録できなくても投稿は続行する（制限はベストエフォート）。
@@ -2039,6 +2204,19 @@ async function handleChatPost(request, env) {
     text,
     ts: nowMs,
   };
+  if (imageDataUrl) message.image = true;
+  // v2.54: 写真本体を先に保存する。失敗したらまだ何も保存していない
+  // ので、安全にエラーを返して再送してもらえる（写真の消えた
+  // メッセージを残さない）。
+  if (imageDataUrl) {
+    try {
+      await env.ABE_CONFIG.put(CHAT_IMG_PREFIX + message.id, imageDataUrl, {
+        expirationTtl: CHAT_IMG_TTL_SECONDS,
+      });
+    } catch (_e) {
+      return chatJsonResponse({ ok: false, error: "store_failed" }, 500);
+    }
+  }
   // まず1件1キーで保存する（競合で消えない保存）。次に、過去に
   // 配列競合で消えた投稿が個別キーに残っていれば拾ってマージする。
   let msgKeySaved = false;
@@ -2053,7 +2231,7 @@ async function handleChatPost(request, env) {
   const orphans = await readOrphanChatMessages(env, knownIds);
   const kept = [...messages, ...orphans, message]
     .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))
-    .slice(-CHAT_KEEP_MESSAGES);
+    .slice(-cfg.keepMessages);
   try {
     await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(kept));
     // 別 isolate の同時投稿に上書きされていたら、マージして書き直す。
@@ -2066,7 +2244,7 @@ async function handleChatPost(request, env) {
         && after.some((m) => !keptIds.has(m.id))) {
       const merged = [...after, ...kept.filter((m) => !after.some((a) => a.id === m.id))]
         .sort((a, b) => (String(a.id) < String(b.id) ? -1 : 1))
-        .slice(-CHAT_KEEP_MESSAGES);
+        .slice(-cfg.keepMessages);
       await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(merged));
     }
   } catch (_e) {
@@ -2078,6 +2256,169 @@ async function handleChatPost(request, env) {
   }
   return chatJsonResponse({ ok: true, message });
   });
+}
+
+/**
+ * GET /api/chat/image?id=<メッセージid>&token=...&proof=...（v2.54）
+ * チャット写真の取得。ログイン必須で、閉鎖中は owner だけ。
+ * 写真は投稿後に変わらないので、ブラウザには private の長期キャッシュを
+ * 許す（共有キャッシュには載せない。ログイン必須のため）。
+ */
+async function handleChatImage(request, env, url) {
+  const auth = await chatAuthRole(env, {
+    token: url.searchParams.get("token") || "",
+    proof: url.searchParams.get("proof") || "",
+  });
+  if (!auth) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+  const cfg = await readChatConfig(env);
+  if (cfg.closed && auth.role !== "owner") {
+    return chatJsonResponse({ ok: false, error: "chat_closed" }, 403);
+  }
+  const id = url.searchParams.get("id") || "";
+  // メッセージ id は "<UNIXミリ秒>:<16進>" 形式。それ以外は探さない。
+  if (!/^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(id)) {
+    return chatJsonResponse({ ok: false, error: "not_found" }, 404);
+  }
+  let raw = null;
+  try {
+    raw = await env.ABE_CONFIG.get(CHAT_IMG_PREFIX + id);
+  } catch (_e) {
+    raw = null;
+  }
+  const match = typeof raw === "string" ? CHAT_IMAGE_DATA_URL_RE.exec(raw) : null;
+  if (!match) return chatJsonResponse({ ok: false, error: "not_found" }, 404);
+  let bytes;
+  try {
+    const binary = atob(match[2]);
+    bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  } catch (_e) {
+    return chatJsonResponse({ ok: false, error: "not_found" }, 404);
+  }
+  return new Response(bytes, {
+    status: 200,
+    headers: {
+      "Content-Type": `image/${match[1]}`,
+      "Cache-Control": "private, max-age=604800, immutable",
+      "X-Content-Type-Options": "nosniff",
+      ...chatCorsHeaders(),
+    },
+  });
+}
+
+/**
+ * チャット管理（owner 専用・v2.54）。設定の取得・変更、メッセージの
+ * 個別削除・全削除。認証は既存の owner トークン照合（requireOwnerToken）。
+ * 削除は配列（chat:messages）と個別キー（chat:msg:）と写真
+ * （chat:img:）の全部を消す。個別キーが残ると次の投稿時の自己修復で
+ * 復活してしまうため。
+ */
+async function handleOwnerChatGet(request, env, url) {
+  const token = await requireOwnerTokenFromQuery(request, env, url);
+  if (!token) return jsonResponse({ ok: false, error: "owner_only" }, 403);
+  const cfg = await readChatConfig(env);
+  const messages = await readChatMessages(env);
+  return jsonResponse({
+    ok: true,
+    config: cfg,
+    count: messages.length,
+    // 削除対象を選べるよう直近分を新しい順で返す（写真本体は含めない）。
+    messages: [...messages].reverse().slice(0, 100),
+  });
+}
+
+async function handleOwnerChatConfig(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "owner_only" }, 403);
+  const current = await readChatConfig(env);
+  const next = { ...current };
+  if (typeof body.closed === "boolean") next.closed = body.closed;
+  if (typeof body.imagesAllowed === "boolean") {
+    next.imagesAllowed = body.imagesAllowed;
+  }
+  if (Number.isFinite(body.rateSeconds)) next.rateSeconds = body.rateSeconds;
+  if (Number.isFinite(body.keepMessages)) next.keepMessages = body.keepMessages;
+  if (typeof body.notice === "string") {
+    next.notice = body.notice
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .trim()
+      .slice(0, 200);
+  }
+  try {
+    const saved = await writeChatConfig(env, next);
+    return jsonResponse({ ok: true, config: saved });
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "store_failed" }, 500);
+  }
+}
+
+/** 指定 id のメッセージを配列・個別キー・写真から消す。消えたら true。 */
+async function deleteChatMessage(env, id) {
+  return withChatWriteLock(async () => {
+    const messages = await readChatMessages(env);
+    const target = messages.find((m) => m.id === id);
+    const kept = messages.filter((m) => m.id !== id);
+    if (kept.length !== messages.length) {
+      await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, JSON.stringify(kept));
+    }
+    // 個別キーと写真も消す（残ると自己修復で復活する／容量を食う）。
+    // 個別キーの名前は id から一意に決まる（chatMsgKey）。
+    try {
+      await env.ABE_CONFIG.delete(chatMsgKey({ id }));
+    } catch (_e) { /* ベストエフォート */ }
+    try {
+      await env.ABE_CONFIG.delete(CHAT_IMG_PREFIX + id);
+    } catch (_e) { /* ベストエフォート */ }
+    return !!target;
+  });
+}
+
+async function handleOwnerChatDelete(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "owner_only" }, 403);
+  const id = typeof body.id === "string" ? body.id : "";
+  if (!/^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(id)) {
+    return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  try {
+    const deleted = await deleteChatMessage(env, id);
+    return jsonResponse({ ok: true, deleted });
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "store_failed" }, 500);
+  }
+}
+
+async function handleOwnerChatClear(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return jsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const token = await requireOwnerToken(request, env, body);
+  if (!token) return jsonResponse({ ok: false, error: "owner_only" }, 403);
+  try {
+    await withChatWriteLock(async () => {
+      // 配列を空にし、個別キーと写真も全部消す（残ると自己修復で
+      // 復活する）。list は無料枠が小さいので owner の明示操作時だけ。
+      await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, "[]");
+      for (const prefix of [CHAT_MSG_PREFIX, CHAT_IMG_PREFIX]) {
+        let cursor;
+        for (let page = 0; page < 5; page++) {
+          const listed = await env.ABE_CONFIG.list({ prefix, limit: 1000, cursor });
+          const keys = (listed.keys || []).map((k) => k.name);
+          await Promise.all(keys.map(async (name) => {
+            try { await env.ABE_CONFIG.delete(name); } catch (_e) { /* 続行 */ }
+          }));
+          if (listed.list_complete || !listed.cursor) break;
+          cursor = listed.cursor;
+        }
+      }
+    });
+    return jsonResponse({ ok: true });
+  } catch (_e) {
+    return jsonResponse({ ok: false, error: "store_failed" }, 500);
+  }
 }
 
 /**

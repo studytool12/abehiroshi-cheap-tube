@@ -11,8 +11,9 @@ bootstrap（同一オリジン）は成功するのに Worker へのポーリン
 失敗し続け、「接続できませんでした。自動で再試行しています…」のまま
 止まってしまう。その救済として /api/chat/relay を用意する。フロントは
 直接通信が失敗したときだけ中継へ切り替えるので、通常時の帯域は
-今まで通り Render を通らない。中継が運ぶのは小さな JSON だけ
-（差分取得）で、動画のバイト列のような大きなものは通さない。
+今まで通り Render を通らない。中継が運ぶのは小さな JSON（差分取得）と、v2.54 からは圧縮済みの
+チャット写真（1枚最大約420KB、ブラウザキャッシュ前提）だけ。
+動画のバイト列のような大きなものは通さない。
 
 bootstrap の役割は「ログイン済みであること」と「ロール」を、
 ブラウザが Worker へ直接渡せる形に変換することだけ：
@@ -66,8 +67,15 @@ _WORKER_BASE_URL = os.environ.get(
 ).rstrip("/")
 # メッセージ id は "<UNIXミリ秒>:<16進>" 形式。それ以外は中継しない。
 _AFTER_RE = re.compile(r"^[A-Za-z0-9:_-]{1,64}$")
-# 本文500字＋名前20字の JSON としては十分な上限。
-_RELAY_BODY_LIMIT = 16384
+# v2.54: 写真投稿（圧縮済み data URL、base64 部分 約560KB まで）も
+# 中継するため上限を引き上げる。本文だけの投稿は従来通り小さい。
+# 写真の中継は Render の帯域を使うが、1枚最大約420KB・ブラウザ
+# キャッシュ前提で、直接接続できない環境でも写真を使えるようにする。
+_RELAY_BODY_LIMIT = 700 * 1024
+# 写真の data URL 形式（Worker 側でも同じ検証をする）。
+_IMAGE_DATA_URL_RE = re.compile(
+    r"^data:image/(?:jpeg|png|webp);base64,[A-Za-z0-9+/=]+$")
+_IMAGE_MAX_B64_LENGTH = 560 * 1024
 
 # proof2（ランダム短寿命トークン）の保持。有効期限1時間・上限1万件。
 # キーは sha256(proof2) の16進文字列で、生トークンは保存しない。
@@ -144,21 +152,38 @@ def _relay_proof2(cookie_value: str, generation: int,
 
 
 async def _chat_creds(request: Request,
-                      reuse_proof2: bool = False) -> tuple[str, str, str, str]:
-    """(role, token, proof, proof2) を返す。bootstrap と中継で共通。"""
+                      reuse_proof2: bool = False) -> tuple[str, str, str, str, str]:
+    """(role, token, proof, proof2, fixed_name) を返す。bootstrap と中継で共通。
+
+    fixed_name は v2.54 の表示名固定用。owner は "owner"、個人アカウントは
+    アカウント名。共有合言葉の VIP と free は個人を特定できないため空で、
+    フロントの端末固定に任せる。Worker 側でも同じ固定を強制するので、
+    ここは表示（入力欄の固定）のための情報。
+    """
     role = await _role_of(request) or "free"
     token = ""
+    fixed_name = ""
     if role == "owner":
         token = request.cookies.get(OWNER_COOKIE_NAME, "")
-    elif role == "vip":
-        # 個人ユーザー（レベル1以上）なら個人トークンを優先する。
-        # 共有 VIP Cookie が期限切れでも個人トークンが有効なら
-        # VIP バッジを保てる。個人でなければ共有 VIP トークン。
+        fixed_name = "owner"
+    else:
+        # 個人アカウントならレベルによらずアカウント名で固定する。
         user = await current_user(request)
-        if user is not None and isinstance(user.get("level"), int) and user["level"] >= 1:
+        if user is not None and isinstance(user.get("name"), str) and user["name"].strip():
+            fixed_name = user["name"].strip()
+        if role == "vip":
+            # 個人ユーザー（レベル1以上）なら個人トークンを優先する。
+            # 共有 VIP Cookie が期限切れでも個人トークンが有効なら
+            # VIP バッジを保てる。個人でなければ共有 VIP トークン。
+            if user is not None and isinstance(user.get("level"), int) and user["level"] >= 1:
+                token = request.cookies.get(USER_COOKIE_NAME, "")
+            if not token:
+                token = request.cookies.get(VIP_COOKIE_NAME, "")
+        elif user is not None:
+            # 一般レベルの個人アカウントも個人トークンを渡す。
+            # Worker がアカウント名で表示名を固定できるようにするため
+            # （バッジは free のまま）。
             token = request.cookies.get(USER_COOKIE_NAME, "")
-        if not token:
-            token = request.cookies.get(VIP_COOKIE_NAME, "")
     proof = ""
     proof2 = ""
     # v1.71: Cookie は署名付きになったが、旧 proof の照合式は従来の
@@ -175,17 +200,19 @@ async def _chat_creds(request: Request,
         cookie_value = request.cookies.get(AUTH_COOKIE_NAME, "")
         proof2 = (_relay_proof2(cookie_value, parsed[0]) if reuse_proof2
                   else _issue_proof2(parsed[0]))
-    return role, token, proof, proof2
+    return role, token, proof, proof2, fixed_name
 
 
 @router.get("/api/chat/bootstrap")
 async def chat_bootstrap(request: Request):
     # AuthMiddleware を通っている時点でログイン済み（未ログインは
     # /login へ飛ばされる）。ここではロールと Worker 用の資格だけ返す。
-    role, token, proof, proof2 = await _chat_creds(request)
+    role, token, proof, proof2, fixed_name = await _chat_creds(request)
     return JSONResponse(
         {"ok": True, "role": role, "token": token,
-         "proof": proof, "proof2": proof2},
+         "proof": proof, "proof2": proof2,
+         # v2.54: 表示名固定。空でなければフロントは入力欄を固定する。
+         "fixedName": fixed_name},
         headers=_NO_STORE,
     )
 
@@ -289,7 +316,7 @@ def _relay_failed() -> JSONResponse:
 @router.get("/api/chat/relay")
 async def chat_relay_list(request: Request):
     """直接通信が届かない環境向けの取得中継（差分だけ運ぶ）。"""
-    _role, token, proof, proof2 = await _chat_creds(request, reuse_proof2=True)
+    _role, token, proof, proof2, _fixed = await _chat_creds(request, reuse_proof2=True)
     params = {}
     if token:
         params["token"] = token
@@ -344,7 +371,7 @@ async def chat_relay_post(request: Request):
         return JSONResponse(
             {"ok": False, "error": "invalid_request"},
             status_code=400, headers=_NO_STORE)
-    _role, token, proof, proof2 = await _chat_creds(request, reuse_proof2=True)
+    _role, token, proof, proof2, _fixed = await _chat_creds(request, reuse_proof2=True)
     body = {
         "name": data.get("name") if isinstance(data.get("name"), str) else "",
         "text": data.get("text") if isinstance(data.get("text"), str) else "",
@@ -352,8 +379,78 @@ async def chat_relay_post(request: Request):
         # GET 中継と同じく proof 欄に proof2 を優先して入れる。
         "proof": proof2 or proof,
     }
+    # v2.54: 写真（圧縮済み data URL）も中継する。形式と大きさは
+    # ここでも検証し、不正なら Worker へ送らずに弾く。
+    image = data.get("image")
+    if image:
+        # base64 部分の長さで判定する（Worker 側の上限と揃える）。
+        b64_length = len(image.split(",", 1)[1]) if isinstance(image, str) and "," in image else 0
+        if (not isinstance(image, str)
+                or b64_length > _IMAGE_MAX_B64_LENGTH
+                or not _IMAGE_DATA_URL_RE.match(image)):
+            return JSONResponse(
+                {"ok": False, "error": "invalid_image"},
+                status_code=400, headers=_NO_STORE)
+        body["image"] = image
     try:
         status, result = await _relay_worker("POST", {}, body)
     except Exception:
         return _relay_failed()
     return _relay_response(status, result)
+
+
+@router.get("/api/chat/relay-image")
+async def chat_relay_image(request: Request):
+    """直接通信が届かない環境向けの写真取得中継（v2.54）。
+
+    Worker の /api/chat/image をサーバー側の資格で呼び、写真バイト列を
+    そのまま流す。写真は投稿後に変わらないのでブラウザには private の
+    長期キャッシュを許し、同じ写真で Render の帯域を繰り返し使わない。
+    """
+    from fastapi.responses import Response
+
+    image_id = request.query_params.get("id", "")
+    if not re.fullmatch(r"[0-9]{1,16}:[A-Za-z0-9_-]{1,32}", image_id):
+        return JSONResponse(
+            {"ok": False, "error": "not_found"},
+            status_code=404, headers=_NO_STORE)
+    _role, token, proof, proof2, _fixed = await _chat_creds(
+        request, reuse_proof2=True)
+    params = {"id": image_id}
+    if token:
+        params["token"] = token
+    if proof2 or proof:
+        params["proof"] = proof2 or proof
+    try:
+        import httpx
+
+        import core
+
+        client = await core.get_client()
+        resp = await client.get(
+            f"{_WORKER_BASE_URL}/api/chat/image",
+            params=params,
+            timeout=httpx.Timeout(connect=5.0, read=15.0, write=5.0, pool=5.0),
+        )
+    except Exception:
+        return _relay_failed()
+    if resp.status_code != 200:
+        # 閉鎖・未ログイン・不存在は Worker の判定をそのまま返す。
+        try:
+            data = resp.json()
+        except Exception:
+            data = {"ok": False, "error": "relay_failed"}
+        if not isinstance(data, dict):
+            data = {"ok": False, "error": "relay_failed"}
+        return _relay_response(resp.status_code, data)
+    content_type = resp.headers.get("content-type", "")
+    if content_type not in ("image/jpeg", "image/png", "image/webp"):
+        return _relay_failed()
+    return Response(
+        content=resp.content,
+        media_type=content_type,
+        headers={
+            "Cache-Control": "private, max-age=604800, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )

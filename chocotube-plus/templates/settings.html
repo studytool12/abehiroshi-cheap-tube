@@ -1044,6 +1044,50 @@
         </section>
 
         <section class="settings-section">
+          <div class="settings-section-title">チャット管理</div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">チャットの閉鎖と設定</div>
+              <div class="settings-row-desc">閉鎖すると owner 以外はチャットを<strong>閲覧も投稿もできなくなります</strong>（owner は閉鎖中も読めて投稿できます）。写真の投稿許可、連投の間隔、保持するメッセージ数、チャット上部に出すお知らせ文もここで変えられます。表示名は固定制です（owner・個人アカウントはアカウント名、一般・共有VIPは端末で最初に決めた名前）。変更は最大30秒で全員に反映されます</div>
+            </div>
+            <div class="settings-row-desc" id="ownerChatState">読み込み中…</div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc"><input type="checkbox" id="ownerChatClosed" /> チャットを閉鎖する</label>
+              <label class="settings-row-desc"><input type="checkbox" id="ownerChatImagesAllowed" /> 写真の投稿を許可する</label>
+            </div>
+            <div class="wallpaper-custom-row">
+              <label class="settings-row-desc">連投の間隔
+                <input type="number" class="settings-text-input" id="ownerChatRateSeconds" min="0" max="60" step="1" inputmode="numeric" /> 秒
+              </label>
+              <label class="settings-row-desc">保持する件数
+                <input type="number" class="settings-text-input" id="ownerChatKeepMessages" min="10" max="500" step="10" inputmode="numeric" /> 件
+              </label>
+            </div>
+            <div class="wallpaper-custom-row">
+              <input type="text" class="settings-text-input" id="ownerChatNotice" placeholder="お知らせ文（200文字まで・空欄で非表示）" maxlength="200" autocomplete="off" />
+            </div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerChatConfigSaveBtn" type="button">設定を保存する</button>
+              <button class="settings-danger-btn wallpaper-apply-btn" id="ownerChatRefreshBtn" type="button">表示を更新する</button>
+            </div>
+            <div class="settings-row-desc" id="ownerChatMessage"></div>
+          </div>
+
+          <div class="settings-row settings-row--col">
+            <div class="settings-row-info">
+              <div class="settings-row-label">メッセージの削除</div>
+              <div class="settings-row-desc">直近100件を新しい順に表示します。「削除」でその1件だけ（写真も一緒に）消えます。「全部消す」は全メッセージと写真を消します。<strong>削除は取り消せません</strong></div>
+            </div>
+            <div class="wallpaper-custom-row">
+              <button class="settings-danger-btn" id="ownerChatClearBtn" type="button">メッセージを全部消す</button>
+              <span class="settings-row-desc" id="ownerChatCount"></span>
+            </div>
+            <div id="ownerChatList"></div>
+          </div>
+        </section>
+
+        <section class="settings-section">
           <div class="settings-section-title">要望・お問い合わせ</div>
 
           <div class="settings-row settings-row--col">

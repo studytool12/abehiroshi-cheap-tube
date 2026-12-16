@@ -43,7 +43,8 @@ check("非表示タブのポーリング停止と再開がある",
 check("proof2を優先送信する（無ければ旧proof）",
   html.includes("creds.proof2 = data.proof2 || ''")
   && /function currentProof\(\) \{ return creds\.proof2 \|\| creds\.proof; \}/.test(html)
-  && html.includes("proof: currentProof()"));
+  && (html.includes("proof: currentProof()")
+    || html.includes("payload.proof = currentProof()")));
 check("送信401時は一度だけ資格を取り直して再送する",
   /if \(res\.status === 401 && await refreshCreds\(\)\) \{\s*\n\s*res = await postMessage\(\);/.test(html));
 

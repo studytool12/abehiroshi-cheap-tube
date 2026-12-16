@@ -314,6 +314,50 @@
       font-size: 0.65rem; font-weight: 700;
       background: var(--accent-grad-b); color: #fff;
     }
+    /* v2.54: 写真投稿・閉鎖表示・表示名固定 */
+    .msg .chat-photo {
+      display: block; max-width: min(320px, 100%); max-height: 320px;
+      border-radius: 12px; margin-top: 0.35rem; cursor: zoom-in;
+      background: var(--bg);
+    }
+    .msg .photo-failed { font-size: 0.82rem; color: var(--muted); margin-top: 0.35rem; }
+    #photo-btn {
+      min-height: 48px; min-width: 48px; padding: 0.55rem 0.8rem;
+      border: 1px solid var(--border); border-radius: 999px;
+      background: var(--bg); color: var(--text);
+      font-size: 0.85rem; font-weight: 600; cursor: pointer; white-space: nowrap;
+    }
+    #photo-btn:hover { border-color: var(--accent); }
+    #photo-btn:disabled { opacity: 0.45; cursor: default; }
+    #photo-btn[hidden] { display: none; }
+    #photo-preview-row[hidden] { display: none; }
+    #photo-preview {
+      max-width: 160px; max-height: 120px; border-radius: 10px;
+      border: 1px solid var(--border); display: block;
+    }
+    #photo-remove-btn {
+      padding: 0.25rem 0.9rem; border: 1.5px solid var(--accent-text);
+      border-radius: 999px; background: var(--bg); color: var(--accent-text);
+      font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+    }
+    #photo-info { font-size: 0.78rem; color: var(--muted); }
+    #name-fixed-note { font-size: 0.75rem; color: var(--muted); }
+    #name-fixed-note[hidden] { display: none; }
+    #name-input[readonly] { opacity: 0.75; }
+    .chat-banner {
+      padding: 0.6rem 1rem; text-align: center; font-size: 0.88rem;
+      border-bottom: 1px solid var(--border); background: var(--surface);
+      color: var(--text);
+    }
+    .chat-banner.closed { color: var(--error); font-weight: 700; }
+    .chat-banner[hidden] { display: none; }
+    #photo-overlay {
+      position: fixed; inset: 0; z-index: 200; display: flex;
+      align-items: center; justify-content: center;
+      background: rgba(0, 0, 0, 0.85); cursor: zoom-out; padding: 1rem;
+    }
+    #photo-overlay[hidden] { display: none; }
+    #photo-overlay img { max-width: 100%; max-height: 100%; border-radius: 8px; }
   </style>
 </head>
 <body>
@@ -331,6 +375,9 @@
     </div>
   </div>
 
+  <div class="chat-banner closed" id="closed-banner" hidden></div>
+  <div class="chat-banner" id="notice-banner" hidden></div>
+
   <main id="messages">
     <div class="notice" id="loading-notice">読み込み中…</div>
   </main>
@@ -338,21 +385,31 @@
   <footer class="composer">
     <div class="composer-inner">
       <div class="composer-row">
-        <input id="name-input" type="text" maxlength="20" placeholder="表示名" autocomplete="off">
+        <input id="name-input" type="text" maxlength="20" placeholder="表示名（最初に決めたら固定）" autocomplete="off">
         <span class="role-badge" id="my-role">…</span>
+        <span id="name-fixed-note" hidden>表示名は固定されています</span>
         <span id="char-count">0 / 500</span>
       </div>
+      <div class="composer-row" id="photo-preview-row" hidden>
+        <img id="photo-preview" alt="送信する写真のプレビュー">
+        <span id="photo-info"></span>
+        <button id="photo-remove-btn" type="button">写真を取り消す</button>
+      </div>
       <div class="composer-row">
+        <button id="photo-btn" type="button" disabled>写真</button>
+        <input id="photo-file" type="file" accept="image/*" hidden>
         <textarea id="text-input" rows="1" maxlength="500" placeholder="メッセージを入力（500文字まで）"></textarea>
         <button id="send-btn" type="button" disabled>送信</button>
       </div>
       <div class="status-row">
         <div id="status-line"></div>
-        <span style="font-size:.75rem;color:var(--muted)">最新200件まで保存され、ログインした利用者に表示されます</span>
+        <span style="font-size:.75rem;color:var(--muted)">最新200件まで保存され、ログインした利用者に表示されます。写真は自動で圧縮されます</span>
         <button id="retry-btn" type="button" hidden>再試行</button>
       </div>
     </div>
   </footer>
+
+  <div id="photo-overlay" hidden><img id="photo-overlay-img" alt="写真の拡大表示"></div>
 
 <script src="/static/js/core/comment-tools.js"></script>
 <script>
@@ -372,7 +429,26 @@
   var countEl = document.getElementById('char-count');
   var searchEl = document.getElementById('chat-search-input');
   var searchCountEl = document.getElementById('chat-search-count');
+  var photoBtn = document.getElementById('photo-btn');
+  var photoFileEl = document.getElementById('photo-file');
+  var photoPreviewRow = document.getElementById('photo-preview-row');
+  var photoPreviewEl = document.getElementById('photo-preview');
+  var photoInfoEl = document.getElementById('photo-info');
+  var photoRemoveBtn = document.getElementById('photo-remove-btn');
+  var nameFixedNote = document.getElementById('name-fixed-note');
+  var closedBanner = document.getElementById('closed-banner');
+  var noticeBanner = document.getElementById('notice-banner');
+  var photoOverlay = document.getElementById('photo-overlay');
+  var photoOverlayImg = document.getElementById('photo-overlay-img');
   var MAX_SHOWN = 300;
+  // v2.54: 写真は長辺1280px・約300KBを目標に圧縮して送る。
+  var PHOTO_MAX_EDGE = 1280;
+  var PHOTO_TARGET_BYTES = 300 * 1024;
+  var pendingPhoto = '';      // 圧縮済み data URL（未選択なら空）
+  var chatClosed = false;     // owner が閉鎖中（自分が owner のときは false のまま）
+  var imagesAllowed = true;   // owner 設定で写真投稿が許可されているか
+  var myRole = 'free';
+  var serverFixedName = '';   // bootstrap の fixedName（owner・個人アカウント）
 
   var creds = { token: '', proof: '', proof2: '' };
   var lastId = '';
@@ -386,6 +462,26 @@
   var relayNoted = false;
 
   try { nameEl.value = localStorage.getItem('chat_name') || ''; } catch (e) {}
+
+  /* v2.54: 表示名は固定。owner・個人アカウントはサーバー確定の名前
+     （bootstrap の fixedName）を固定表示する。共有合言葉の VIP と
+     一般は、この端末で最初に決めた名前を固定し、以後は変更できない
+     （なりすまし防止）。まだ名前が無い端末だけ入力できる。 */
+  function applyFixedName() {
+    var fixed = serverFixedName;
+    if (!fixed) {
+      try { fixed = (localStorage.getItem('chat_name') || '').trim(); } catch (e) {}
+    }
+    if (fixed) {
+      nameEl.value = fixed;
+      nameEl.readOnly = true;
+      nameFixedNote.hidden = false;
+    } else {
+      nameEl.readOnly = false;
+      nameFixedNote.hidden = true;
+    }
+  }
+  applyFixedName();
 
   function setStatus(msg, isError) {
     statusEl.textContent = msg || '';
@@ -464,7 +560,13 @@
     div.dataset.searchText = String(m.name || '') + ' ' + String(m.text || '');
     div.dataset.authorName = String(m.name || '');
     div.dataset.bodyText = String(m.text || '');
-    var bodyHtml = '<div class="text">' + esc(m.text) + '</div>';
+    var bodyHtml = m.text ? '<div class="text">' + esc(m.text) + '</div>' : '';
+    if (m.image) {
+      // v2.54: 写真は別取得（直接接続は Worker、中継環境は同一オリジン）。
+      // 取得に失敗したらプレースホルダに差し替える。
+      bodyHtml += '<img class="chat-photo" alt="投稿された写真" loading="lazy" src="'
+        + esc(photoUrl(m.id)) + '">';
+    }
     if (hasAdultLink(m.text)) {
       bodyHtml = '<div class="adult-warn">成人向けサイトへのリンクが含まれています。' +
         '<a href="/contact">通報・相談はこちら</a></div>' +
@@ -554,6 +656,36 @@
     return p;
   }
 
+  /* v2.54: 写真の取得 URL。直接接続は Worker、中継環境は同一オリジンの中継。 */
+  function photoUrl(messageId) {
+    if (useRelay) {
+      return '/api/chat/relay-image?id=' + encodeURIComponent(messageId);
+    }
+    var p = authParams();
+    p.set('id', messageId);
+    return WORKER_BASE + '/api/chat/image?' + p.toString();
+  }
+
+  /* 写真の読み込み失敗はプレースホルダに、タップで拡大表示。 */
+  messagesEl.addEventListener('error', function (e) {
+    var img = e.target;
+    if (!img || !img.classList || !img.classList.contains('chat-photo')) return;
+    var note = document.createElement('div');
+    note.className = 'photo-failed';
+    note.textContent = '写真を表示できませんでした';
+    img.replaceWith(note);
+  }, true);
+  messagesEl.addEventListener('click', function (e) {
+    var img = e.target;
+    if (!img || !img.classList || !img.classList.contains('chat-photo')) return;
+    photoOverlayImg.src = img.src;
+    photoOverlay.hidden = false;
+  });
+  photoOverlay.addEventListener('click', function () {
+    photoOverlay.hidden = true;
+    photoOverlayImg.removeAttribute('src');
+  });
+
   // 失敗理由を状態欄に出すための直近の詳細（HTTP ステータス等）。
   var lastFetchDetail = '';
 
@@ -574,11 +706,48 @@
     if (res.redirected && res.url.indexOf('/login') !== -1) {
       throw new Error('login_required');
     }
+    // v2.54: 閉鎖中（403 chat_closed）は接続失敗ではなく状態として返す。
+    // ポーリングは続けて、再開したら自動で戻る。
+    if (res.status === 403) {
+      var closedData = await res.json().catch(function () { return {}; });
+      if (closedData && closedData.error === 'chat_closed') {
+        return { ok: false, closed: true, notice: closedData.notice || '' };
+      }
+    }
     if (!res.ok) {
       lastFetchDetail = 'HTTP ' + res.status;
       throw new Error('fetch_failed');
     }
     return res.json();
+  }
+
+  /* v2.54: 閉鎖・お知らせ・写真許可の表示反映。 */
+  function applyChatState(data) {
+    var wasClosed = chatClosed;
+    chatClosed = !!(data && data.closed);
+    if (data && typeof data.imagesAllowed === 'boolean') {
+      imagesAllowed = data.imagesAllowed;
+    }
+    var notice = (data && data.notice) || '';
+    if (chatClosed) {
+      closedBanner.textContent = 'チャットは現在閉鎖中です'
+        + (notice ? '：' + notice : '');
+      closedBanner.hidden = false;
+      noticeBanner.hidden = true;
+    } else {
+      closedBanner.hidden = true;
+      noticeBanner.textContent = notice;
+      noticeBanner.hidden = !notice;
+    }
+    // 閉鎖中は入力を止める（owner は閉鎖中も使えるので chatClosed は
+    // owner の応答では立たない。Worker が owner には通常応答を返す）。
+    textEl.disabled = chatClosed;
+    sendBtn.disabled = chatClosed || !ready;
+    photoBtn.disabled = chatClosed || !ready;
+    photoBtn.hidden = !imagesAllowed && myRole !== 'owner';
+    if (wasClosed && !chatClosed) {
+      setStatus('チャットが再開されました。', false);
+    }
   }
 
   async function fetchMessages() {
@@ -599,6 +768,7 @@
         throw e;
       }
     }
+    applyChatState(data);
     var stick = nearBottom() || !started;
     var added = 0;
     (data.messages || []).forEach(function (m) { if (renderMessage(m, true)) added++; });
@@ -606,7 +776,7 @@
       started = true;
       var notice = document.getElementById('loading-notice');
       if (notice) notice.remove();
-      if (!data.messages || data.messages.length === 0) {
+      if (!chatClosed && (!data.messages || data.messages.length === 0)) {
         var empty = document.createElement('div');
         empty.className = 'notice';
         empty.id = 'empty-notice';
@@ -629,8 +799,12 @@
       creds.token = data.token || '';
       creds.proof = data.proof || '';
       creds.proof2 = data.proof2 || '';
-      roleEl.textContent = roleLabel(data.role || 'free');
-      roleEl.className = 'role-badge ' + (data.role || 'free');
+      myRole = data.role || 'free';
+      roleEl.textContent = roleLabel(myRole);
+      roleEl.className = 'role-badge ' + myRole;
+      // v2.54: サーバー確定の表示名（owner・個人アカウント）を固定する。
+      serverFixedName = (data.fixedName || '').trim();
+      applyFixedName();
       return true;
     } catch (e) {
       return false;
@@ -729,33 +903,127 @@
 
   function updateCount() { countEl.textContent = textEl.value.length + ' / 500'; }
 
+  /* v2.54: 写真の圧縮。長辺1280px・約300KBを目標に、品質と大きさを
+     段階的に下げて JPEG 化する（透過は白背景）。上限を超える写真も
+     ここで必ず上限以下にしてから送る。 */
+  function loadImageBitmap(file) {
+    if (typeof createImageBitmap === 'function') {
+      return createImageBitmap(file).catch(function () { return loadImageElement(file); });
+    }
+    return loadImageElement(file);
+  }
+  function loadImageElement(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('image_load_failed')); };
+      img.src = url;
+    });
+  }
+  function compressPhoto(file) {
+    return loadImageBitmap(file).then(function (bitmap) {
+      var srcW = bitmap.width, srcH = bitmap.height;
+      if (!srcW || !srcH) throw new Error('image_load_failed');
+      var edges = [PHOTO_MAX_EDGE, 960, 720, 540];
+      var qualities = [0.85, 0.7, 0.55, 0.4];
+      var best = '';
+      for (var ei = 0; ei < edges.length; ei++) {
+        var scale = Math.min(1, edges[ei] / Math.max(srcW, srcH));
+        var w = Math.max(1, Math.round(srcW * scale));
+        var h = Math.max(1, Math.round(srcH * scale));
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        var ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        for (var qi = 0; qi < qualities.length; qi++) {
+          var dataUrl = canvas.toDataURL('image/jpeg', qualities[qi]);
+          best = dataUrl;
+          // data URL 長 ≒ 実バイト × 4/3。目標以下なら採用。
+          if (dataUrl.length <= PHOTO_TARGET_BYTES * 4 / 3) {
+            return { dataUrl: dataUrl, width: w, height: h };
+          }
+        }
+      }
+      // 最も小さくしても目標を超えた場合：Worker 上限（base64 560KB）
+      // 以下なら送る。超えていたら失敗として扱う。
+      if (best && best.length <= 560 * 1024 + 64) {
+        return { dataUrl: best, width: 0, height: 0 };
+      }
+      throw new Error('image_too_large');
+    });
+  }
+
+  function clearPendingPhoto() {
+    pendingPhoto = '';
+    photoPreviewRow.hidden = true;
+    photoPreviewEl.removeAttribute('src');
+    photoInfoEl.textContent = '';
+    photoFileEl.value = '';
+  }
+
+  photoBtn.addEventListener('click', function () { photoFileEl.click(); });
+  photoRemoveBtn.addEventListener('click', clearPendingPhoto);
+  photoFileEl.addEventListener('change', function () {
+    var file = photoFileEl.files && photoFileEl.files[0];
+    if (!file) return;
+    if (file.type && file.type.indexOf('image/') !== 0) {
+      setStatus('写真ファイルを選んでください。', true);
+      photoFileEl.value = '';
+      return;
+    }
+    photoBtn.disabled = true;
+    setStatus('写真を圧縮しています…', false);
+    compressPhoto(file).then(function (result) {
+      pendingPhoto = result.dataUrl;
+      photoPreviewEl.src = result.dataUrl;
+      var kb = Math.round(result.dataUrl.length * 3 / 4 / 1024);
+      photoInfoEl.textContent = '圧縮済み（約' + kb + 'KB）。送信ボタンで送れます';
+      photoPreviewRow.hidden = false;
+      setStatus('', false);
+    }).catch(function () {
+      clearPendingPhoto();
+      setStatus('写真を読み込めませんでした。別の写真で試してください。', true);
+    }).finally(function () {
+      photoBtn.disabled = chatClosed || !ready;
+    });
+  });
+
   async function send() {
-    if (sending || !ready) return;   // 二重投稿防止／bootstrap 前は送らない
+    if (sending || !ready || chatClosed) return;   // 二重投稿防止／bootstrap 前・閉鎖中は送らない
     var sentValue = textEl.value;
     var text = sentValue.trim();
-    if (!text) return;
+    var image = pendingPhoto;
+    if (!text && !image) return;   // v2.54: 写真だけの投稿も可
     sending = true;
     var name = nameEl.value.trim();
-    try { localStorage.setItem('chat_name', name); } catch (e) {}
     sendBtn.disabled = true;
+    photoBtn.disabled = true;
     // 取得が中継経由になっている環境では投稿も中継する。
     // 直接送信が失敗した直後の中継再送は、実は届いていた場合に
     // 二重投稿になるためしない（次のポーリングで中継に切り替わり、
     // 入力内容が残っているので送り直せる）。
     async function postMessage() {
-      return useRelay
-        ? fetchWithTimeout('/api/chat/relay', {
-            method: 'POST',
-            credentials: 'same-origin',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name, text: text }),
-          })
-        : fetchWithTimeout(WORKER_BASE + '/api/chat', {
-            method: 'POST',
-            mode: 'cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name: name, text: text, token: creds.token, proof: currentProof() }),
-          });
+      var payload = { name: name, text: text };
+      if (image) payload.image = image;
+      if (useRelay) {
+        return fetchWithTimeout('/api/chat/relay', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+      }
+      payload.token = creds.token;
+      payload.proof = currentProof();
+      return fetchWithTimeout(WORKER_BASE + '/api/chat', {
+        method: 'POST',
+        mode: 'cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
     }
     try {
       var res = await postMessage();
@@ -776,13 +1044,31 @@
         return;
       }
       if (!res.ok || !data.ok) {
-        setStatus(data.error === 'invalid_text'
-          ? 'メッセージは500文字までです（入力内容は残っています）。'
-          : '送信に失敗しました（入力内容は残っています）。もう一度送信してください。', true);
+        if (data.error === 'chat_closed') {
+          applyChatState({ closed: true, notice: data.notice || '' });
+          setStatus('チャットは現在閉鎖中です（入力内容は残っています）。', true);
+        } else if (data.error === 'images_disabled') {
+          imagesAllowed = false;
+          photoBtn.hidden = myRole !== 'owner';
+          setStatus('写真の投稿は現在許可されていません。', true);
+        } else if (data.error === 'invalid_image') {
+          setStatus('写真を送れませんでした。別の写真で試してください（入力内容は残っています）。', true);
+        } else {
+          setStatus(data.error === 'invalid_text'
+            ? 'メッセージは500文字までです（入力内容は残っています）。'
+            : '送信に失敗しました（入力内容は残っています）。もう一度送信してください。', true);
+        }
         return;
+      }
+      // v2.54: 表示名固定。サーバー確定名が無い端末は、最初に投稿した
+      // 名前をこの端末の固定名として保存し、入力欄を固定する。
+      if (!serverFixedName && name) {
+        try { localStorage.setItem('chat_name', name); } catch (e) {}
+        applyFixedName();
       }
       // 送信中に書き足した分まで消さない。
       if (textEl.value === sentValue) textEl.value = '';
+      if (image && pendingPhoto === image) clearPendingPhoto();
       updateCount();
       setStatus('', false);
       if (data.message && data.message.id != null) sentIds[String(data.message.id)] = true;
@@ -792,7 +1078,8 @@
       setStatus('送信に失敗しました。接続を確認してください（入力内容は残っています）。', true);
     } finally {
       sending = false;
-      sendBtn.disabled = false;
+      sendBtn.disabled = chatClosed || !ready;
+      photoBtn.disabled = chatClosed || !ready;
       textEl.focus();
     }
   }
@@ -821,6 +1108,7 @@
     for (var attempt = 0; attempt < 3; attempt++) {
       if (await refreshCreds()) {
         sendBtn.disabled = false;
+        photoBtn.disabled = false;
         ready = true;
         setStatus('', false);
         poll();

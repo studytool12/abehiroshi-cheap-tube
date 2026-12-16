@@ -662,6 +662,108 @@ async def api_owner_feedback_read(request: Request):
 
 
 # ---------------------------------------------------------------------------
+# チャット管理（v2.54・owner 専用）
+# チャットの閉鎖・写真許可・連投間隔・保持件数・お知らせ文の設定と、
+# メッセージの個別削除・全削除。実データは Worker の KV にあり、
+# ここは owner 認証を確認して中継するだけ。
+# ---------------------------------------------------------------------------
+
+def _valid_chat_message_id(value) -> bool:
+    """チャットメッセージ id の形式（`<時刻ミリ秒>:<乱数>`）かどうか。"""
+    import re
+    return isinstance(value, str) and re.fullmatch(
+        r"[0-9]{1,16}:[A-Za-z0-9_-]{1,32}", value) is not None
+
+
+def _chat_worker_error(status: int, fallback: str):
+    message = "認証サーバーに接続できませんでした" if status == 502 else fallback
+    return JSONResponse({"ok": False, "message": message}, status_code=status)
+
+
+@router.get("/api/owner/chat")
+async def api_owner_chat(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    status, result = await _worker_get("/api/owner/chat", {"token": token})
+    if status != 200 or not result.get("ok"):
+        return _chat_worker_error(status, "チャット状態の読み込みに失敗しました")
+    return {
+        "ok": True,
+        "config": result.get("config") or {},
+        "count": result.get("count") or 0,
+        "messages": result.get("messages") or [],
+    }
+
+
+@router.post("/api/owner/chat/config")
+async def api_owner_chat_config(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    payload = {"token": token}
+    if isinstance(data.get("closed"), bool):
+        payload["closed"] = data["closed"]
+    if isinstance(data.get("imagesAllowed"), bool):
+        payload["imagesAllowed"] = data["imagesAllowed"]
+    for key in ("rateSeconds", "keepMessages"):
+        value = data.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            payload[key] = value
+    if isinstance(data.get("notice"), str):
+        payload["notice"] = data["notice"][:200]
+    status, result = await _worker_post("/api/owner/chat/config", payload)
+    if status != 200 or not result.get("ok"):
+        return _chat_worker_error(status, "チャット設定の保存に失敗しました")
+    return {"ok": True, "config": result.get("config") or {}}
+
+
+@router.post("/api/owner/chat/delete")
+async def api_owner_chat_delete(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    try:
+        data = await request.json()
+        if not isinstance(data, dict):
+            data = {}
+    except Exception:
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    if not _valid_chat_message_id(data.get("id")):
+        return JSONResponse({"ok": False, "message": "リクエストが無効です"}, status_code=400)
+    status, result = await _worker_post(
+        "/api/owner/chat/delete", {"token": token, "id": data["id"]})
+    if status != 200 or not result.get("ok"):
+        return _chat_worker_error(status, "メッセージの削除に失敗しました")
+    return {"ok": True, "deleted": bool(result.get("deleted"))}
+
+
+@router.post("/api/owner/chat/clear")
+async def api_owner_chat_clear(request: Request):
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    token = request.cookies.get(OWNER_COOKIE_NAME)
+    if not token:
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    status, result = await _worker_post("/api/owner/chat/clear", {"token": token})
+    if status != 200 or not result.get("ok"):
+        return _chat_worker_error(status, "メッセージの全削除に失敗しました")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
 # 個人ユーザー管理（v1.78・owner 専用）
 # owner が使う人ごとに個人パスワードを発行し、レベル（0=一般 / 1=VIP /
 # 2=プレミアム）を選べる。実データ（名前・レベル・パスワードのハッシュ・
