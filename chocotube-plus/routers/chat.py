@@ -277,9 +277,11 @@ async def chat_introspect(request: Request):
     )
 
 
-async def _relay_worker(method: str, params: dict, body: dict | None):
-    """Worker の /api/chat を呼ぶ。戻り値：(HTTP status, JSON dict)。
+async def _relay_worker(method: str, params: dict, body: dict | None,
+                        path: str = "/api/chat"):
+    """Worker の /api/chat（既読は /api/chat/read）を呼ぶ。
 
+    戻り値：(HTTP status, JSON dict)。
     届かない・JSON でないときは例外を投げる（呼び出し側で 502 にする）。
     テストではこの関数を差し替える。
     """
@@ -290,7 +292,7 @@ async def _relay_worker(method: str, params: dict, body: dict | None):
     client = await core.get_client()
     resp = await client.request(
         method,
-        f"{_WORKER_BASE_URL}/api/chat",
+        f"{_WORKER_BASE_URL}{path}",
         params=params or None,
         json=body,
         timeout=httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0),
@@ -372,6 +374,26 @@ async def chat_relay_post(request: Request):
             {"ok": False, "error": "invalid_request"},
             status_code=400, headers=_NO_STORE)
     _role, token, proof, proof2, _fixed = await _chat_creds(request, reuse_proof2=True)
+    # v2.55: 既読位置の記録も同じ中継口で運ぶ（action: "read"）。
+    # 資格は投稿と同じくサーバー側で組み立てる。
+    if data.get("action") == "read":
+        up_to = data.get("upTo") if isinstance(data.get("upTo"), str) else ""
+        if not re.fullmatch(r"[0-9]{1,16}:[A-Za-z0-9_-]{1,32}", up_to):
+            return JSONResponse(
+                {"ok": False, "error": "invalid_request"},
+                status_code=400, headers=_NO_STORE)
+        read_body = {
+            "name": data.get("name") if isinstance(data.get("name"), str) else "",
+            "upTo": up_to,
+            "token": token,
+            "proof": proof2 or proof,
+        }
+        try:
+            status, result = await _relay_worker(
+                "POST", {}, read_body, path="/api/chat/read")
+        except Exception:
+            return _relay_failed()
+        return _relay_response(status, result)
     body = {
         "name": data.get("name") if isinstance(data.get("name"), str) else "",
         "text": data.get("text") if isinstance(data.get("text"), str) else "",

@@ -195,6 +195,8 @@
       background: var(--surface2);
       border: 1px solid var(--border);
     }
+    /* v2.55: 自分の投稿につく既読表示 */
+    .read-badge { font-size: 0.72rem; font-weight: 600; opacity: 0.9; }
     .role-badge.owner { background: var(--accent-grad-b); border-color: transparent; color: #fff; }
     .role-badge.vip { background: var(--accent-grad-a); border-color: transparent; color: #fff; }
 
@@ -449,6 +451,8 @@
   var imagesAllowed = true;   // owner 設定で写真投稿が許可されているか
   var myRole = 'free';
   var serverFixedName = '';   // bootstrap の fixedName（owner・個人アカウント）
+  var chatReads = [];         // v2.55: 既読位置 [{ name, upTo }]
+  var lastReadSent = '';      // v2.55: 送信済みの既読位置（重複送信防止）
 
   var creds = { token: '', proof: '', proof2: '' };
   var lastId = '';
@@ -576,7 +580,8 @@
       '<div class="meta"><span class="name">' + esc(m.name) + '</span>' +
       '<span class="role-badge ' + esc(m.role) + '">' + roleLabel(m.role) + '</span>' +
       (isMention ? '<span class="mention-badge">あなた宛て</span>' : '') +
-      '<span>' + fmtTime(m.ts) + '</span></div>' + bodyHtml;
+      '<span>' + fmtTime(m.ts) + '</span>' +
+      '<span class="read-badge" hidden></span></div>' + bodyHtml;
     div.dataset.id = m.id;
     // id 順に差し込む。自分の投稿を先に表示した後で、その直前の
     // 他人の投稿がポーリングで届いても順序が逆にならない。
@@ -750,6 +755,55 @@
     }
   }
 
+  /* v2.55: 既読表示。自分の投稿に、投稿者以外でその投稿まで読んだ
+     人の人数を「既読 n」と出す（1人なら「既読」だけ）。
+     バッジにカーソルを合わせると読んだ人の名前が見える。 */
+  function updateReadBadges() {
+    messagesEl.querySelectorAll('.msg.own').forEach(function (el) {
+      var badge = el.querySelector('.read-badge');
+      if (!badge) return;
+      var author = el.dataset.authorName || '';
+      var readers = chatReads.filter(function (r) {
+        return r && r.name && r.name !== author
+          && String(r.upTo) >= String(el.dataset.id);
+      }).map(function (r) { return r.name; });
+      if (readers.length === 0) { badge.hidden = true; return; }
+      badge.hidden = false;
+      badge.textContent = readers.length > 1 ? '既読 ' + readers.length : '既読';
+      badge.title = readers.join('、');
+    });
+  }
+
+  /* v2.55: 自分の既読位置（表示中の最新 id）を送る。最新 id が
+     変わったときだけ送り、失敗したら次回ポーリングで再送する。
+     表示名がまだ無い端末は送らない（誰の既読か分からないため）。 */
+  function sendReadReceipt() {
+    var name = nameEl.value.trim();
+    if (!name || !lastId || lastId === lastReadSent || document.hidden) return;
+    lastReadSent = lastId;
+    var payload = { name: name, upTo: lastId };
+    var req;
+    if (useRelay) {
+      payload.action = 'read';
+      req = fetchWithTimeout('/api/chat/relay', {
+        method: 'POST', credentials: 'same-origin', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    } else {
+      payload.token = creds.token;
+      payload.proof = currentProof();
+      req = fetchWithTimeout(WORKER_BASE + '/api/chat/read', {
+        method: 'POST', mode: 'cors',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+    }
+    req.then(function (res) {
+      if (!res.ok) lastReadSent = '';
+    }).catch(function () { lastReadSent = ''; });
+  }
+
   async function fetchMessages() {
     var data;
     try {
@@ -772,6 +826,11 @@
     var stick = nearBottom() || !started;
     var added = 0;
     (data.messages || []).forEach(function (m) { if (renderMessage(m, true)) added++; });
+    // v2.55: 既読位置を受け取り、自分の投稿の既読表示を更新して、
+    // 自分の既読位置も送る（閉鎖中は送らない）。
+    if (Array.isArray(data.reads)) chatReads = data.reads;
+    updateReadBadges();
+    if (!chatClosed) sendReadReceipt();
     if (!started) {
       started = true;
       var notice = document.getElementById('loading-notice');
@@ -1073,6 +1132,7 @@
       setStatus('', false);
       if (data.message && data.message.id != null) sentIds[String(data.message.id)] = true;
       renderMessage(data.message, false);
+      updateReadBadges();
       messagesEl.scrollTop = messagesEl.scrollHeight;
     } catch (e) {
       setStatus('送信に失敗しました。接続を確認してください（入力内容は残っています）。', true);

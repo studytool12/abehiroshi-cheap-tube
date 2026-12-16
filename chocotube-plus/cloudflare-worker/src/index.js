@@ -123,6 +123,8 @@
  *                                     名前を固定）、owner のチャット閉鎖・
  *                                     設定（chat:config）に対応。
  *   - GET  /api/chat/image            : チャット写真の取得（ログイン必須・v2.54）。
+ *   - POST /api/chat/read             : チャット既読位置の記録（ログイン必須・v2.55）。
+ *                                     一覧取得の応答に reads として含まれる。
  *   - GET  /api/owner/chat            : チャット管理の状態取得（owner 専用・v2.54）。
  *   - POST /api/owner/chat/config     : チャット設定の変更（owner 専用・v2.54）。
  *   - POST /api/owner/chat/delete     : メッセージ1件の削除（owner 専用・v2.54）。
@@ -375,7 +377,8 @@ export default {
     }
 
     // 独自チャット：ブラウザから直接読み書きするため CORS（プリフライト）も受ける。
-    if (request.method === "OPTIONS" && url.pathname === "/api/chat") {
+    if (request.method === "OPTIONS"
+        && (url.pathname === "/api/chat" || url.pathname === "/api/chat/read")) {
       return new Response(null, { status: 204, headers: chatCorsHeaders() });
     }
 
@@ -388,6 +391,13 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/api/chat") {
       return handleChatPost(request, env).catch(() =>
+        chatJsonResponse({ ok: false, error: "chat_error" }, 500));
+    }
+
+    // v2.55 チャット既読位置の記録（ログイン必須）。失敗しても素の
+    // 500 にしない（既読はベストエフォートで、チャット本体を止めない）。
+    if (request.method === "POST" && url.pathname === "/api/chat/read") {
+      return handleChatRead(request, env).catch(() =>
         chatJsonResponse({ ok: false, error: "chat_error" }, 500));
     }
 
@@ -1776,6 +1786,15 @@ const CHAT_IMAGE_DATA_URL_RE =
 // 読み取りはポーリングのたびに KV を叩かないよう isolate 内に30秒
 // キャッシュする（owner の変更は最大30秒で全 isolate に行き渡る。
 // 変更した isolate 自身は即時反映する）。
+// v2.55: 既読機能。chat:reads に [{ name, upTo, at }] を保存する。
+// upTo は「その人が読んだ最後のメッセージ id」。表示名は固定制
+// （v2.54）なので名前を既読者の識別に使う。書き込みは既読位置が
+// 進んだときだけ（フロントも最新 id が変わったときだけ送る）で、
+// KV の書き込み枠を圧迫しない。古い記録（14日超）と上限超過分は
+// 書き込み時に掃除する。
+const CHAT_READS_KEY = "chat:reads";
+const CHAT_READS_MAX = 100;
+const CHAT_READS_KEEP_MS = 14 * 24 * 3600 * 1000;
 const CHAT_CONFIG_KEY = "chat:config";
 const CHAT_CONFIG_CACHE_MS = 30000;
 const CHAT_CONFIG_DEFAULTS = {
@@ -2063,6 +2082,23 @@ async function readChatMessages(env) {
   }
 }
 
+/** 既読記録（[{ name, upTo, at }]）を読む。壊れていたら空配列。 */
+async function readChatReads(env) {
+  try {
+    const raw = await env.ABE_CONFIG.get(CHAT_READS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((r) => r && typeof r === "object"
+      && typeof r.name === "string" && r.name
+      && typeof r.upTo === "string"
+      && /^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(r.upTo)
+      && Number.isFinite(r.at));
+  } catch (_e) {
+    return [];
+  }
+}
+
 /**
  * GET /api/chat?after=<id>&token=...&proof=...
  * ログイン済みユーザーだけが読める。after より新しいメッセージだけを
@@ -2088,6 +2124,10 @@ async function handleChatList(request, env, url) {
   const after = url.searchParams.get("after") || "";
   const all = await readChatMessages(env);
   const messages = after ? all.filter((m) => String(m.id) > after) : all;
+  // v2.55: 既読位置も毎回返す（新着が無くても既読だけ進むため、
+  // 差分取得の応答にも含める）。名前と位置だけの小さな配列。
+  const reads = (await readChatReads(env))
+    .map((r) => ({ name: r.name, upTo: r.upTo }));
   return chatJsonResponse({
     ok: true,
     role: auth.role,
@@ -2095,6 +2135,56 @@ async function handleChatList(request, env, url) {
     imagesAllowed: cfg.imagesAllowed,
     notice: cfg.notice,
     messages,
+    reads,
+  });
+}
+
+/**
+ * POST /api/chat/read（v2.55）
+ * リクエスト JSON: { "name": "表示名", "upTo": "<読んだ最後の id>",
+ *   "token": ..., "proof": ... }
+ * 既読位置が進んだときだけ KV へ書く（同じ位置の再送では書かない）。
+ * 名前は表示名固定制（v2.54）と同じ規則で確定する。名前が無い
+ * （まだ表示名を決めていない）場合は記録せず成功として返す。
+ */
+async function handleChatRead(request, env) {
+  const body = await readJsonBody(request);
+  if (!body) return chatJsonResponse({ ok: false, error: "invalid_request" }, 400);
+  const auth = await chatAuthRole(env, body);
+  if (!auth) return chatJsonResponse({ ok: false, error: "login_required" }, 401);
+  const cfg = await readChatConfig(env);
+  if (cfg.closed && auth.role !== "owner") {
+    return chatJsonResponse(
+      { ok: false, error: "chat_closed", notice: cfg.notice }, 403);
+  }
+  const upTo = typeof body.upTo === "string" ? body.upTo : "";
+  if (!/^[0-9]{1,16}:[A-Za-z0-9_-]{1,32}$/.test(upTo)) {
+    return chatJsonResponse({ ok: false, error: "invalid_request" }, 400);
+  }
+  let name = (auth.fixedName || (typeof body.name === "string" ? body.name : ""))
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim();
+  name = [...name].slice(0, CHAT_MAX_NAME_LENGTH).join("").trim();
+  if (!name) return chatJsonResponse({ ok: true, skipped: true });
+  return withChatWriteLock(async () => {
+    const now = Date.now();
+    const reads = await readChatReads(env);
+    const existing = reads.find((r) => r.name === name);
+    if (existing && existing.upTo >= upTo) {
+      return chatJsonResponse({ ok: true, updated: false });
+    }
+    const kept = reads
+      .filter((r) => r.name !== name && now - r.at < CHAT_READS_KEEP_MS)
+      .concat([{ name, upTo, at: now }])
+      .sort((a, b) => b.at - a.at)
+      .slice(0, CHAT_READS_MAX);
+    try {
+      await env.ABE_CONFIG.put(CHAT_READS_KEY, JSON.stringify(kept));
+    } catch (_e) {
+      // 既読はベストエフォート。書けなくてもエラーにしない。
+      return chatJsonResponse({ ok: true, updated: false });
+    }
+    return chatJsonResponse({ ok: true, updated: true });
   });
 }
 
@@ -2402,6 +2492,10 @@ async function handleOwnerChatClear(request, env) {
       // 配列を空にし、個別キーと写真も全部消す（残ると自己修復で
       // 復活する）。list は無料枠が小さいので owner の明示操作時だけ。
       await env.ABE_CONFIG.put(CHAT_MESSAGES_KEY, "[]");
+      // v2.55: 既読記録も一緒に消す（消えた投稿への既読を残さない）。
+      try {
+        await env.ABE_CONFIG.put(CHAT_READS_KEY, "[]");
+      } catch (_e) { /* ベストエフォート */ }
       for (const prefix of [CHAT_MSG_PREFIX, CHAT_IMG_PREFIX]) {
         let cursor;
         for (let page = 0; page < 5; page++) {
