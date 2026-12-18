@@ -2259,8 +2259,10 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         return hit[1]
     # 単一経路指定時は劣化応答でも他経路へ逃げない（SVIP の単一選択仕様）。
     # 劣化の短 TTL キャッシュだけが効き、期限切れ後に取り直す。
+    # v2.59: 再生経路から Cloudflare を外した（owner要望）。旧設定や
+    # API で route=cloudflare が来ても Worker は使わずインスタンスへ寄せる。
     if route == "cloudflare":
-        return await _fetch_via_worker(video_id, cache_key, deadline)
+        return await _fetch_via_instance(video_id, cache_key, deadline)
     if route == "instance":
         return await _fetch_via_instance(video_id, cache_key, deadline)
     if route == "gas":
@@ -2280,9 +2282,11 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # 8/8 成功と回復していたため、データセンターIPでbot判定に弱い
     # Cloudflare より前にインスタンス経路を戻し、Cloudflare は
     # 2秒ヘッジの予備に回した（owner指摘 2026-12-16）。
+    # v2.59: owner要望「cloudflareがずっと入ってくる」「invが神じゃ」
+    # を受け、Cloudflare を再生チェーンから完全に外した。検索・認証・
+    # チャット・要望保存等の Worker 利用は従来通り残す。
     routes = [
         ("instance", _fetch_via_instance),
-        ("cloudflare", _fetch_via_worker),
         ("gas", _fetch_via_gas),
         ("vercel", _fetch_via_vercel),
         ("self", _fetch_via_direct),
@@ -2323,7 +2327,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # Vercel → 直結へ進むため、darkness 等で再生できる確実性は
     # 落とさない。instance が速く成功すれば GAS は開始しない。
     rest = active
-    if [n for n, _ in active[:2]] == ["instance", "cloudflare"]:
+    if [n for n, _ in active[:2]] == ["instance", "gas"]:
         rest = active[2:]
         _tasks = {}
         _started = time.monotonic()
@@ -2347,7 +2351,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                     if not _gas_started:
                         _gas_started = True
                         _tasks[asyncio.ensure_future(
-                            active[1][1](video_id, cache_key, deadline))] = "instance"
+                            active[1][1](video_id, cache_key, deadline))] = "gas"
                         continue
                     break
                 for _task in _done:
@@ -2367,7 +2371,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                         break
                     _gas_started = True
                     _tasks[asyncio.ensure_future(
-                        active[1][1](video_id, cache_key, deadline))] = "instance"
+                        active[1][1](video_id, cache_key, deadline))] = "gas"
         finally:
             for _task in list(_tasks):
                 _task.cancel()

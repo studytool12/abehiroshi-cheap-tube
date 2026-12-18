@@ -2,7 +2,7 @@
 
 - _ALT_INVIDIOUS_INSTANCES は chocolatemoo 先頭・ducks 予備の2件
 - darkness.services は対象外（alt にも VIDEO_ONLY にも無い）
-- auto チェーンは instance → cloudflare → gas → vercel → self
+- auto チェーンは instance → gas → vercel → self（v2.59でcloudflare除外）
 """
 import ast
 import pathlib
@@ -34,7 +34,7 @@ def test_auto_order():
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "routes":
             names = [elt.elts[0].value for elt in node.value.elts]
-            assert names == ["instance", "cloudflare", "gas", "vercel", "self"], names
+            assert names == ["instance", "gas", "vercel", "self"], names  # v2.59でcloudflare除外
             return
     raise AssertionError("routes list not found")
 
