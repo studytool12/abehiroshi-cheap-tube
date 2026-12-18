@@ -123,7 +123,7 @@ function initPlaybackSettingsPanel() {
     const _savedSelfRouteRaw = (typeof getSettings === 'function')
       ? (getSettings().selfRoute || 'auto') : 'auto';
     const _savedSelfRoute = _savedSelfRouteRaw === 'cloudflare' ? 'instance' : _savedSelfRouteRaw; // v2.18 旧設定移行
-    const _curSelfRoute = ['auto', 'instance', 'gas', 'self'].includes(_savedSelfRoute) ? _savedSelfRoute : 'auto';
+    const _curSelfRoute = ['auto', 'instance', 'acethinker', 'freemake', 'gas', 'self'].includes(_savedSelfRoute) ? _savedSelfRoute : 'auto';
     _selfRouteRadios.forEach(r => { r.checked = (r.value === _curSelfRoute); });
     _selfRouteRadios.forEach(r => {
       r.addEventListener('change', () => {

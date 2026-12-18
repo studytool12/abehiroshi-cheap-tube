@@ -135,7 +135,7 @@ function initSettings() {
     typeof abeDoubleTapSeekSeconds === 'function'
       ? abeDoubleTapSeekSeconds(settings.doubleTapSeekSec) : 10);
   thumbnailModeSelect.value    = settings.thumbnailMode || 'proxy';
-  if (streamSourceSelect) streamSourceSelect.value = settings.streamSource || 'companion';
+  if (streamSourceSelect) streamSourceSelect.value = (settings.streamSource === 'rapidapi' ? 'acethinker' : settings.streamSource) || 'companion'; // v2.61 旧設定移行
 
   searchRegionSelect.value    = settings.searchRegion   || 'JP';
   searchSortSelect.value      = settings.searchSort     || 'relevance';

@@ -687,8 +687,9 @@ async function fetchStream(apiPath, extraSignal) {
   throw lastErr;
 }
 
-async function fetchRapidStream(videoId, extraSignal) {
-  const url = `/api/rapidstream/${encodeURIComponent(videoId)}`;
+// v2.61: RapidAPI を削除し、Acethinker / Freemake を個別取得元にした。
+async function fetchNamedStream(name, videoId, extraSignal) {
+  const url = `/api/${name}stream/${encodeURIComponent(videoId)}`;
   let lastErr;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -699,7 +700,7 @@ async function fetchRapidStream(videoId, extraSignal) {
       }
       const data = await res.json();
       if (!data.formatStreams && !data.adaptiveFormats) throw new Error('no stream data');
-      return { data, instanceUrl: 'rapidapi' };
+      return { data, instanceUrl: name };
     } catch (e) {
       lastErr = e;
       if (attempt < 1 && (e.name === 'TimeoutError' || e.name === 'TypeError')) continue;
@@ -707,6 +708,14 @@ async function fetchRapidStream(videoId, extraSignal) {
     }
   }
   throw lastErr;
+}
+
+async function fetchAcethinkerStream(videoId, extraSignal) {
+  return fetchNamedStream('acethinker', videoId, extraSignal);
+}
+
+async function fetchFreemakeStream(videoId, extraSignal) {
+  return fetchNamedStream('freemake', videoId, extraSignal);
 }
 
 async function fetchSiaStream(videoId, extraSignal) {

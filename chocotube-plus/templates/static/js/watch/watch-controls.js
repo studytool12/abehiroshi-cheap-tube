@@ -25,7 +25,8 @@ function instanceHostname(invInstance) {
   if (invInstance === 'innertube-self-vercel') return 'Vercel';
   if (invInstance === 'innertube-self') return '自前Innertube';
   if (invInstance === 'gas-innertube') return 'GAS中継';
-  if (invInstance === 'rapidapi') return 'RapidAPI';
+  if (invInstance === 'acethinker') return 'Acethinker';
+  if (invInstance === 'freemake') return 'Freemake';
   if (invInstance === 'zernio') return 'Zernio';
   if (invInstance === 'sia') return 'Sia';
   if (invInstance === 'ytdlp') return 'yt-dlp';
@@ -68,7 +69,7 @@ async function fetchAltStream(videoId, extraSignal) {
   const _routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
   const _selfRoute = !_routeAllowed
     ? 'auto'
-    : (['instance', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
+    : (['instance', 'acethinker', 'freemake', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
   const _fresh = (typeof window !== 'undefined' && window._streamFreshOnce) ? '&fresh=1' : '';
   const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}${_fresh}`, {
     signal: combineAbortSignals(extraSignal, 50000)
@@ -127,7 +128,7 @@ async function fetchBestStream(videoId, excludeParam) {
   // 入っているため、最初からレースを開始し自前API（altstream）や
   // インスタンスを早く当てる。companion が生きていればレースで勝てる。
   if (src === 'companion') return fetchAutoRace(videoId, invPath);
-  // v1.92 緊急修理: 単一取得元（Sia / RapidAPI / Zernio / Invidious）を
+  // v1.92 緊急修理: 単一取得元（Sia / Acethinker / Freemake / Zernio / Invidious）を
   // 選んでいても、その取得元が死んでいたら自動経路（auto レース）へ
   // フォールバックする。従来は単一取得元の失敗がそのまま終端エラーに
   // なり、取得元設定が残っている端末では全動画が再生できなかった。
@@ -135,7 +136,8 @@ async function fetchBestStream(videoId, excludeParam) {
   // 単一取得元でも「再生できる形」か検証する（レベル制限で形式が
   // 全て外れた場合などに、空のまま終端エラーで止まらず自動
   // リカバリの次段へ進めるため）。
-  if (src === 'rapidapi')  return fetchRapidStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'acethinker') return fetchAcethinkerStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'freemake')   return fetchFreemakeStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'zernio')    return fetchZernioStreamData(videoId).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'sia')       return fetchSiaStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   return fetchAutoRace(videoId, invPath);
@@ -208,7 +210,7 @@ async function fetchAutoRace(videoId, invPath) {
 }
 
 async function _runAutoRace(videoId, invPath) {
-  // auto: Invidious・RapidAPI・Zernio・Sia・yt-dlp(自前)・Companion・
+  // auto: Invidious・Acethinker・Zernio・Sia・yt-dlp(自前)・Companion・
   // 代替経路（altstream＝サーバー側で自前Innertube→Invidious）も競争に加える。
   // 上位ティア（直接 googlevideo URL を返す取得元）は即時全スタート、
   // 下位ティア（altstream＝サーバー側で順に試す遅い経路）は600msヘッジで
@@ -221,14 +223,15 @@ async function _runAutoRace(videoId, invPath) {
   };
 
   // v2.07: 失敗記憶で休止中の取得元はレースから外す（全滅時は全て試す）。
-  // v2.23: 主力（inv/comp/alt）は即時開始。rapid/zernio/sia/ydl は
+  // v2.23: 主力（inv/comp/alt）は即時開始。ace/zernio/sia/ydl は
+  // v2.61: rapid（quota枯渇）を acethinker に置き換えた。
   // 実測で死活が悪く、毎回即時開始するとサーバー負荷だけ増えるため
   // 2.5秒ヘッジで後から加える（主力が速く勝てば開始しない）。
   // 失敗記憶で休止中の取得元は従来通りレースから外す。
   const _entries = [
     ['inv',    sig => fetchStream(invPath, sig), 0],
     ['comp',   sig => fetchCompanionStream(videoId, sig), 0],
-    ['rapid',  sig => fetchRapidStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['ace',    sig => fetchAcethinkerStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['zernio', sig => fetchZernioStreamData(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['sia',    sig => fetchSiaStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['ydl',    sig => fetchYtdlpStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
@@ -247,7 +250,7 @@ async function _runAutoRace(videoId, invPath) {
     });
   }
   const invPromise = _promises.inv;
-  const rapidPromise = _promises.rapid;
+  const acePromise = _promises.ace;
 
   let altTimer = null;
   const altPromise = new Promise((resolve, reject) => {
@@ -271,30 +274,30 @@ async function _runAutoRace(videoId, invPath) {
     .catch(() => fetchStream(invPath));
 
   // 勝者が決まったら負けた経路を即中断する（帯域節約）。
-  // ただし Zernio が勝った場合は HQ・音声のみ用に Inv／Rapid の結果を
+  // ただし Zernio が勝った場合は HQ・音声のみ用に Inv／Acethinker の結果を
   // バックグラウンドで待つため、その2つだけは中断しない。
   // 勝者自身のコントローラーも中断しない（既に解決済みで実害はないが、
   // 意味のない中断を避ける）。
   settled = true;
   if (altTimer) clearTimeout(altTimer);
-  const WINNER_CTRL = { zernio: 'zernio', rapidapi: 'rapid', sia: 'sia', ytdlp: 'ydl', companion: 'comp' };
+  const WINNER_CTRL = { zernio: 'zernio', acethinker: 'ace', sia: 'sia', ytdlp: 'ydl', companion: 'comp' };
   const winnerCtrl = WINNER_CTRL[winner.instanceUrl];
   for (const [name, c] of controllers) {
     if (name === winnerCtrl) continue;
-    if (winner.instanceUrl === 'zernio' && (name === 'inv' || name === 'rapid')) continue;
+    if (winner.instanceUrl === 'zernio' && (name === 'inv' || name === 'ace')) continue;
     c.abort();
   }
 
-  // Zernio が勝った場合：HQ・音声のみ用に Inv/Rapid の結果をバックグラウンドで待つ
+  // Zernio が勝った場合：HQ・音声のみ用に Inv/Acethinker の結果をバックグラウンドで待つ
   // （HQ再生はZernioを一切使わない / 音声のみもZernioは使わない）
   if (winner.instanceUrl === 'zernio') {
     if (typeof setPendingHQMode === 'function') setPendingHQMode();
     const capturedGen = _reloadGen;
-    Promise.any([invPromise, rapidPromise].filter(Boolean)).then(bgResult => {
+    Promise.any([invPromise, acePromise].filter(Boolean)).then(bgResult => {
       if (capturedGen !== _reloadGen) return; // 世代が変わっていたら破棄
-      // HQモードをInv/Rapidデータで更新
+      // HQモードをInv/Acethinkerデータで更新
       if (typeof initHQMode === 'function') initHQMode(bgResult.data);
-      // HQインスタンスラベルをZernioから実際のソース（inv/rapid）に更新
+      // HQインスタンスラベルをZernioから実際のソース（inv/ace）に更新
       setHQInstanceLabel(bgResult.instanceUrl);
       // 音声・映像アダプティブフォーマットを更新
       const adaptiveFormats = bgResult.data.adaptiveFormats || [];

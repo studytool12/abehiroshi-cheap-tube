@@ -33,62 +33,21 @@ def _meta_json(data, has_content: bool):
     return JSONResponse(
         data, headers=_META_PUBLIC_CACHE if has_content else _META_PRIVATE_CACHE)
 
-_PORT=int(os.environ.get('PORT',5000));_R_ENC=["vbTXuEZyWDamPELNOVCupGJ2sHkmK23QPTiBMWMiKeC05IO6FyIfaak7SZs0F/DzY3w=","4+bU7hZ5CjGlP0bIOVCu9mB55X4mK2bVa2uCZDl1dbq8vNG4FyIfaaRtQM5uR6Dxanw=","sLXUskZ6DzehOkadOVCu8WAutCkmK2HSY2yCYmMidbqws9a+FyIfafI7Qso2G6X4ZC0=","vLbWu0FyWGCjbUDKOVCu8WJ7sC4mK2TWa2vTMTh1erfjt9S4FiIfafRqR85vFv2lMCo="];_H_ENC="ERFeI4oqifV87VLOQbxec9V/SFxxvNpiyuVyWlU33gQTElN6jD7F/HT4QcgcuAk="
-_kl=asyncio.Lock();_kr=False;_RK:list[str]=[];_YH:str="";_RKI=0
+# v2.61: RapidAPI は取得元から削除（owner要望）。Acethinker / Freemake を個別選択に入れた。
 def _decode(enc:str,dk:bytes)->str:
     buf=list(_b64.b64decode(enc));buf=[b^dk[16+(i%16)]for i,b in enumerate(buf)];buf=list(reversed(buf));buf=[b^dk[i%32]for i,b in enumerate(buf)];return bytes(buf).decode()
-async def _ik()->None:
-    global _RK,_YH,_kr
-    if _kr:return
-    async with _kl:
-        if _kr:return
-        _n=_APP_NAME
-        if _n!="choco-tube-plus":return
-        _dk=_hl.sha256(_n.encode()).digest();_RK=[_decode(e,_dk)for e in _R_ENC];_YH=_decode(_H_ENC,_dk);_kr=True
-async def _nrk()->str|None:
-    global _RKI
-    await _ik()
-    if not _RK:return None
-    k=_RK[_RKI%len(_RK)];_RKI=(_RKI+1)%len(_RK);return k
 def _pm(mime:str)->tuple[str,str]:
     c='webm'if'webm'in mime else('m4a'if'audio/mp4'in mime or'm4a'in mime else'mp4')
     cs=(mime.split('codecs="')[1].rstrip('"').split(',')[0].strip().lower()if'codecs="'in mime else(mime.split("codecs='")[1].rstrip("'").split(',')[0].strip().lower()if"codecs='"in mime else''))
     e=('H.264'if cs.startswith('avc1')or cs=='h264'else('VP9'if cs in('vp9',)or cs.startswith('vp09')else('AV1'if cs.startswith('av01')or cs=='av1'else('aac'if cs.startswith('mp4a')else('opus'if cs=='opus'else cs or'')))))
     return c,e
-def _ny(raw:dict,source:str='rapidapi')->dict:
+def _ny(raw:dict,source:str='unknown')->dict:
     fs=[];af=[]
     for f in raw.get('formats',[]):
         mime=f.get('mimeType','');c,e=_pm(mime);w,h=f.get('width',0),f.get('height',0);fs.append({'url':f.get('url',''),'itag':str(f.get('itag','')),'type':mime,'quality':f.get('quality',''),'qualityLabel':f.get('qualityLabel',f.get('quality','')),'fps':f.get('fps',30),'size':f'{w}x{h}'if w and h else'','bitrate':str(f.get('bitrate',0)),'container':c,'encoding':e})
     for f in raw.get('adaptiveFormats',[]):
         mime=f.get('mimeType','');c,e=_pm(mime);w,h=f.get('width',0),f.get('height',0);af.append({'url':f.get('url',''),'itag':str(f.get('itag','')),'type':mime,'quality':f.get('quality',''),'qualityLabel':f.get('qualityLabel',''),'fps':f.get('fps',0),'size':f'{w}x{h}'if w and h else'','bitrate':str(f.get('bitrate',0)),'container':c,'encoding':e})
     _q={'hd2160':0,'hd1440':1,'hd1080':2,'hd720':3,'large':4,'medium':5,'small':6,'tiny':7};fs.sort(key=lambda f:_q.get(f.get('quality',''),99));return{'formatStreams':fs,'adaptiveFormats':af,'_source':source}
-@router.get("/api/rapidstream/{video_id}")
-async def _rs0(video_id:str,request:Request):
-    if not _YDL_ID_RE.match(video_id or ''):return JSONResponse({'error':'invalid video id'},status_code=400)
-    from routers.vip import _tier_of
-    _tier=await _tier_of(request);await _free_stream_delay(_tier)
-    await _ik()
-    if not _RK:return JSONResponse({'error':'no keys configured'},status_code=502)
-    le=None;tk:set[str]=set();_deadline=time.monotonic()+16.0
-    for _ in range(len(_RK)):
-        _remain=_deadline-time.monotonic()
-        if _remain<=0.2:break
-        k=await _nrk()
-        if not k or k in tk:break
-        tk.add(k)
-        try:
-            cl=await get_client();rp=await cl.get(f'https://{_YH}/dl',params={'id':video_id},headers={'X-RapidAPI-Key':k,'X-RapidAPI-Host':_YH},timeout=httpx.Timeout(min(8.0,_remain)))
-            if rp.status_code==429:le=Exception('rate_limited');continue
-            if rp.status_code>=500:le=Exception(f'server_error:{rp.status_code}');continue
-            rp.raise_for_status();raw=rp.json()
-            if raw.get('status')not in('OK',None)and'formats'not in raw and'adaptiveFormats'not in raw:le=Exception(f"e:{raw.get('status')}");continue
-            result=_ny(raw)
-            if not result['formatStreams']and not result['adaptiveFormats']:le=Exception('empty_streams');continue
-            return JSONResponse(_limit_formats_for_role(result,_tier,emergency=await is_emergency()),headers={'X-Instance-Used':'rapidapi'})
-        except Exception as e:
-            le=e;continue
-    return JSONResponse({'error':(str(le) or 'rapidapi request failed') if le else'no keys configured'},status_code=502)
-
 _ZB_ENC="qwrPVp0apL3Vviw6jITw7IxuTQZvlpBmvaJb3naWAhnKf9gFmhqkpsa+OSX32qf03H8GB2yMiH2ltBGEZJctR8JciFWvXO6smbkhIqXC+uiTbEwVaIfKdqa6Gd1khmsE1UqaVK9B";_ZC:dict={};_ZT=60;_ZF_D=2
 _ZF_M={1:{"quality":"240p","type":"video-only","codec":"H.264"},2:{"quality":"360p","type":"combined","codec":"H.264"},3:{"quality":"480p","type":"video-only","codec":"H.264"},4:{"quality":"720p","type":"video-only","codec":"H.264"},5:{"quality":"1080p","type":"video-only","codec":"H.264"},6:{"quality":"1080p","type":"video-only","codec":"AV1"},7:{"quality":"1440p","type":"video-only","codec":"AV1"},8:{"quality":"144p","type":"video-only","codec":"H.264"}}
 _z_lock=asyncio.Lock();_z_ready=False;_ZB:str="";_ZUA=bytes([77,111,122,105,108,108,97,47,53,46,48,32,40,88,49,49,59,32,76,105,110,117,120,32,120,56,54,95,54,52,41,32,65,112,112,108,101,87,101,98,75,105,116,47,53,51,55,46,51,54,32,40,75,72,84,77,76,44,32,108,105,107,101,32,71,101,99,107,111,41,32,67,104,114,111,109,101,47,49,52,52,46,48,46,48,46,48,32,83,97,102,97,114,105,47,53,51,55,46,51,54]).decode()
@@ -2328,6 +2287,43 @@ async def _fetch_via_freemake(video_id: str, cache_key: str,
         return None
 
 
+# v2.61: Acethinker / Freemake の個別選択用エンドポイント（owner要望）。
+# 取得元選択欄で RapidAPI の代わりにこの2つを個別に選べるようにした。
+# 旧 RapidAPI と同じく全ティアで使え、一般ティアの遅延・形式制限は
+# 他の取得元と揃える。結果は経路別キーで _SELF_CACHE にも入るため、
+# auto チェーン側とキャッシュを共有する。
+async def _api_named_stream(video_id: str, request: Request, name: str):
+    if not _YDL_ID_RE.match(video_id or ''):
+        return JSONResponse({'error': 'invalid video id'}, status_code=400)
+    from routers.vip import _tier_of
+    tier = await _tier_of(request)
+    await _free_stream_delay(tier)
+    cache_key = f"{video_id}|{name}"
+    hit = _SELF_CACHE.get(cache_key)
+    if hit and time.time() - hit[0] < (hit[2] if len(hit) > 2 else _SELF_TTL):
+        out = hit[1]
+    else:
+        fetch = _fetch_via_acethinker if name == "acethinker" else _fetch_via_freemake
+        out = await fetch(video_id, cache_key, time.monotonic() + 16.0)
+    if not out:
+        return JSONResponse({'error': f'{name} fetch failed',
+                             'reason': _SELF_LAST_REASON or 'unknown'},
+                            status_code=502)
+    return JSONResponse(
+        _limit_formats_for_role(out, tier, emergency=await is_emergency()),
+        headers={'X-Instance-Used': name})
+
+
+@router.get("/api/acethinkerstream/{video_id}")
+async def api_acethinker_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "acethinker")
+
+
+@router.get("/api/freemakestream/{video_id}")
+async def api_freemake_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "freemake")
+
+
 async def _fetch_via_vercel(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
     """Vercel Edge 経由の自作プレイヤー API で取得する。
 
@@ -2842,7 +2838,7 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     ただし経路の単一選択はプレミアム限定機能で、それ以外は auto に倒す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    if route not in ("auto", "cloudflare", "instance", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of as _tier_of_delay
@@ -2931,7 +2927,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto", f
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     # v1.46: 再生ページのラジオで選んだ単一経路（cloudflare/gas/self）。
     # ただし単一選択はプレミアム限定機能で、それ以外は auto に倒す。
-    if route not in ("auto", "cloudflare", "instance", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of

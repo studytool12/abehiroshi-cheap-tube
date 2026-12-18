@@ -33,7 +33,8 @@ let streamVideoFormats = [];
 let lastNormalStreamSrc = '';
 let cachedInvInstance = null;
 let playerErrorHandler = null;
-let streamSourcePref = getSettings().streamSource || 'companion'; // 'companion'(標準) | 'auto' | 'invidious' | 'rapidapi' | 'zernio' | 'sia'
+let streamSourcePref = getSettings().streamSource || 'companion'; // 'companion'(標準) | 'auto' | 'invidious' | 'acethinker' | 'freemake' | 'zernio' | 'sia'
+if (streamSourcePref === 'rapidapi') streamSourcePref = 'acethinker'; // v2.61 旧設定移行
 
 // ── Transcript state ──
 let transcriptTracks = [];

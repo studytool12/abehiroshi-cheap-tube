@@ -349,7 +349,7 @@ function abeShortsFilterQueue(items, channels, keepVideoId) {
       const routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
       const route = !routeAllowed
         ? 'auto'
-        : (['instance', 'gas', 'self'].includes(savedRoute) ? savedRoute : 'auto'); // v2.01 既定は自動
+        : (['instance', 'acethinker', 'freemake', 'gas', 'self'].includes(savedRoute) ? savedRoute : 'auto'); // v2.01 既定は自動
       const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(route)}`, { signal: AbortSignal.timeout(50000) });
       if (!res.ok) throw new Error('altstream HTTP ' + res.status);
       const data = await res.json();

@@ -102,7 +102,7 @@ async def main():
 
     # フロント: 単一取得元の auto フォールバック
     js = (ROOT / "templates/static/js/watch/watch-controls.js").read_text()
-    for src in ("sia", "rapidapi", "zernio", "invidious"):
+    for src in ("sia", "acethinker", "freemake", "zernio", "invidious"):  # v2.61 rapidapi削除
         check(f"frontend {src} falls back to auto",
               f"src === '{src}'" in js and "fetchAutoRace(videoId, invPath)" in js)
     check("frontend sia catch present",
