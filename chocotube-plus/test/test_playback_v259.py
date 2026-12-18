@@ -1,9 +1,9 @@
 """v2.59 回帰テスト：再生経路から Cloudflare を除外。
 
 owner要望「cloudflareがずっと入ってくる」「invが神じゃ」への対応。
-- auto チェーンは instance → gas → vercel → self（cloudflare なし）
+- auto チェーンに cloudflare なし（v2.60で acethinker/freemake が instance の次に入った）
 - route=cloudflare 単一指定は Worker ではなくインスタンスへ寄せる
-- ヘッジは instance → gas
+- ヘッジは instance → acethinker（v2.60）
 - 検索・認証・チャット等の Worker 利用は対象外（残す）
 """
 import ast
@@ -18,7 +18,7 @@ def test_auto_order_no_cloudflare():
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "routes":
             names = [elt.elts[0].value for elt in node.value.elts]
-            assert names == ["instance", "gas", "vercel", "self"], names
+            assert names == ["instance", "acethinker", "freemake", "gas", "vercel", "self"], names
             assert "cloudflare" not in names
             return
     raise AssertionError("routes list not found")
@@ -37,7 +37,7 @@ def test_route_cloudflare_maps_to_instance():
 
 
 def test_hedge_instance_gas():
-    assert '["instance", "gas"]' in SRC
+    assert '["instance", "acethinker"]' in SRC
     assert '["instance", "cloudflare"]' not in SRC
 
 

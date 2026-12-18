@@ -13,7 +13,7 @@ def test_worker_route_exists_and_is_first():
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "routes":
             names = [elt.elts[0].value for elt in node.value.elts]
             assert names[0] == "instance", names
-            assert names[1] == "gas", names  # v2.59でcloudflare除外
+            assert names[1] == "acethinker", names  # v2.60でacethinker追加
             assert "gas" in names
             return
     raise AssertionError("routes list not found")

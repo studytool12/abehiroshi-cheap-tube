@@ -4,8 +4,10 @@ import copy
 import datetime
 import hashlib as _hl
 import os
+import random
 import re
 import time
+import uuid
 from urllib.parse import quote
 
 import httpx
@@ -2104,6 +2106,228 @@ async def _fetch_via_instance(video_id: str, cache_key: str, deadline: float | N
     return None
 
 
+
+# ── Acethinker / Freemake ストリーム取得（v2.60） ─────────────────────────
+# yt-proxy（新しいチョコチューブ、v1.50）で追加された2つの取得元を
+# こちらにも実装した。どちらも非公式のダウンローダーAPIで、応答を
+# Invidious形（formatStreams=音声+映像統合、adaptiveFormats=分離）へ
+# 正規化する。形式URLは googlevideo 直URL のため Render 帯域を通らない。
+# 2026-12-18実測（通常動画4本）：Acethinker 4/4・形式10〜26件・
+# 2.4〜3.4秒、Freemake 4/4・形式4件・2.3〜5.0秒。どちらも全形式が
+# googlevideo直URL。lofiライブ（jfKfPfyJRdk）は両方とも形式0件で
+# 従来通り対象外。形式が豊富な Acethinker を先、Freemake を次に置く。
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"
+)
+
+
+def _itag_from_url(url: str) -> str:
+    match = re.search(r"[?&]itag=(\d+)", url or "")
+    return match.group(1) if match else ""
+
+
+def _height_from_label(label: str) -> int:
+    match = re.match(r"(\d+)p", str(label or ""))
+    return int(match.group(1)) if match else 0
+
+
+def _int_or_zero(value) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _parse_acethinker(data, video_id: str) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    res = data.get("res_data")
+    if not isinstance(res, dict):
+        return None
+    duration = _int_or_zero(res.get("duration"))
+    format_streams: list[dict] = []
+    adaptive: list[dict] = []
+    for fmt in res.get("formats") or []:
+        if not isinstance(fmt, dict) or not fmt.get("url"):
+            continue
+        url = fmt["url"]
+        vcodec = str(fmt.get("vcodec") or "none")
+        acodec = str(fmt.get("acodec") or "none")
+        ext = str(fmt.get("ext") or "mp4").lower()
+        quality = str(fmt.get("quality") or "")
+        itag = _itag_from_url(url)
+        filesize = _int_or_zero(fmt.get("filesize"))
+        bitrate = str(filesize * 8 // duration) if filesize and duration else "0"
+        if vcodec != "none" and acodec != "none":
+            format_streams.append({
+                "url": url, "itag": itag, "type": "video/mp4",
+                "quality": quality, "qualityLabel": quality, "fps": 30,
+                "size": "", "bitrate": bitrate, "container": "mp4",
+                "encoding": "H.264" if itag == "18" else vcodec,
+            })
+        elif vcodec != "none":
+            adaptive.append({
+                "url": url, "itag": itag,
+                "type": "video/webm" if ext == "webm" else "video/mp4",
+                "quality": quality, "qualityLabel": quality, "fps": 30,
+                "size": "", "bitrate": bitrate, "container": ext,
+                "encoding": vcodec,
+            })
+        elif acodec != "none":
+            adaptive.append({
+                "url": url, "itag": itag,
+                "type": "audio/mp4" if ext in ("m4a", "mp4") else "audio/webm",
+                "quality": quality, "qualityLabel": "", "fps": 0,
+                "size": "", "bitrate": bitrate, "container": ext,
+                "encoding": acodec,
+            })
+    if not format_streams and not adaptive:
+        return None
+    format_streams.sort(
+        key=lambda f: _height_from_label(f["qualityLabel"]), reverse=True)
+    return {"formatStreams": format_streams, "adaptiveFormats": adaptive,
+            "_source": "acethinker", "title": res.get("title") or ""}
+
+
+async def _fetch_via_acethinker(video_id: str, cache_key: str,
+                                deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        _timeout = _budget_timeout(deadline, 12.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        r = await cl.get(
+            "https://api.acethinker.ai/downloader/api/dlapinewv2.php",
+            params={"url": f"https://www.youtube.com/watch?v={video_id}"},
+            headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
+            timeout=httpx.Timeout(_timeout))
+        if r.status_code != 200:
+            _route_record_failure("acethinker")
+            _SELF_LAST_REASON = f"acethinker_http_{r.status_code}"
+            return None
+        out = _parse_acethinker(r.json(), video_id)
+        if not out or not _has_stream_url(out):
+            _route_record_failure("acethinker")
+            _SELF_LAST_REASON = "acethinker_no_stream_url"
+            return None
+        _route_record_success("acethinker")
+        _self_cache_put(cache_key, out)
+        _SELF_LAST_REASON = ""
+        return out
+    except Exception as e:
+        _route_record_failure("acethinker")
+        _SELF_LAST_REASON = f"acethinker_{type(e).__name__}"
+        return None
+
+
+def _freemake_headers() -> dict:
+    return {
+        "Accept": "application/json, text/javascript, */*; q=0.01",
+        "Origin": "https://www.freemake.com",
+        "Referer": "https://www.freemake.com/jp/free_video_downloader/",
+        "User-Agent": _BROWSER_UA,
+        "X-Analytics-Header": "UA-18256617-1",
+        "X-CF-Country": "JP",
+        "X-Experiments": (
+            "ss641.disabled;ss644_360p.disabled;ss656.disabled;"
+            "ss661.enabled;cs210.media_element"
+        ),
+        "X-Processing-Id": str(uuid.uuid4()),
+        "X-Remote-Host": "www.freemake.com",
+        "X-Request-Attempt": "1",
+        "X-Session-Id": str(random.randint(0, 2_000_000_000)),
+        "X-User-Browser": "Chrome",
+        "X-User-Id": str(uuid.uuid4()),
+        "X-User-Platform": "Windows x86_64",
+    }
+
+
+def _parse_freemake(data, video_id: str) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    meta = data.get("metaInfo") or {}
+    format_streams: list[dict] = []
+    adaptive: list[dict] = []
+    seen: set[str] = set()
+    for entry in data.get("qualities") or []:
+        if not isinstance(entry, dict) or not entry.get("url"):
+            continue
+        url = entry["url"]
+        if url in seen:
+            continue
+        seen.add(url)
+        info = entry.get("qualityInfo") or {}
+        itag = str(info.get("itag") or _itag_from_url(url))
+        container = str(info.get("format") or "mp4").lower()
+        label = str(info.get("qualityLabel") or "")
+        abr = _int_or_zero(info.get("audioBitrate"))
+        if itag == "18":
+            format_streams.append({
+                "url": url, "itag": itag, "type": "video/mp4",
+                "quality": label, "qualityLabel": label or "360p", "fps": 30,
+                "size": "", "bitrate": "0", "container": "mp4",
+                "encoding": "H.264",
+            })
+        elif abr == 0:
+            adaptive.append({
+                "url": url, "itag": itag,
+                "type": "video/webm" if container == "webm" else "video/mp4",
+                "quality": label, "qualityLabel": label, "fps": 30,
+                "size": "", "bitrate": "0", "container": container,
+                "encoding": "H.264" if container == "mp4" else container,
+            })
+        else:
+            adaptive.append({
+                "url": url, "itag": itag,
+                "type": "audio/mp4" if container in ("m4a", "mp4") else "audio/webm",
+                "quality": "", "qualityLabel": "", "fps": 0,
+                "size": "", "bitrate": str(abr * 1000),
+                "container": container,
+                "encoding": "aac" if container in ("m4a", "mp4") else container,
+            })
+    if not format_streams and not adaptive:
+        return None
+    format_streams.sort(
+        key=lambda f: _height_from_label(f["qualityLabel"]), reverse=True)
+    return {"formatStreams": format_streams, "adaptiveFormats": adaptive,
+            "_source": "freemake", "title": meta.get("title") or ""}
+
+
+async def _fetch_via_freemake(video_id: str, cache_key: str,
+                              deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        _timeout = _budget_timeout(deadline, 12.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        r = await cl.get(
+            f"https://downloader.freemake.com/api/videoinfo/{video_id}",
+            params={"atn": 1}, headers=_freemake_headers(),
+            timeout=httpx.Timeout(_timeout))
+        if r.status_code != 200:
+            _route_record_failure("freemake")
+            _SELF_LAST_REASON = f"freemake_http_{r.status_code}"
+            return None
+        out = _parse_freemake(r.json(), video_id)
+        if not out or not _has_stream_url(out):
+            _route_record_failure("freemake")
+            _SELF_LAST_REASON = "freemake_no_stream_url"
+            return None
+        _route_record_success("freemake")
+        _self_cache_put(cache_key, out)
+        _SELF_LAST_REASON = ""
+        return out
+    except Exception as e:
+        _route_record_failure("freemake")
+        _SELF_LAST_REASON = f"freemake_{type(e).__name__}"
+        return None
+
+
 async def _fetch_via_vercel(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
     """Vercel Edge 経由の自作プレイヤー API で取得する。
 
@@ -2265,6 +2489,10 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         return await _fetch_via_instance(video_id, cache_key, deadline)
     if route == "instance":
         return await _fetch_via_instance(video_id, cache_key, deadline)
+    if route == "acethinker":
+        return await _fetch_via_acethinker(video_id, cache_key, deadline)
+    if route == "freemake":
+        return await _fetch_via_freemake(video_id, cache_key, deadline)
     if route == "gas":
         return await _fetch_via_gas(video_id, cache_key, deadline)
     if route == "self":
@@ -2285,8 +2513,13 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # v2.59: owner要望「cloudflareがずっと入ってくる」「invが神じゃ」
     # を受け、Cloudflare を再生チェーンから完全に外した。検索・認証・
     # チャット・要望保存等の Worker 利用は従来通り残す。
+    # v2.60: yt-proxy（新しいチョコチューブ v1.50）で追加された
+    # Acethinker / Freemake を実装し、インスタンスの次に置いた
+    # （2026-12-18実測 通常動画4/4ずつ、googlevideo直URL）。
     routes = [
         ("instance", _fetch_via_instance),
+        ("acethinker", _fetch_via_acethinker),
+        ("freemake", _fetch_via_freemake),
         ("gas", _fetch_via_gas),
         ("vercel", _fetch_via_vercel),
         ("self", _fetch_via_direct),
@@ -2327,13 +2560,13 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # Vercel → 直結へ進むため、darkness 等で再生できる確実性は
     # 落とさない。instance が速く成功すれば GAS は開始しない。
     rest = active
-    if [n for n, _ in active[:2]] == ["instance", "gas"]:
+    if [n for n, _ in active[:2]] == ["instance", "acethinker"]:
         rest = active[2:]
         _tasks = {}
         _started = time.monotonic()
         _tasks[asyncio.ensure_future(
             active[0][1](video_id, cache_key, deadline))] = "instance"
-        _gas_started = False
+        _gas_started = False  # v2.60: 2番目はacethinker
         try:
             while _tasks:
                 _wait = None
@@ -2351,7 +2584,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                     if not _gas_started:
                         _gas_started = True
                         _tasks[asyncio.ensure_future(
-                            active[1][1](video_id, cache_key, deadline))] = "gas"
+                            active[1][1](video_id, cache_key, deadline))] = "acethinker"
                         continue
                     break
                 for _task in _done:
@@ -2371,7 +2604,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                         break
                     _gas_started = True
                     _tasks[asyncio.ensure_future(
-                        active[1][1](video_id, cache_key, deadline))] = "gas"
+                        active[1][1](video_id, cache_key, deadline))] = "acethinker"
         finally:
             for _task in list(_tasks):
                 _task.cancel()
