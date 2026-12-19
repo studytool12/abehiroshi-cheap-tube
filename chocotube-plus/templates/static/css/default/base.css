@@ -243,3 +243,131 @@ main:focus-visible, [tabindex="-1"]:focus-visible {
   html { scroll-behavior: auto; }
   .skip-link { transition: none; }
 }
+
+/* ===== v2.66 iPhone風の操作感・モーション（owner要望） =====
+   iOSの洗練感は「大きい角丸・すりガラス・ばねのような減速・
+   押した瞬間の小さな沈み込み」で作る。色とレイアウトは変えず、
+   全テーマ共通の土台レイヤーだけで効かせる。 */
+:root {
+  --radius-card-lg: 20px;
+  --radius-card: 16px;
+  --radius-control: 12px;
+  --radius-small: 8px;
+  /* iOS標準に近い減速カーブと、わずかに行き過ぎて戻るばねカーブ */
+  --ease-ios: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-spring: cubic-bezier(0.34, 1.3, 0.64, 1);
+  --shadow-ios: 0 12px 32px -12px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html { -webkit-text-size-adjust: 100%; }
+body {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+}
+::selection { background: rgba(var(--accent-rgb), 0.35); }
+
+/* 押せるものは全部、指に吸い付くように小さく沈む */
+html body button,
+html body [role="button"],
+html body .sidebar-nav-link,
+html body .sidebar-theme-btn,
+html body .header-nav-link,
+html body .category-chip {
+  touch-action: manipulation;
+  transition: transform 0.18s var(--ease-spring),
+    background-color 0.2s var(--ease-ios), color 0.2s var(--ease-ios),
+    border-color 0.2s var(--ease-ios), box-shadow 0.2s var(--ease-ios),
+    opacity 0.2s var(--ease-ios);
+}
+html body button:not(:disabled):active,
+html body [role="button"]:active,
+html body .sidebar-nav-link:active,
+html body .sidebar-theme-btn:active,
+html body .header-nav-link:active,
+html body .category-chip:active {
+  transform: scale(0.96);
+  transition-duration: 0.08s;
+}
+/* 動画カードは行全体ではなくサムネイルが沈む（レイアウトは動かさない） */
+html body .video-card .thumb-wrap {
+  transition: transform 0.25s var(--ease-spring), box-shadow 0.25s var(--ease-ios);
+}
+html body .video-card:active .thumb-wrap { transform: scale(0.97); }
+@media (hover: hover) {
+  html body .video-card:hover .thumb-wrap {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-ios);
+  }
+  html body .video-card .thumb-img {
+    transition: opacity 0.3s var(--ease-ios), transform 0.45s var(--ease-ios);
+  }
+  html body .video-card:hover .thumb-img.loaded { transform: scale(1.04); }
+}
+
+/* ヘッダーとサイドバーはすりガラス。サイドバーはばねで滑り込む */
+html body header {
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+}
+html body .app-sidebar {
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  box-shadow: var(--shadow-ios);
+  transition: transform 0.42s var(--ease-ios);
+}
+html body .sidebar-overlay { transition: opacity 0.32s var(--ease-ios); }
+html body .sidebar-nav-link.active { box-shadow: none; }
+
+/* 入力欄はフォーカスで柔らかく光る（リングは既存の:focus-visibleと併用） */
+html body input,
+html body select,
+html body textarea {
+  transition: border-color 0.2s var(--ease-ios),
+    box-shadow 0.25s var(--ease-ios), background-color 0.2s var(--ease-ios);
+}
+html body input:focus,
+html body select:focus,
+html body textarea:focus {
+  box-shadow: 0 0 0 4px rgba(var(--accent-rgb), 0.18);
+}
+
+/* ダイアログは小さく膨らんで現れる */
+@keyframes abe-ios-pop {
+  from { opacity: 0; transform: scale(0.94) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes abe-ios-fade { from { opacity: 0; } to { opacity: 1; } }
+html body .abe-dialog-backdrop { animation: abe-ios-fade 0.25s var(--ease-ios); }
+html body .abe-dialog {
+  box-shadow: var(--shadow-ios);
+  animation: abe-ios-pop 0.38s var(--ease-spring);
+}
+
+/* 細くて主張しないスクロールバー */
+* { scrollbar-width: thin; scrollbar-color: var(--border) transparent; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: var(--radius-pill);
+}
+::-webkit-scrollbar-track { background: transparent; }
+
+/* 動きを減らす設定の端末では全部止める */
+@media (prefers-reduced-motion: reduce) {
+  html body button, html body [role="button"],
+  html body .sidebar-nav-link, html body .sidebar-theme-btn,
+  html body .header-nav-link, html body .category-chip,
+  html body .video-card .thumb-wrap, html body .video-card .thumb-img,
+  html body .app-sidebar, html body .sidebar-overlay,
+  html body input, html body select, html body textarea {
+    transition: none;
+  }
+  html body button:not(:disabled):active,
+  html body [role="button"]:active,
+  html body .video-card:active .thumb-wrap,
+  html body .video-card:hover .thumb-wrap,
+  html body .video-card:hover .thumb-img.loaded { transform: none; }
+  html body .abe-dialog, html body .abe-dialog-backdrop { animation: none; }
+}
