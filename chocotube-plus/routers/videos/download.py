@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 import core
 from routers.users import (
@@ -298,26 +298,6 @@ async def _dl_public_alive() -> bool:
         _dl_probe_cache.update(time=time.monotonic(), alive=alive)
         return alive
 
-# Downloads use a dedicated client: the shared client's 5s connect timeout
-# is too tight for media hosts, and its 18s read timeout can abort slow
-# large-file streams.
-_DL_TIMEOUT = httpx.Timeout(connect=20.0, read=60.0, write=20.0, pool=20.0)
-
-# v1.79: 中継用クライアントはリクエストごとに作らず共有する。以前は
-# /download のたびに新規クライアントを作っていたため、PC中継
-# （Funnel / ngrok）への TLS ハンドシェイクが毎回発生し、接続の
-# 張り直しが不安定さと遅さの原因になっていた。共有クライアントでは
-# keepalive で接続を再利用する。ストリーム終了時に閉じるのは
-# レスポンスだけで、クライアント自体は閉じない。
-_dl_relay_client: httpx.AsyncClient | None = None
-
-
-def _get_dl_relay_client() -> httpx.AsyncClient:
-    global _dl_relay_client
-    if _dl_relay_client is None or _dl_relay_client.is_closed:
-        _dl_relay_client = httpx.AsyncClient(timeout=_DL_TIMEOUT, follow_redirects=True)
-    return _dl_relay_client
-
 # This proxy exists so browsers save files with a proper name instead of
 # playing them. Only allow the media hosts the app actually produces URLs
 # for, so the endpoint cannot be abused as an open proxy.
@@ -335,7 +315,7 @@ def _host_allowed(url: str) -> bool:
 # 二重消費防止：同じ人が同じファイル（URL＋ファイル名）を短時間に
 # 再要求しても、回数は1回だけ数える。対象は二重クリック、ブラウザや
 # ダウンロードマネージャの再試行・レジューム（Range 付き再要求。
-# via=pc の中継経路では /download 自体に再要求が来る）、上流失敗後の
+# via=pc でも /download 自体に再要求が来る）、上流失敗後の
 # やり直し。プロセス内メモリのみで、再起動で消える（その場合は
 # 従来通り数えるだけ）。キーはトークンを含むためハッシュ化して持つ。
 _DL_DEDUPE_TTL = 600.0
@@ -463,8 +443,8 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
             request, role, url, filename, want_receipt=is_googlevideo)
         if consume_error is not None:
             return consume_error
-        # 帯域削減: 動画バイト列をこのサーバー経由で中継しない。
-        # サーバー中継が残るのは via=pc（自宅PC中継）だけ。
+        # 帯域削減: 動画バイト列をこのサーバー経由で中継しない
+        # （via=pc も302のみで、v2.64以降サーバー中継は無い）。
         if is_googlevideo:
             # v1.50: googlevideo の URL は解決した出口 IP に紐づく場合が
             # あり、サーバー側（Worker／Vercel／GAS 等）で解決した URL を
@@ -482,107 +462,25 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 proxy_url += f"&r={quote(receipt, safe='')}"
             return RedirectResponse(url=proxy_url, status_code=302)
         return RedirectResponse(url=url, status_code=302)
-    targets = [url]
-    if via == "pc":
-        from routers.videos.watch import _COMP_EXT_SECRET, _COMP_EXT_URLS
+    # via=pc（自宅PC中継ダウンロード）: PC公開/dlが生きているときだけ
+    # 302でブラウザを直接PCへ誘導する（本体はPC→ブラウザのみで
+    # Renderの帯域を食わない）。
+    # v2.64: トンネルが落ちているときにRenderが本体を中継ストリーム
+    # するフォールバックは廃止した。700MB級のダウンロードで無料枠
+    # 5GBの帯域をそのまま食うため。落ちている間はPC経由
+    # ダウンロードは使えず、回数も消費しない。
+    from routers.videos.watch import _COMP_EXT_SECRET
 
-        if await _dl_public_alive():
-            consume_error, _receipt = await _consume_download(request, role, url, filename)
-            if consume_error is not None:
-                return consume_error
-            # Preferred path (bandwidth saving): hand the browser straight
-            # to the PC's public /dl endpoint with a 302. The media bytes
-            # flow PC -> browser only; this server just returns the small
-            # redirect, so no download traffic counts against Render.
-            return RedirectResponse(
-                url=f"{_DL_PUBLIC_BASE}/dl?u={quote(url, safe='')}"
-                f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}",
-                status_code=302,
-            )
-        # Fallback (public tunnel down): the previous Render-relayed stream.
-        # The browser never talks to the PC directly here: ts.net is
-        # blocked by the user's web filter, and googlevideo refuses this
-        # server's own datacenter IP (403). So relay through the download
-        # proxy on the user's PC, reached server-side over the Funnel /dl
-        # mount; the PC fetches the media from the home IP and we stream it
-        # through. This fallback DOES consume Render bandwidth, which is
-        # why the redirect above is preferred whenever the tunnel is up.
-        # Hosts are tried in order (primary PC, then the fallback PC).
-        if not _COMP_EXT_URLS:
-            # v1.4 (#4): PC中継がオフであることが分かる文言にする
-            return JSONResponse(
-                {"error": "PC中継がオフです。自宅PCを起動して中継（companion）を開いてから、もう一度お試しください。PCがオフの間はPC経由ダウンロードは使えません。"},
-                status_code=502,
-            )
-        targets = [
-            f"{base}/dl?u={quote(url, safe='')}"
-            f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}"
-            for base in _COMP_EXT_URLS
-        ]
-    client = _get_dl_relay_client()
-    try:
-        headers = {}
-        range_header = request.headers.get("range")
-        if range_header:
-            headers["Range"] = range_header
-        upstream = None
-        last_status = None
-        for target in targets:
-            req = client.build_request("GET", target, headers=headers)
-            try:
-                candidate = await client.send(req, stream=True)
-            except Exception:
-                continue  # host unreachable: try the next one
-            if candidate.is_success:
-                upstream = candidate
-                break
-            last_status = candidate.status_code
-            await candidate.aclose()
-        if upstream is None:
-            if via == "pc":
-                # v1.4 (#4): PC中継のホストに届かなかった = PCオフ・中継停止が原因
-                return JSONResponse(
-                    {"error": "PC中継に接続できませんでした。自宅PCが起動しているか、中継（ngrok / Tailscale）が有効か確認してから、もう一度お試しください。"},
-                    status_code=502,
-                )
-            return JSONResponse(
-                {"error": "download_failed", "message": f"ダウンロード元がエラー（HTTP {last_status}）を返しました。ダウンロードページから解析し直してください。" if last_status else "ダウンロードに失敗しました。ダウンロードページから解析し直してください。"},
-                status_code=502,
-            )
-
-        # 上流が成功応答を返してから回数を消費する。ここで上限に
-        # 当たったら、バイト列は読まずに閉じて理由を返す。
-        consume_error, _receipt = await _consume_download(request, role, url, filename)
-        if consume_error is not None:
-            await upstream.aclose()
-            return consume_error
-
-        response_headers = {
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
-            "Content-Type": upstream.headers.get("content-type", "application/octet-stream"),
-        }
-        for name in ("content-length", "content-range", "accept-ranges"):
-            value = upstream.headers.get(name)
-            if value:
-                response_headers[name.title()] = value
-
-        async def stream_body():
-            try:
-                async for chunk in upstream.aiter_bytes():
-                    yield chunk
-            finally:
-                # 共有クライアントは閉じない（次のダウンロードで再利用）。
-                await upstream.aclose()
-
-        return StreamingResponse(stream_body(), status_code=upstream.status_code, headers=response_headers)
-    except Exception:
-        if via == "pc":
-            # v1.4 (#4): 原因がPC中継側であることを明示する
-            return JSONResponse(
-                {"error": "PC中継経由のダウンロードに失敗しました。自宅PCが起動しているか、中継（ngrok / Tailscale）が有効か確認してから、もう一度お試しください。"},
-                status_code=502,
-            )
+    if not await _dl_public_alive():
         return JSONResponse(
-            {"error": "download_failed", "message": "ダウンロードに失敗しました。ダウンロードページから解析し直してください。"},
+            {"error": "pc_relay_offline", "message": "PC中継に接続できないため、PC経由ダウンロードは使えません。帯域保護のためサーバーでは中継しません。自宅PCを起動して中継（ngrok / Tailscale）を有効にしてから、もう一度お試しください。"},
             status_code=502,
         )
+    consume_error, _receipt = await _consume_download(request, role, url, filename)
+    if consume_error is not None:
+        return consume_error
+    return RedirectResponse(
+        url=f"{_DL_PUBLIC_BASE}/dl?u={quote(url, safe='')}"
+        f"&f={quote(filename, safe='')}&t={quote(_COMP_EXT_SECRET, safe='')}",
+        status_code=302,
+    )

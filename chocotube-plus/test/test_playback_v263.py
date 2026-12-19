@@ -71,10 +71,10 @@ check("ホワイトリスト不変",
 check("about v2.63速度順", "v2.63" in about and "Cobalt → インスタンス → Freemake" in about)
 
 # バージョン3か所
-check("version.json 2.63", json.loads((ROOT / "version.json").read_text())["ver"] == "2.63")
-check("pages CURRENT_VERSION 2.63",
-      'CURRENT_VERSION = "2.63"' in (ROOT / "routers/pages.py").read_text())
-check("core APP_VERSION 2.63", 'APP_VERSION = "2.63"' in (ROOT / "core.py").read_text())
+check("version.json 2.64", json.loads((ROOT / "version.json").read_text())["ver"] == "2.64")
+check("pages CURRENT_VERSION 2.64",
+      'CURRENT_VERSION = "2.64"' in (ROOT / "routers/pages.py").read_text())
+check("core APP_VERSION 2.64", 'APP_VERSION = "2.64"' in (ROOT / "core.py").read_text())
 
 # 配布リンク186件
 from routers.links_data import DISTRIBUTION_LINKS  # noqa: E402
