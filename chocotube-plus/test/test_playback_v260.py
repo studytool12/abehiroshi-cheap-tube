@@ -19,9 +19,9 @@ def test_auto_order():
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "routes":
             names = [elt.elts[0].value for elt in node.value.elts]
-            assert names == ["instance", "acethinker", "freemake",
-                             "cobalt", "prince", "davidcyril", "prexzy",
-                             "piped", "gas", "vercel", "self"], names  # v2.62
+            assert names == ["cobalt", "instance", "freemake", "prince", "piped",
+                             "davidcyril", "gas", "vercel", "acethinker",
+                             "prexzy", "self"], names  # v2.62
             return
     raise AssertionError("routes list not found")
 

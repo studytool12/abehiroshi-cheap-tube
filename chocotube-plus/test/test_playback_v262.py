@@ -77,8 +77,8 @@ for node in ast.walk(tree):
         names = [elt.elts[0].value for elt in node.value.elts]
         break
 check("autoチェーン順序",
-      names == ["instance", "acethinker", "freemake", "cobalt", "prince",
-                "davidcyril", "prexzy", "piped", "gas", "vercel", "self"])
+      names == ["cobalt", "instance", "freemake", "prince", "piped",
+                "davidcyril", "gas", "vercel", "acethinker", "prexzy", "self"])
 
 # 個別エンドポイント・ホワイトリスト・単一経路
 for name in NEW:
@@ -110,10 +110,10 @@ for name, text in (("controls", controls), ("pbset", pbset), ("shorts", shorts))
           "'cobalt', 'prince', 'davidcyril', 'prexzy', 'piped'" in text)
 
 # バージョン3か所・リンク186件
-check("version.json 2.62", json.loads((ROOT / "version.json").read_text())["ver"] == "2.62")
-check("pages CURRENT_VERSION 2.62",
-      'CURRENT_VERSION = "2.62"' in (ROOT / "routers/pages.py").read_text())
-check("core APP_VERSION 2.62", 'APP_VERSION = "2.62"' in (ROOT / "core.py").read_text())
+check("version.json 2.63", json.loads((ROOT / "version.json").read_text())["ver"] == "2.63")
+check("pages CURRENT_VERSION 2.63",
+      'CURRENT_VERSION = "2.63"' in (ROOT / "routers/pages.py").read_text())
+check("core APP_VERSION 2.63", 'APP_VERSION = "2.63"' in (ROOT / "core.py").read_text())
 from routers.links_data import DISTRIBUTION_LINKS  # noqa: E402
 check("配布リンク186件", len(DISTRIBUTION_LINKS) == 186)
 check("about v2.62", "v2.62" in (ROOT / "templates/about.html").read_text())

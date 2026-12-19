@@ -238,16 +238,19 @@ async function _runAutoRace(videoId, invPath) {
   // 実測で死活が悪く、毎回即時開始するとサーバー負荷だけ増えるため
   // 2.5秒ヘッジで後から加える（主力が速く勝てば開始しない）。
   // 失敗記憶で休止中の取得元は従来通りレースから外す。
+  // v2.63: 速度順（2026-12-19実測）。最速の cobalt と主力 inv/comp は
+  // 即時開始、freemake 0.8秒・prince 1.6秒・piped/david 2.0秒ヘッジ、
+  // 失敗待ちの長い ace/prexzy 等は従来通り2.5秒ヘッジ。
   const _entries = [
+    ['cobalt', sig => fetchCobaltStream(videoId, sig), 0],
     ['inv',    sig => fetchStream(invPath, sig), 0],
     ['comp',   sig => fetchCompanionStream(videoId, sig), 0],
+    ['free',   sig => fetchFreemakeStream(videoId, sig), 800],
+    ['prince', sig => fetchPrinceStream(videoId, sig), 1600],
+    ['piped',  sig => fetchPipedStream(videoId, sig), 2000],
+    ['david',  sig => fetchDavidcyrilStream(videoId, sig), 2000],
     ['ace',    sig => fetchAcethinkerStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
-    ['free',   sig => fetchFreemakeStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
-    ['cobalt', sig => fetchCobaltStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
-    ['prince', sig => fetchPrinceStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
-    ['david',  sig => fetchDavidcyrilStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['prexzy', sig => fetchPrexzyStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
-    ['piped',  sig => fetchPipedStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['zernio', sig => fetchZernioStreamData(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['sia',    sig => fetchSiaStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['ydl',    sig => fetchYtdlpStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],

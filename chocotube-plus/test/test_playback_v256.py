@@ -12,8 +12,8 @@ def test_worker_route_exists_and_is_first():
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "routes":
             names = [elt.elts[0].value for elt in node.value.elts]
-            assert names[0] == "instance", names
-            assert names[1] == "acethinker", names  # v2.60でacethinker追加
+            assert names[0] == "cobalt", names  # v2.63速度順
+            assert names[1] == "instance", names
             assert "gas" in names
             return
     raise AssertionError("routes list not found")

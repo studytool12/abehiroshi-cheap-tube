@@ -2154,7 +2154,8 @@ async def _fetch_via_acethinker(video_id: str, cache_key: str,
     global _SELF_LAST_REASON
     try:
         cl = await get_client()
-        _timeout = _budget_timeout(deadline, 12.0)
+        # v2.63: 失敗時に12秒待つ実測だったため7秒に短縮（成功時は2〜5秒）。
+        _timeout = _budget_timeout(deadline, 7.0)
         if _timeout is None:
             _SELF_LAST_REASON = "budget_exceeded"
             return None
@@ -2260,7 +2261,8 @@ async def _fetch_via_freemake(video_id: str, cache_key: str,
     global _SELF_LAST_REASON
     try:
         cl = await get_client()
-        _timeout = _budget_timeout(deadline, 12.0)
+        # v2.63: 成功時は1〜2秒のため6秒に短縮し失敗待ちを減らす。
+        _timeout = _budget_timeout(deadline, 6.0)
         if _timeout is None:
             _SELF_LAST_REASON = "budget_exceeded"
             return None
@@ -2860,17 +2862,27 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # （2026-12-18実測 通常動画4/4ずつ、googlevideo直URL）。
     # v2.62: 実測で使えたダウンローダー系を Freemake の後ろに追加
     # （cobalt→prince→davidcyril→prexzy→piped）。既存の順序は壊さない。
+    # v2.63: owner要望「速度早いじゅんにして」。全取得元を同じ動画5本で
+    # 実測し直し（2026-12-19）、成功率と応答時間（中央値）で並び替えた。
+    # cobalt 5/5・0.44秒 / instance 4/5・1.55秒 / freemake 2/5・1.44秒
+    # （失敗は0.4秒で速い）/ prince 4/5・2.59秒 / piped 1/5・1.38秒 /
+    # davidcyril 5/5だが360p劣化のみ・3.09秒 / gas 1/5・2.65秒 /
+    # vercel 1/5・2.38秒 / acethinker 1/5・失敗時12秒待ち /
+    # prexzy 0/5・失敗時約13秒待ち / self はVMからは0.32秒・5/5だが
+    # 本番Renderからは接続層遮断が確定済みのため最後のまま。
+    # 成功率が低くても失敗が速いものは前に、失敗待ちが長いもの
+    # （acethinker/prexzy）は後段に置き、実効速度を最速にする。
     routes = [
-        ("instance", _fetch_via_instance),
-        ("acethinker", _fetch_via_acethinker),
-        ("freemake", _fetch_via_freemake),
         ("cobalt", _fetch_via_cobalt),
+        ("instance", _fetch_via_instance),
+        ("freemake", _fetch_via_freemake),
         ("prince", _fetch_via_prince),
-        ("davidcyril", _fetch_via_davidcyril),
-        ("prexzy", _fetch_via_prexzy),
         ("piped", _fetch_via_piped),
+        ("davidcyril", _fetch_via_davidcyril),
         ("gas", _fetch_via_gas),
         ("vercel", _fetch_via_vercel),
+        ("acethinker", _fetch_via_acethinker),
+        ("prexzy", _fetch_via_prexzy),
         ("self", _fetch_via_direct),
     ]
     _exclude = exclude
@@ -2902,27 +2914,49 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
             return best
         return None
 
-    # v2.23 高速化＋安定化: 先頭の instance が2秒返らなければ
-    # 自前API（GAS中継）を並行で開始する（ユーザー指示「早く自前の
-    # APIを当てさせて」）。どちらか非劣化で返れば勝ち、劣化は
-    # マージして残りを待つ。両方失敗／劣化なら従来通り
-    # Vercel → 直結へ進むため、darkness 等で再生できる確実性は
-    # 落とさない。instance が速く成功すれば GAS は開始しない。
-    rest = active
-    if [n for n, _ in active[:2]] == ["instance", "acethinker"]:
-        rest = active[2:]
+    # v2.23 高速化＋安定化: 先頭が返らなければ次を並行で開始する
+    # ヘッジ付きレース。どちらか非劣化で返れば勝ち、劣化はマージ
+    # して残りを待つ。全滅なら従来通り直列の残りへ進む。
+    # v2.63: 速度順に合わせて先頭4経路を段階ヘッジにした。
+    # cobalt と instance は即時同時開始（最速・高成功率の2つ）、
+    # freemake は0.8秒、prince は1.6秒待っても勝者がいなければ
+    # 開始する。失敗で枠が空いたらヘッジ待ちをせず次を即開始。
+    # 勝者が速く決まれば後段は開始しない（負荷・帯域の節約）。
+    _HEDGE_DELAYS = {"cobalt": 0.0, "instance": 0.0,
+                     "freemake": 0.8, "prince": 1.6}
+    _hedge_group = [(n, fn) for n, fn in active if n in _HEDGE_DELAYS]
+    rest = [(n, fn) for n, fn in active if n not in _HEDGE_DELAYS]
+    if len(_hedge_group) >= 2:
         _tasks = {}
+        _pending = list(_hedge_group)
         _started = time.monotonic()
-        _tasks[asyncio.ensure_future(
-            active[0][1](video_id, cache_key, deadline))] = "instance"
-        _gas_started = False  # v2.60: 2番目はacethinker
+
+        def _start_due(force=False):
+            while _pending:
+                _name, _fn = _pending[0]
+                if not force and time.monotonic() - _started < _HEDGE_DELAYS[_name]:
+                    break
+                if deadline is not None and deadline - time.monotonic() <= 0.2:
+                    break
+                _pending.pop(0)
+                _tasks[asyncio.ensure_future(
+                    _fn(video_id, cache_key, deadline))] = _name
+                if force:
+                    break
+
         try:
-            while _tasks:
+            _start_due()
+            while _tasks or _pending:
+                if not _tasks:
+                    _start_due(force=True)
+                    if not _tasks:
+                        break
                 _wait = None
                 if deadline is not None:
                     _wait = max(0.0, deadline - time.monotonic())
-                if not _gas_started:
-                    _hedge_wait = max(0.0, 2.0 - (time.monotonic() - _started))
+                if _pending:
+                    _next_at = _started + _HEDGE_DELAYS[_pending[0][0]]
+                    _hedge_wait = max(0.0, _next_at - time.monotonic())
                     _wait = _hedge_wait if _wait is None else min(_wait, _hedge_wait)
                 _done, _ = await asyncio.wait(
                     set(_tasks), timeout=_wait,
@@ -2930,12 +2964,8 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                 if not _done:
                     if deadline is not None and deadline - time.monotonic() <= 0.2:
                         break
-                    if not _gas_started:
-                        _gas_started = True
-                        _tasks[asyncio.ensure_future(
-                            active[1][1](video_id, cache_key, deadline))] = "acethinker"
-                        continue
-                    break
+                    _start_due()
+                    continue
                 for _task in _done:
                     _tasks.pop(_task, None)
                     try:
@@ -2947,18 +2977,16 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
                     _final = _absorb(_out)
                     if _final is not None:
                         return _final
-                # instance が速く失敗したらヘッジを待たず GAS を即開始
-                if not _tasks and not _gas_started:
-                    if deadline is not None and deadline - time.monotonic() <= 0.2:
-                        break
-                    _gas_started = True
-                    _tasks[asyncio.ensure_future(
-                        active[1][1](video_id, cache_key, deadline))] = "acethinker"
+                # 失敗／劣化で枠が空いたらヘッジを待たず次を即開始
+                if _pending and len(_tasks) < 2:
+                    _start_due(force=True)
         finally:
             for _task in list(_tasks):
                 _task.cancel()
             if _tasks:
                 await asyncio.gather(*_tasks, return_exceptions=True)
+    else:
+        rest = active
     for _name, fn in rest:
         if deadline is not None and deadline - time.monotonic() <= 0.2:
             break
