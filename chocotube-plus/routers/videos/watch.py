@@ -2324,43 +2324,112 @@ _COBALT_INSTANCES = [
 
 async def _fetch_via_cobalt(video_id: str, cache_key: str,
                             deadline: float | None = None) -> dict | None:
+    # v2.65 高速化＋安定化: 3台直列をやめ、ヘッジ付き並行にした。
+    # 2026-12-19夜実測（通常動画5本）: xenon 5/5・中央値0.33秒、
+    # liubquanti 1/5で失敗時は約6.3秒待つ。直列だと xenon が
+    # 落ちたときに liubquanti の失敗待ち約6秒を踏んでから3台目へ
+    # 進むため、xenon即時・残りは0.5秒間隔で並行開始し、最初に
+    # URL入りで返ったものを採用、負けは即中断する。失敗で枠が
+    # 空いたらヘッジを待たず次を即開始。1台あたりの上限も
+    # 6秒→4秒に短縮（成功時は実測2.5秒以内）。
     global _SELF_LAST_REASON
     try:
         cl = await get_client()
-        for base in _COBALT_INSTANCES:
-            _timeout = _budget_timeout(deadline, 6.0)
-            if _timeout is None:
-                _SELF_LAST_REASON = "budget_exceeded"
-                return None
-            try:
-                r = await cl.post(
-                    f"{base}/",
-                    json={"url": f"https://www.youtube.com/watch?v={video_id}",
-                          "videoQuality": "720"},
-                    headers={"User-Agent": _BROWSER_UA,
-                             "Accept": "application/json"},
-                    timeout=httpx.Timeout(_timeout))
-                if r.status_code != 200:
-                    _SELF_LAST_REASON = f"cobalt_http_{r.status_code}"
-                    continue
-                data = r.json()
-                if data.get("status") in ("tunnel", "redirect") and data.get("url"):
-                    out = _single_muxed(data["url"], "720p", "cobalt",
-                                        data.get("filename") or "")
-                    _route_record_success("cobalt")
-                    _self_cache_put(cache_key, out)
-                    _SELF_LAST_REASON = ""
-                    return out
-                _SELF_LAST_REASON = "cobalt_no_stream_url"
-            except Exception as e:
-                _SELF_LAST_REASON = f"cobalt_{type(e).__name__}"
-                continue
-        _route_record_failure("cobalt")
-        return None
     except Exception as e:
         _route_record_failure("cobalt")
         _SELF_LAST_REASON = f"cobalt_{type(e).__name__}"
         return None
+
+    async def _one(base: str) -> dict | None:
+        global _SELF_LAST_REASON
+        _timeout = _budget_timeout(deadline, 4.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        try:
+            r = await cl.post(
+                f"{base}/",
+                json={"url": f"https://www.youtube.com/watch?v={video_id}",
+                      "videoQuality": "720"},
+                headers={"User-Agent": _BROWSER_UA,
+                         "Accept": "application/json"},
+                timeout=httpx.Timeout(_timeout))
+            if r.status_code != 200:
+                _SELF_LAST_REASON = f"cobalt_http_{r.status_code}"
+                return None
+            data = r.json()
+            if data.get("status") in ("tunnel", "redirect") and data.get("url"):
+                return _single_muxed(data["url"], "720p", "cobalt",
+                                     data.get("filename") or "")
+            _SELF_LAST_REASON = "cobalt_no_stream_url"
+            return None
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            _SELF_LAST_REASON = f"cobalt_{type(e).__name__}"
+            return None
+
+    hedge = 0.5
+    pending: dict = {}
+    next_idx = 0
+    last_start = None
+
+    def _start_next() -> bool:
+        nonlocal next_idx, last_start
+        if next_idx >= len(_COBALT_INSTANCES):
+            return False
+        if deadline is not None and deadline - time.monotonic() <= 0.2:
+            return False
+        base = _COBALT_INSTANCES[next_idx]
+        next_idx += 1
+        last_start = time.monotonic()
+        pending[asyncio.ensure_future(_one(base))] = base
+        return True
+
+    try:
+        _start_next()
+        while pending:
+            wait_timeout = None
+            if deadline is not None:
+                wait_timeout = max(0.0, deadline - time.monotonic())
+            if next_idx < len(_COBALT_INSTANCES):
+                hedge_wait = max(0.0, hedge - (time.monotonic() - last_start))
+                wait_timeout = hedge_wait if wait_timeout is None \
+                    else min(wait_timeout, hedge_wait)
+            done, _ = await asyncio.wait(
+                set(pending), timeout=wait_timeout,
+                return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                if deadline is not None and deadline - time.monotonic() <= 0.2:
+                    _SELF_LAST_REASON = "budget_exceeded"
+                    break
+                _start_next()
+                continue
+            for task in done:
+                pending.pop(task, None)
+                try:
+                    out = task.result()
+                except asyncio.CancelledError:
+                    out = None
+                except Exception:
+                    out = None
+                if out:
+                    _route_record_success("cobalt")
+                    _self_cache_put(cache_key, out)
+                    _SELF_LAST_REASON = ""
+                    return out
+            if not pending:
+                _start_next()
+    except asyncio.CancelledError:
+        raise
+    finally:
+        for task in list(pending):
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+            pending.clear()
+    _route_record_failure("cobalt")
+    return None
 
 
 def _parse_result_download(data, source: str) -> dict | None:
@@ -2922,8 +2991,13 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # freemake は0.8秒、prince は1.6秒待っても勝者がいなければ
     # 開始する。失敗で枠が空いたらヘッジ待ちをせず次を即開始。
     # 勝者が速く決まれば後段は開始しない（負荷・帯域の節約）。
+    # v2.65: 2026-12-19夜の再実測（通常動画5本）で freemake が
+    # 5/5・中央値0.47秒まで回復していたため即時開始に格上げ。
+    # prince は4/5・中央値2.52秒で、勝者がいない場合の到達を
+    # 早めるためヘッジを1.6秒→1.0秒に短縮。帯域は無制限扱いの
+    # owner指示（2026-12-19）により、並行開始の増加は許容する。
     _HEDGE_DELAYS = {"cobalt": 0.0, "instance": 0.0,
-                     "freemake": 0.8, "prince": 1.6}
+                     "freemake": 0.0, "prince": 1.0}
     _hedge_group = [(n, fn) for n, fn in active if n in _HEDGE_DELAYS]
     rest = [(n, fn) for n, fn in active if n not in _HEDGE_DELAYS]
     if len(_hedge_group) >= 2:

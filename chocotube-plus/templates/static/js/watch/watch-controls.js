@@ -241,12 +241,15 @@ async function _runAutoRace(videoId, invPath) {
   // v2.63: 速度順（2026-12-19実測）。最速の cobalt と主力 inv/comp は
   // 即時開始、freemake 0.8秒・prince 1.6秒・piped/david 2.0秒ヘッジ、
   // 失敗待ちの長い ace/prexzy 等は従来通り2.5秒ヘッジ。
+  // v2.65: 同日夜の再実測で freemake が5/5・中央値0.47秒まで回復
+  // していたため即時開始に格上げ、prince は1.0秒ヘッジに短縮
+  // （サーバー側チェーンと揃える）。
   const _entries = [
     ['cobalt', sig => fetchCobaltStream(videoId, sig), 0],
     ['inv',    sig => fetchStream(invPath, sig), 0],
     ['comp',   sig => fetchCompanionStream(videoId, sig), 0],
-    ['free',   sig => fetchFreemakeStream(videoId, sig), 800],
-    ['prince', sig => fetchPrinceStream(videoId, sig), 1600],
+    ['free',   sig => fetchFreemakeStream(videoId, sig), 0],
+    ['prince', sig => fetchPrinceStream(videoId, sig), 1000],
     ['piped',  sig => fetchPipedStream(videoId, sig), 2000],
     ['david',  sig => fetchDavidcyrilStream(videoId, sig), 2000],
     ['ace',    sig => fetchAcethinkerStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],

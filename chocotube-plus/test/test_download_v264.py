@@ -1,4 +1,4 @@
-"""v2.64 回帰テスト：PC中継ダウンロードのRender中継フォールバック廃止。
+"""v2.65 回帰テスト：PC中継ダウンロードのRender中継フォールバック廃止。
 
 検証すること:
 - via=pc でPC公開トンネルが落ちているときは、中継ホストが設定されて
@@ -7,7 +7,7 @@
   回数を1回消費する
 - 通常ダウンロード（googlevideo）は従来通りWorkerプロキシへ302
 - download.py に StreamingResponse 中継が残っていない
-- バージョン3か所が2.64、配布リンク186件
+- バージョン3か所が2.66、配布リンク186件
 
 実行: python3 test/test_download_v264.py
 """
@@ -128,14 +128,14 @@ def main() -> int:
     src = (ROOT / "routers/videos/download.py").read_text()
     check("download.pyにStreamingResponse中継が残っていない",
           "StreamingResponse" not in src and "_get_dl_relay_client" not in src)
-    check("version.json 2.64",
-          json.loads((ROOT / "version.json").read_text())["ver"] == "2.64")
-    check("pages CURRENT_VERSION 2.64",
-          'CURRENT_VERSION = "2.64"' in (ROOT / "routers/pages.py").read_text())
-    check("core APP_VERSION 2.64",
-          'APP_VERSION = "2.64"' in (ROOT / "core.py").read_text())
-    check("about v2.64帯域保護",
-          "v2.64" in (ROOT / "templates/about.html").read_text())
+    check("version.json 2.66",
+          json.loads((ROOT / "version.json").read_text())["ver"] == "2.66")
+    check("pages CURRENT_VERSION 2.66",
+          'CURRENT_VERSION = "2.66"' in (ROOT / "routers/pages.py").read_text())
+    check("core APP_VERSION 2.66",
+          'APP_VERSION = "2.66"' in (ROOT / "core.py").read_text())
+    check("about v2.65帯域保護",
+          "v2.65" in (ROOT / "templates/about.html").read_text())
 
     from routers.links_data import DISTRIBUTION_LINKS
     check("配布リンク186件", len(DISTRIBUTION_LINKS) == 186)

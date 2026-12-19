@@ -44,9 +44,9 @@ check("autoチェーン速度順",
                 "davidcyril", "gas", "vercel", "acethinker", "prexzy", "self"])
 check("cloudflareは再生経路に無い", "cloudflare" not in (names or []))
 
-# 段階ヘッジ（cobalt/instance即時、freemake 0.8秒、prince 1.6秒）
+# 段階ヘッジ（v2.65で freemake即時・prince 1.0秒に更新）
 check("ヘッジ遅延表", '"cobalt": 0.0' in src and '"instance": 0.0' in src
-      and '"freemake": 0.8' in src and '"prince": 1.6' in src)
+      and '"freemake": 0.0' in src and '"prince": 1.0' in src)
 
 # 失敗待ち短縮
 check("acethinkerタイムアウト7秒",
@@ -54,10 +54,10 @@ check("acethinkerタイムアウト7秒",
 check("freemakeタイムアウト6秒",
       "_budget_timeout(deadline, 6.0)" in inspect.getsource(w._fetch_via_freemake))
 
-# フロントautoレースも速度順（cobalt即時、free 800ms、prince 1600ms）
+# フロントautoレースも速度順（v2.65で free即時、prince 1000ms）
 check("フロントレース cobalt即時", "['cobalt', sig => fetchCobaltStream(videoId, sig), 0]" in controls)
-check("フロントレース free 800ms", "['free',   sig => fetchFreemakeStream(videoId, sig), 800]" in controls)
-check("フロントレース prince 1600ms", "['prince', sig => fetchPrinceStream(videoId, sig), 1600]" in controls)
+check("フロントレース free即時", "['free',   sig => fetchFreemakeStream(videoId, sig), 0]" in controls)
+check("フロントレース prince 1000ms", "['prince', sig => fetchPrinceStream(videoId, sig), 1000]" in controls)
 check("フロントレース aceは2.5秒ヘッジのまま",
       "['ace',    sig => fetchAcethinkerStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS]" in controls)
 
@@ -71,10 +71,10 @@ check("ホワイトリスト不変",
 check("about v2.63速度順", "v2.63" in about and "Cobalt → インスタンス → Freemake" in about)
 
 # バージョン3か所
-check("version.json 2.64", json.loads((ROOT / "version.json").read_text())["ver"] == "2.64")
-check("pages CURRENT_VERSION 2.64",
-      'CURRENT_VERSION = "2.64"' in (ROOT / "routers/pages.py").read_text())
-check("core APP_VERSION 2.64", 'APP_VERSION = "2.64"' in (ROOT / "core.py").read_text())
+check("version.json 2.66", json.loads((ROOT / "version.json").read_text())["ver"] == "2.66")
+check("pages CURRENT_VERSION 2.66",
+      'CURRENT_VERSION = "2.66"' in (ROOT / "routers/pages.py").read_text())
+check("core APP_VERSION 2.66", 'APP_VERSION = "2.66"' in (ROOT / "core.py").read_text())
 
 # 配布リンク186件
 from routers.links_data import DISTRIBUTION_LINKS  # noqa: E402
