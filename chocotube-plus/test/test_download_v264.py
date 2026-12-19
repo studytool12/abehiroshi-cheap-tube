@@ -128,12 +128,12 @@ def main() -> int:
     src = (ROOT / "routers/videos/download.py").read_text()
     check("download.pyにStreamingResponse中継が残っていない",
           "StreamingResponse" not in src and "_get_dl_relay_client" not in src)
-    check("version.json 2.66",
-          json.loads((ROOT / "version.json").read_text())["ver"] == "2.66")
-    check("pages CURRENT_VERSION 2.66",
-          'CURRENT_VERSION = "2.66"' in (ROOT / "routers/pages.py").read_text())
-    check("core APP_VERSION 2.66",
-          'APP_VERSION = "2.66"' in (ROOT / "core.py").read_text())
+    check("version.json 2.67",
+          json.loads((ROOT / "version.json").read_text())["ver"] == "2.67")
+    check("pages CURRENT_VERSION 2.67",
+          'CURRENT_VERSION = "2.67"' in (ROOT / "routers/pages.py").read_text())
+    check("core APP_VERSION 2.67",
+          'APP_VERSION = "2.67"' in (ROOT / "core.py").read_text())
     check("about v2.65帯域保護",
           "v2.65" in (ROOT / "templates/about.html").read_text())
 

@@ -395,6 +395,98 @@
       border-radius: 999px; background: var(--bg); color: var(--accent-text);
       font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap;
     }
+
+    /* ===== v2.67 iOS（メッセージアプリ風） =====
+       すりガラスのバー、大きな角丸の吹き出し、ばねで現れる新着、
+       入力欄はiMessage風のピル＋丸い送信ボタン。色はテーマ追随のまま。 */
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text",
+        "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP",
+        "Yu Gothic", YuGothic, Meiryo, sans-serif;
+      letter-spacing: -0.01em;
+      -webkit-font-smoothing: antialiased;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .chat-topbar {
+      background: color-mix(in srgb, var(--bg) 72%, transparent);
+      -webkit-backdrop-filter: blur(22px) saturate(1.8);
+      backdrop-filter: blur(22px) saturate(1.8);
+      border-bottom: 0.5px solid rgba(255,255,255,.14);
+      padding-top: calc(0.65rem + env(safe-area-inset-top));
+    }
+    .chat-topbar h1 { font-size: 1.0625rem; letter-spacing: -0.02em; }
+    .topbar-btn {
+      border: none;
+      background: rgba(255,255,255,.08);
+      transition: background .2s cubic-bezier(.32,.72,0,1),
+        transform .18s cubic-bezier(.34,1.3,.64,1);
+    }
+    .topbar-btn:hover { background: rgba(255,255,255,.14); border-color: transparent; }
+    .topbar-btn:active { transform: scale(.94); }
+    @keyframes chat-msg-in {
+      from { opacity: 0; transform: translateY(10px) scale(.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .msg {
+      border: none;
+      border-radius: 20px;
+      border-bottom-left-radius: 6px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      animation: chat-msg-in .38s cubic-bezier(.34,1.3,.64,1) both;
+      box-shadow: 0 6px 18px -10px rgba(0,0,0,.5);
+    }
+    .msg.own {
+      border-bottom-left-radius: 20px;
+      border-bottom-right-radius: 6px;
+    }
+    .msg .text { font-size: 1.0625rem; line-height: 1.45; }
+    .msg .name { font-size: 0.8125rem; }
+    .role-badge { border: none; background: rgba(255,255,255,.1); }
+    .composer {
+      background: color-mix(in srgb, var(--bg) 74%, transparent);
+      -webkit-backdrop-filter: blur(22px) saturate(1.8);
+      backdrop-filter: blur(22px) saturate(1.8);
+      border-top: 0.5px solid rgba(255,255,255,.14);
+    }
+    #name-input, #text-input {
+      border: 0.5px solid rgba(255,255,255,.2);
+      background: rgba(255,255,255,.06);
+      font-size: 1.0625rem;
+      border-radius: 22px;
+      padding: 0.6rem 1.05rem;
+      transition: background .25s cubic-bezier(.32,.72,0,1),
+        box-shadow .25s cubic-bezier(.32,.72,0,1);
+    }
+    #name-input:focus, #text-input:focus {
+      border-color: transparent;
+      background: rgba(255,255,255,.1);
+      box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--accent) 32%, transparent);
+    }
+    #send-btn {
+      width: 48px; height: 48px;
+      padding: 0;
+      border-radius: 50%;
+      font-size: 0.8rem;
+      transition: opacity .2s, transform .2s cubic-bezier(.34,1.3,.64,1);
+    }
+    #send-btn:active { transform: scale(.88); }
+    #photo-btn {
+      border: none !important;
+      background: rgba(255,255,255,.08) !important;
+      border-radius: 50% !important;
+      transition: transform .2s cubic-bezier(.34,1.3,.64,1);
+    }
+    #photo-btn:active { transform: scale(.9); }
+    #retry-btn, #reply-cancel-btn {
+      border: none;
+      background: rgba(255,255,255,.09);
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .msg { animation: none; }
+      .topbar-btn, #send-btn, #photo-btn, #name-input, #text-input {
+        transition: none;
+      }
+    }
   </style>
 </head>
 <body>

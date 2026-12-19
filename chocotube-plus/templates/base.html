@@ -101,6 +101,9 @@
         el.setAttribute('data-ui-theme', theme);
         document.head.appendChild(el);
       });
+      /* v2.67: iOSレイヤーは常にテーマCSSの後（最後）に効かせる */
+      var iosLink = document.querySelector('link[data-ios-layer]');
+      if (iosLink) document.head.appendChild(iosLink);
       document.documentElement.setAttribute('data-ui', theme);
       return theme;
     };
@@ -112,6 +115,9 @@
     })();
   </script>
   {% block head %}{% endblock %}
+  <!-- v2.67: iOSデザイン言語レイヤー。全テーマ・ページ固有CSSの後に読み、
+       テーマ切替時も __applyUiTheme が末尾へ戻す。 -->
+  <link rel="stylesheet" href="/static/css/default/ios.css?v={{ static_ver }}" data-ios-layer="1" />
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <a class="skip-link" href="#mainContent">本文へスキップ</a>
@@ -317,6 +323,30 @@
 
   {% block content %}{% endblock %}
 
+  <!-- v2.67: iPhone風タブバー（モバイル幅でのみ表示。ios.css参照） -->
+  <nav class="ios-tabbar" aria-label="タブバー">
+    <a href="/" class="ios-tab{% if active is not defined or active == 'home' %} active{% endif %}">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+      <span>ホーム</span>
+    </a>
+    <a href="/trending" class="ios-tab{% if active == 'trending' %} active{% endif %}">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+      <span>トレンド</span>
+    </a>
+    <a href="/subscriptions" class="ios-tab{% if active == 'subscriptions' %} active{% endif %}">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+      <span>登録</span>
+    </a>
+    <a href="/chat" class="ios-tab{% if active == 'chat' %} active{% endif %}">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>チャット</span>
+    </a>
+    <a href="/library" class="ios-tab{% if active == 'library' %} active{% endif %}">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span>ライブラリ</span>
+    </a>
+  </nav>
+
   <script src="/static/js/core/utils.js?v={{ static_ver }}"></script>
   <script src="/static/js/core/a11y.js?v={{ static_ver }}"></script>
   <script src="/static/js/core/blocker.js?v={{ static_ver }}"></script>
@@ -371,6 +401,7 @@
   <script src="/static/js/core/background.js?v={{ static_ver }}"></script>
   <script src="/static/js/pages/page-shorts.js?v={{ static_ver }}"></script>
   <script src="/static/js/pages/panic.js?v={{ static_ver }}"></script>
+  <script src="/static/js/core/ios.js?v={{ static_ver }}"></script>
   {% block scripts %}{% endblock %}
   <script>
     initHeaderSearch();

@@ -24,10 +24,10 @@ css = (ROOT / "templates/static/css/default/base.css").read_text()
 about = (ROOT / "templates/about.html").read_text()
 
 # バージョン3か所統一
-check("version.json 2.66", json.loads((ROOT / "version.json").read_text())["ver"] == "2.66")
-check("core APP_VERSION 2.66", 'APP_VERSION = "2.66"' in (ROOT / "core.py").read_text())
-check("pages CURRENT_VERSION 2.66",
-      'CURRENT_VERSION = "2.66"' in (ROOT / "routers/pages.py").read_text())
+check("version.json 2.67", json.loads((ROOT / "version.json").read_text())["ver"] == "2.67")
+check("core APP_VERSION 2.67", 'APP_VERSION = "2.67"' in (ROOT / "core.py").read_text())
+check("pages CURRENT_VERSION 2.67",
+      'CURRENT_VERSION = "2.67"' in (ROOT / "routers/pages.py").read_text())
 check("About v2.66履歴", "v2.66 — iPhone風の操作感・モーション" in about)
 check("About v2.65履歴が残る", "v2.65 — 再生開始の高速化" in about)
 

@@ -110,10 +110,10 @@ for name, text in (("controls", controls), ("pbset", pbset), ("shorts", shorts))
           "'cobalt', 'prince', 'davidcyril', 'prexzy', 'piped'" in text)
 
 # バージョン3か所・リンク186件
-check("version.json 2.66", json.loads((ROOT / "version.json").read_text())["ver"] == "2.66")
-check("pages CURRENT_VERSION 2.66",
-      'CURRENT_VERSION = "2.66"' in (ROOT / "routers/pages.py").read_text())
-check("core APP_VERSION 2.66", 'APP_VERSION = "2.66"' in (ROOT / "core.py").read_text())
+check("version.json 2.67", json.loads((ROOT / "version.json").read_text())["ver"] == "2.67")
+check("pages CURRENT_VERSION 2.67",
+      'CURRENT_VERSION = "2.67"' in (ROOT / "routers/pages.py").read_text())
+check("core APP_VERSION 2.67", 'APP_VERSION = "2.67"' in (ROOT / "core.py").read_text())
 from routers.links_data import DISTRIBUTION_LINKS  # noqa: E402
 check("配布リンク186件", len(DISTRIBUTION_LINKS) == 186)
 check("about v2.62", "v2.62" in (ROOT / "templates/about.html").read_text())

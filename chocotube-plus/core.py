@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # 表示専用のブランド名・バージョン（abehiroshi-cheap として独立）。
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
-APP_VERSION = "2.66"
+APP_VERSION = "2.67"
 
 
 def _site_name_from_env() -> str:
