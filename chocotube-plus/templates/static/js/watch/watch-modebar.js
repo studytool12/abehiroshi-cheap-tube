@@ -10,7 +10,7 @@ function initModeBar(videoId) {
   const streamSrcBtn   = document.getElementById('streamSrcBtn');
   const streamSrcPanel = document.getElementById('streamSrcPanel');
   const streamSrcLabel = document.getElementById('streamSrcLabel');
-  const _srcLabels = { companion: 'Bot認証', auto: '並列', invidious: 'Inv', acethinker: 'Acethinker', freemake: 'Freemake', zernio: 'Zernio', sia: 'Sia' };
+  const _srcLabels = { companion: 'Bot認証', auto: '並列', invidious: 'Inv', acethinker: 'Acethinker', freemake: 'Freemake', cobalt: 'Cobalt', prince: 'Prince', davidcyril: 'DavidCyril', prexzy: 'Prexzy', piped: 'Piped', zernio: 'Zernio', sia: 'Sia' };
 
   function _isZernioSrc() {
     return ((typeof streamSourcePref !== 'undefined') ? streamSourcePref : (getSettings().streamSource || 'companion')) === 'zernio';

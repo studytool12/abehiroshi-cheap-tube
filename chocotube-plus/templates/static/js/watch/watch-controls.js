@@ -27,6 +27,11 @@ function instanceHostname(invInstance) {
   if (invInstance === 'gas-innertube') return 'GAS中継';
   if (invInstance === 'acethinker') return 'Acethinker';
   if (invInstance === 'freemake') return 'Freemake';
+  if (invInstance === 'cobalt') return 'Cobalt';
+  if (invInstance === 'prince') return 'Prince';
+  if (invInstance === 'davidcyril') return 'DavidCyril';
+  if (invInstance === 'prexzy') return 'Prexzy';
+  if (invInstance === 'piped') return 'Piped';
   if (invInstance === 'zernio') return 'Zernio';
   if (invInstance === 'sia') return 'Sia';
   if (invInstance === 'ytdlp') return 'yt-dlp';
@@ -69,7 +74,7 @@ async function fetchAltStream(videoId, extraSignal) {
   const _routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
   const _selfRoute = !_routeAllowed
     ? 'auto'
-    : (['instance', 'acethinker', 'freemake', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
+    : (['instance', 'acethinker', 'freemake', 'cobalt', 'prince', 'davidcyril', 'prexzy', 'piped', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
   const _fresh = (typeof window !== 'undefined' && window._streamFreshOnce) ? '&fresh=1' : '';
   const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}${_fresh}`, {
     signal: combineAbortSignals(extraSignal, 50000)
@@ -138,6 +143,11 @@ async function fetchBestStream(videoId, excludeParam) {
   // リカバリの次段へ進めるため）。
   if (src === 'acethinker') return fetchAcethinkerStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'freemake')   return fetchFreemakeStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'cobalt')     return fetchCobaltStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'prince')     return fetchPrinceStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'davidcyril') return fetchDavidcyrilStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'prexzy')     return fetchPrexzyStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
+  if (src === 'piped')      return fetchPipedStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'zernio')    return fetchZernioStreamData(videoId).catch(() => fetchAutoRace(videoId, invPath));
   if (src === 'sia')       return fetchSiaStream(videoId).then(_requirePlayable).catch(() => fetchAutoRace(videoId, invPath));
   return fetchAutoRace(videoId, invPath);
@@ -232,6 +242,12 @@ async function _runAutoRace(videoId, invPath) {
     ['inv',    sig => fetchStream(invPath, sig), 0],
     ['comp',   sig => fetchCompanionStream(videoId, sig), 0],
     ['ace',    sig => fetchAcethinkerStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['free',   sig => fetchFreemakeStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['cobalt', sig => fetchCobaltStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['prince', sig => fetchPrinceStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['david',  sig => fetchDavidcyrilStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['prexzy', sig => fetchPrexzyStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['piped',  sig => fetchPipedStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['zernio', sig => fetchZernioStreamData(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['sia',    sig => fetchSiaStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['ydl',    sig => fetchYtdlpStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
@@ -280,7 +296,7 @@ async function _runAutoRace(videoId, invPath) {
   // 意味のない中断を避ける）。
   settled = true;
   if (altTimer) clearTimeout(altTimer);
-  const WINNER_CTRL = { zernio: 'zernio', acethinker: 'ace', sia: 'sia', ytdlp: 'ydl', companion: 'comp' };
+  const WINNER_CTRL = { zernio: 'zernio', acethinker: 'ace', freemake: 'free', cobalt: 'cobalt', prince: 'prince', davidcyril: 'david', prexzy: 'prexzy', piped: 'piped', sia: 'sia', ytdlp: 'ydl', companion: 'comp' };
   const winnerCtrl = WINNER_CTRL[winner.instanceUrl];
   for (const [name, c] of controllers) {
     if (name === winnerCtrl) continue;

@@ -2287,6 +2287,313 @@ async def _fetch_via_freemake(video_id: str, cache_key: str,
         return None
 
 
+# ── 追加のダウンローダー系取得元（v2.62） ─────────────────────────────
+# owner要望「他にacethinker系統のやつでなんかあったらたくさん追加しといて」。
+# 2026-12-19実測（通常動画4本）で使えたものだけを実装した：
+# - Cobalt（公開インスタンス3台を順に試す）：xenon 3/4・0.9〜1.1秒、
+#   liubquanti 4/4・1.7〜5.6秒、cjs.nz 1/4。720p統合のtunnel URL。
+# - Prince（api.princetechn.com、公開デモキー）：4/4・1.7〜3.1秒。
+#   720p統合のプロキシURL（Range無視のためシークは弱い）。
+# - DavidCyril（apis.davidcyril.name.ng）：4/4・3.5〜5.3秒。
+#   360p統合のgooglevideo直URL（劣化扱いで次経路とマージ）。
+# - Prexzy（prexzyapis.com）：ytmp4 2/4・約7秒。映像のみ形式が豊富で
+#   音声は ytmp3 を並行取得して adaptive に足す。
+# - Piped（ducks.party / private.coffee）：各1/4・約1〜2秒。
+#   360p統合プロキシ＋LBRY。失敗は速いので最後の砦側に置く。
+# 使えなかった候補は報告側に記録（cobalt公式/大半の公開インスタンスは
+# JWT必須、y2mate/yt1s/vevioz/loader.to/savetube等は遮断・廃止、
+# WhatsAppボット系APIの大半は接続不可・ドメイン売却・キー必須）。
+def _single_muxed(url: str, label: str, source: str, title: str = "") -> dict:
+    return {"formatStreams": [{
+                "url": url, "itag": _itag_from_url(url), "type": "video/mp4",
+                "quality": label, "qualityLabel": label, "fps": 30,
+                "size": "", "bitrate": "0", "container": "mp4",
+                "encoding": "H.264",
+            }],
+            "adaptiveFormats": [], "_source": source, "title": title or ""}
+
+
+_COBALT_INSTANCES = [
+    "https://rue-cobalt.xenon.zone",
+    "https://api.cobalt.liubquanti.click",
+    "https://cobaltapi.cjs.nz",
+]
+
+
+async def _fetch_via_cobalt(video_id: str, cache_key: str,
+                            deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        for base in _COBALT_INSTANCES:
+            _timeout = _budget_timeout(deadline, 6.0)
+            if _timeout is None:
+                _SELF_LAST_REASON = "budget_exceeded"
+                return None
+            try:
+                r = await cl.post(
+                    f"{base}/",
+                    json={"url": f"https://www.youtube.com/watch?v={video_id}",
+                          "videoQuality": "720"},
+                    headers={"User-Agent": _BROWSER_UA,
+                             "Accept": "application/json"},
+                    timeout=httpx.Timeout(_timeout))
+                if r.status_code != 200:
+                    _SELF_LAST_REASON = f"cobalt_http_{r.status_code}"
+                    continue
+                data = r.json()
+                if data.get("status") in ("tunnel", "redirect") and data.get("url"):
+                    out = _single_muxed(data["url"], "720p", "cobalt",
+                                        data.get("filename") or "")
+                    _route_record_success("cobalt")
+                    _self_cache_put(cache_key, out)
+                    _SELF_LAST_REASON = ""
+                    return out
+                _SELF_LAST_REASON = "cobalt_no_stream_url"
+            except Exception as e:
+                _SELF_LAST_REASON = f"cobalt_{type(e).__name__}"
+                continue
+        _route_record_failure("cobalt")
+        return None
+    except Exception as e:
+        _route_record_failure("cobalt")
+        _SELF_LAST_REASON = f"cobalt_{type(e).__name__}"
+        return None
+
+
+def _parse_result_download(data, source: str) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    res = data.get("result")
+    if not isinstance(res, dict):
+        return None
+    url = res.get("download_url") or res.get("downloadUrl") or ""
+    if not url:
+        return None
+    label = str(res.get("quality") or "360p")
+    return _single_muxed(url, label, source, res.get("title") or "")
+
+
+async def _fetch_via_prince(video_id: str, cache_key: str,
+                            deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        _timeout = _budget_timeout(deadline, 8.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        r = await cl.get(
+            "https://api.princetechn.com/api/download/ytmp4",
+            params={"apikey": "prince",
+                    "url": f"https://www.youtube.com/watch?v={video_id}"},
+            headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
+            timeout=httpx.Timeout(_timeout))
+        if r.status_code != 200:
+            _route_record_failure("prince")
+            _SELF_LAST_REASON = f"prince_http_{r.status_code}"
+            return None
+        out = _parse_result_download(r.json(), "prince")
+        if not out or not _has_stream_url(out):
+            _route_record_failure("prince")
+            _SELF_LAST_REASON = "prince_no_stream_url"
+            return None
+        _route_record_success("prince")
+        _self_cache_put(cache_key, out)
+        _SELF_LAST_REASON = ""
+        return out
+    except Exception as e:
+        _route_record_failure("prince")
+        _SELF_LAST_REASON = f"prince_{type(e).__name__}"
+        return None
+
+
+async def _fetch_via_davidcyril(video_id: str, cache_key: str,
+                                deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        _timeout = _budget_timeout(deadline, 8.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        r = await cl.get(
+            "https://apis.davidcyril.name.ng/download/ytmp4",
+            params={"url": f"https://www.youtube.com/watch?v={video_id}"},
+            headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
+            timeout=httpx.Timeout(_timeout))
+        if r.status_code != 200:
+            _route_record_failure("davidcyril")
+            _SELF_LAST_REASON = f"davidcyril_http_{r.status_code}"
+            return None
+        out = _parse_result_download(r.json(), "davidcyril")
+        if not out or not _has_stream_url(out):
+            _route_record_failure("davidcyril")
+            _SELF_LAST_REASON = "davidcyril_no_stream_url"
+            return None
+        _route_record_success("davidcyril")
+        _self_cache_put(cache_key, out)
+        _SELF_LAST_REASON = ""
+        return out
+    except Exception as e:
+        _route_record_failure("davidcyril")
+        _SELF_LAST_REASON = f"davidcyril_{type(e).__name__}"
+        return None
+
+
+def _parse_prexzy(mp4_data, mp3_data) -> dict | None:
+    if not isinstance(mp4_data, dict) or not mp4_data.get("status"):
+        return None
+    adaptive: list[dict] = []
+    for fmt in mp4_data.get("qualities") or []:
+        if not isinstance(fmt, dict) or not fmt.get("download_url"):
+            continue
+        url = fmt["download_url"]
+        ext = str(fmt.get("ext") or "mp4").lower()
+        label = str(fmt.get("quality") or "")
+        adaptive.append({
+            "url": url, "itag": str(fmt.get("format_id") or _itag_from_url(url)),
+            "type": "video/webm" if ext == "webm" else "video/mp4",
+            "quality": label, "qualityLabel": label,
+            "fps": _int_or_zero(fmt.get("fps")) or 30,
+            "size": "", "bitrate": str(int(float(fmt.get("tbr") or 0) * 1000)),
+            "container": ext, "encoding": str(fmt.get("vcodec") or ""),
+        })
+    if isinstance(mp3_data, dict) and mp3_data.get("status") \
+            and mp3_data.get("download_url"):
+        url = mp3_data["download_url"]
+        adaptive.append({
+            "url": url, "itag": _itag_from_url(url) or "140",
+            "type": "audio/mp4", "quality": "", "qualityLabel": "",
+            "fps": 0, "size": "", "bitrate": "0",
+            "container": "m4a", "encoding": "aac",
+        })
+    if not adaptive:
+        return None
+    title = ((mp4_data.get("info") or {}).get("title")) or ""
+    return {"formatStreams": [], "adaptiveFormats": adaptive,
+            "_source": "prexzy", "title": title}
+
+
+async def _fetch_via_prexzy(video_id: str, cache_key: str,
+                            deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        _timeout = _budget_timeout(deadline, 14.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            return None
+        params = {"url": f"https://www.youtube.com/watch?v={video_id}"}
+        headers = {"User-Agent": _BROWSER_UA, "Accept": "application/json"}
+        mp4_r, mp3_r = await asyncio.gather(
+            cl.get("https://prexzyapis.com/download/ytmp4", params=params,
+                   headers=headers, timeout=httpx.Timeout(_timeout)),
+            cl.get("https://prexzyapis.com/download/ytmp3", params=params,
+                   headers=headers, timeout=httpx.Timeout(_timeout)),
+            return_exceptions=True)
+        mp4_data = mp4_r.json() if not isinstance(mp4_r, BaseException) \
+            and mp4_r.status_code == 200 else None
+        mp3_data = mp3_r.json() if not isinstance(mp3_r, BaseException) \
+            and mp3_r.status_code == 200 else None
+        out = _parse_prexzy(mp4_data, mp3_data)
+        if not out or not _has_stream_url(out):
+            _route_record_failure("prexzy")
+            _SELF_LAST_REASON = "prexzy_no_stream_url"
+            return None
+        _route_record_success("prexzy")
+        _self_cache_put(cache_key, out)
+        _SELF_LAST_REASON = ""
+        return out
+    except Exception as e:
+        _route_record_failure("prexzy")
+        _SELF_LAST_REASON = f"prexzy_{type(e).__name__}"
+        return None
+
+
+def _parse_piped(data) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    format_streams: list[dict] = []
+    adaptive: list[dict] = []
+    for s in data.get("videoStreams") or []:
+        if not isinstance(s, dict) or not s.get("url"):
+            continue
+        if str(s.get("format") or "").upper() == "HLS":
+            continue
+        label = str(s.get("quality") or "")
+        entry = {
+            "url": s["url"], "itag": _itag_from_url(s["url"]),
+            "type": "video/mp4", "quality": label, "qualityLabel": label,
+            "fps": _int_or_zero(s.get("fps")) or 30,
+            "size": "", "bitrate": str(_int_or_zero(s.get("bitrate"))),
+            "container": "mp4", "encoding": str(s.get("codec") or "H.264"),
+        }
+        if s.get("videoOnly"):
+            adaptive.append(entry)
+        else:
+            format_streams.append(entry)
+    for s in data.get("audioStreams") or []:
+        if not isinstance(s, dict) or not s.get("url"):
+            continue
+        adaptive.append({
+            "url": s["url"], "itag": _itag_from_url(s["url"]),
+            "type": "audio/mp4", "quality": "", "qualityLabel": "",
+            "fps": 0, "size": "",
+            "bitrate": str(_int_or_zero(s.get("bitrate"))),
+            "container": "m4a", "encoding": str(s.get("codec") or "aac"),
+        })
+    if not format_streams and not adaptive:
+        return None
+    format_streams.sort(
+        key=lambda f: _height_from_label(f["qualityLabel"]), reverse=True)
+    return {"formatStreams": format_streams, "adaptiveFormats": adaptive,
+            "_source": "piped", "title": data.get("title") or ""}
+
+
+_PIPED_INSTANCES = [
+    "https://pipedapi.ducks.party",
+    "https://api.piped.private.coffee",
+]
+
+
+async def _fetch_via_piped(video_id: str, cache_key: str,
+                           deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        for base in _PIPED_INSTANCES:
+            _timeout = _budget_timeout(deadline, 6.0)
+            if _timeout is None:
+                _SELF_LAST_REASON = "budget_exceeded"
+                return None
+            try:
+                r = await cl.get(
+                    f"{base}/streams/{video_id}",
+                    headers={"User-Agent": _BROWSER_UA,
+                             "Accept": "application/json"},
+                    timeout=httpx.Timeout(_timeout))
+                if r.status_code != 200:
+                    _SELF_LAST_REASON = f"piped_http_{r.status_code}"
+                    continue
+                out = _parse_piped(r.json())
+                if out and _has_stream_url(out):
+                    _route_record_success("piped")
+                    _self_cache_put(cache_key, out)
+                    _SELF_LAST_REASON = ""
+                    return out
+                _SELF_LAST_REASON = "piped_no_stream_url"
+            except Exception as e:
+                _SELF_LAST_REASON = f"piped_{type(e).__name__}"
+                continue
+        _route_record_failure("piped")
+        return None
+    except Exception as e:
+        _route_record_failure("piped")
+        _SELF_LAST_REASON = f"piped_{type(e).__name__}"
+        return None
+
+
 # v2.61: Acethinker / Freemake の個別選択用エンドポイント（owner要望）。
 # 取得元選択欄で RapidAPI の代わりにこの2つを個別に選べるようにした。
 # 旧 RapidAPI と同じく全ティアで使え、一般ティアの遅延・形式制限は
@@ -2303,7 +2610,7 @@ async def _api_named_stream(video_id: str, request: Request, name: str):
     if hit and time.time() - hit[0] < (hit[2] if len(hit) > 2 else _SELF_TTL):
         out = hit[1]
     else:
-        fetch = _fetch_via_acethinker if name == "acethinker" else _fetch_via_freemake
+        fetch = _NAMED_FETCHERS[name]
         out = await fetch(video_id, cache_key, time.monotonic() + 16.0)
     if not out:
         return JSONResponse({'error': f'{name} fetch failed',
@@ -2322,6 +2629,43 @@ async def api_acethinker_stream(video_id: str, request: Request):
 @router.get("/api/freemakestream/{video_id}")
 async def api_freemake_stream(video_id: str, request: Request):
     return await _api_named_stream(video_id, request, "freemake")
+
+
+# v2.62: 追加取得元の個別選択用エンドポイント（付随箇所も全部そろえる）。
+_NAMED_FETCHERS = {
+    "acethinker": _fetch_via_acethinker,
+    "freemake": _fetch_via_freemake,
+    "cobalt": _fetch_via_cobalt,
+    "prince": _fetch_via_prince,
+    "davidcyril": _fetch_via_davidcyril,
+    "prexzy": _fetch_via_prexzy,
+    "piped": _fetch_via_piped,
+}
+
+
+@router.get("/api/cobaltstream/{video_id}")
+async def api_cobalt_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "cobalt")
+
+
+@router.get("/api/princestream/{video_id}")
+async def api_prince_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "prince")
+
+
+@router.get("/api/davidcyrilstream/{video_id}")
+async def api_davidcyril_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "davidcyril")
+
+
+@router.get("/api/prexzystream/{video_id}")
+async def api_prexzy_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "prexzy")
+
+
+@router.get("/api/pipedstream/{video_id}")
+async def api_piped_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "piped")
 
 
 async def _fetch_via_vercel(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
@@ -2489,6 +2833,8 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         return await _fetch_via_acethinker(video_id, cache_key, deadline)
     if route == "freemake":
         return await _fetch_via_freemake(video_id, cache_key, deadline)
+    if route in _NAMED_FETCHERS:
+        return await _NAMED_FETCHERS[route](video_id, cache_key, deadline)
     if route == "gas":
         return await _fetch_via_gas(video_id, cache_key, deadline)
     if route == "self":
@@ -2512,10 +2858,17 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # v2.60: yt-proxy（新しいチョコチューブ v1.50）で追加された
     # Acethinker / Freemake を実装し、インスタンスの次に置いた
     # （2026-12-18実測 通常動画4/4ずつ、googlevideo直URL）。
+    # v2.62: 実測で使えたダウンローダー系を Freemake の後ろに追加
+    # （cobalt→prince→davidcyril→prexzy→piped）。既存の順序は壊さない。
     routes = [
         ("instance", _fetch_via_instance),
         ("acethinker", _fetch_via_acethinker),
         ("freemake", _fetch_via_freemake),
+        ("cobalt", _fetch_via_cobalt),
+        ("prince", _fetch_via_prince),
+        ("davidcyril", _fetch_via_davidcyril),
+        ("prexzy", _fetch_via_prexzy),
+        ("piped", _fetch_via_piped),
         ("gas", _fetch_via_gas),
         ("vercel", _fetch_via_vercel),
         ("self", _fetch_via_direct),
@@ -2838,7 +3191,7 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     ただし経路の単一選択はプレミアム限定機能で、それ以外は auto に倒す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of as _tier_of_delay
@@ -2927,7 +3280,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto", f
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     # v1.46: 再生ページのラジオで選んだ単一経路（cloudflare/gas/self）。
     # ただし単一選択はプレミアム限定機能で、それ以外は auto に倒す。
-    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of

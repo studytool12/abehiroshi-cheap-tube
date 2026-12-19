@@ -38,7 +38,7 @@ check("rapidstream エンドポイント削除", "/api/rapidstream" not in watch
 check("acethinkerstream エンドポイント", "/api/acethinkerstream/{video_id}" in watch_py)
 check("freemakestream エンドポイント", "/api/freemakestream/{video_id}" in watch_py)
 check("route ホワイトリストに2経路",
-      watch_py.count('"acethinker", "freemake", "gas"') == 2)
+      watch_py.count('"acethinker", "freemake", "cobalt"') == 2)  # v2.62で拡張
 
 # フロント：個別取得と auto フォールバック、autoレース置換
 check("fetchAcethinkerStream", "fetchAcethinkerStream" in components)
@@ -60,10 +60,10 @@ check("autoチェーン順序不変",
 
 # バージョン3か所
 import json  # noqa: E402
-check("version.json 2.61", json.loads((ROOT / "version.json").read_text())["ver"] == "2.61")
-check("pages CURRENT_VERSION 2.61",
-      'CURRENT_VERSION = "2.61"' in (ROOT / "routers/pages.py").read_text())
-check("core APP_VERSION 2.61", 'APP_VERSION = "2.61"' in (ROOT / "core.py").read_text())
+check("version.json 2.62", json.loads((ROOT / "version.json").read_text())["ver"] == "2.62")
+check("pages CURRENT_VERSION 2.62",
+      'CURRENT_VERSION = "2.62"' in (ROOT / "routers/pages.py").read_text())
+check("core APP_VERSION 2.62", 'APP_VERSION = "2.62"' in (ROOT / "core.py").read_text())
 
 # 配布リンク186件
 from routers.links_data import DISTRIBUTION_LINKS  # noqa: E402

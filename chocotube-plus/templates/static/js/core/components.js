@@ -718,6 +718,27 @@ async function fetchFreemakeStream(videoId, extraSignal) {
   return fetchNamedStream('freemake', videoId, extraSignal);
 }
 
+// v2.62: 追加取得元（Cobalt / Prince / DavidCyril / Prexzy / Piped）
+async function fetchCobaltStream(videoId, extraSignal) {
+  return fetchNamedStream('cobalt', videoId, extraSignal);
+}
+
+async function fetchPrinceStream(videoId, extraSignal) {
+  return fetchNamedStream('prince', videoId, extraSignal);
+}
+
+async function fetchDavidcyrilStream(videoId, extraSignal) {
+  return fetchNamedStream('davidcyril', videoId, extraSignal);
+}
+
+async function fetchPrexzyStream(videoId, extraSignal) {
+  return fetchNamedStream('prexzy', videoId, extraSignal);
+}
+
+async function fetchPipedStream(videoId, extraSignal) {
+  return fetchNamedStream('piped', videoId, extraSignal);
+}
+
 async function fetchSiaStream(videoId, extraSignal) {
   const url = `/api/siastream/${encodeURIComponent(videoId)}`;
   let lastErr;
