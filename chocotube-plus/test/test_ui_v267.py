@@ -27,11 +27,13 @@ chat = (ROOT / "templates/chat.html").read_text()
 about = (ROOT / "templates/about.html").read_text()
 
 # バージョン3か所統一
-check("version.json 2.67", json.loads((ROOT / "version.json").read_text())["ver"] == "2.67")
-check("core APP_VERSION 2.67", 'APP_VERSION = "2.67"' in (ROOT / "core.py").read_text())
-check("pages CURRENT_VERSION 2.67",
-      'CURRENT_VERSION = "2.67"' in (ROOT / "routers/pages.py").read_text())
+check("version.json 2.68", json.loads((ROOT / "version.json").read_text())["ver"] == "2.68")
+check("core APP_VERSION 2.68", 'APP_VERSION = "2.68"' in (ROOT / "core.py").read_text())
+check("pages CURRENT_VERSION 2.68",
+      'CURRENT_VERSION = "2.68"' in (ROOT / "routers/pages.py").read_text())
 check("About v2.67履歴", "v2.67 — iPhone感の大規模アップデート" in about)
+check("About v2.68履歴", "v2.68 — iPhone感の仕上げ" in about)
+check("About v2.67履歴が残る", "v2.67 — iPhone感の大規模アップデート" in about)
 check("About v2.66履歴が残る", "v2.66 — iPhone風の操作感・モーション" in about)
 
 # iOSレイヤーの配線：全テーマCSSの後に読み、テーマ切替でも末尾へ戻す
@@ -78,6 +80,12 @@ check("JS括弧バランス", ios_js.count("{") == ios_js.count("}"))
 check("チャット吹き出しiOS化", "chat-msg-in" in chat and "border-radius: 20px" in chat)
 login = (ROOT / "templates/login.html").read_text()
 check("Googlaカモフラージュ維持", "Googlə" in login and "ios.css" not in login)
+
+# v2.68 残り画面
+check("関連カードiOS化", ".related-card" in ios_css and ".related-thumb-wrap" in ios_css)
+check("再生設定パネルすりガラス", ".pbset-panel.pbset-visible" in ios_css)
+check("ライブラリモーダルシート", ".lib-modal" in ios_css)
+check("ショート操作ボタン", ".sf-action-btn" in ios_css)
 
 # 配布リンク186件維持
 links = (ROOT / "routers/links_data.py").read_text()

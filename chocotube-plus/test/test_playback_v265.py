@@ -97,10 +97,10 @@ check("cobalt 遅い1台目を待たず2台目で返る",
 check("about v2.65", "v2.65" in about and "並行" in about)
 
 # バージョン3か所
-check("version.json 2.67", json.loads((ROOT / "version.json").read_text())["ver"] == "2.67")
-check("pages CURRENT_VERSION 2.67",
-      'CURRENT_VERSION = "2.67"' in (ROOT / "routers/pages.py").read_text())
-check("core APP_VERSION 2.67", 'APP_VERSION = "2.67"' in (ROOT / "core.py").read_text())
+check("version.json 2.68", json.loads((ROOT / "version.json").read_text())["ver"] == "2.68")
+check("pages CURRENT_VERSION 2.68",
+      'CURRENT_VERSION = "2.68"' in (ROOT / "routers/pages.py").read_text())
+check("core APP_VERSION 2.68", 'APP_VERSION = "2.68"' in (ROOT / "core.py").read_text())
 
 # 配布リンク186件
 from routers.links_data import DISTRIBUTION_LINKS  # noqa: E402
