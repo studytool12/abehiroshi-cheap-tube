@@ -501,15 +501,36 @@ async def _self_search_fetch(q, nextpage, sort_v, date_v, duration_v,
     if type_v:
         params["type"] = type_v
     # 1. 自前 Worker（Cloudflare）へ聞く。絞り込み付きで送る。
-    raw = await _try(f"{_self_worker_base_url()}/api/yt/search", params, 6.0)
-    # 1.5. Worker が死んだときは Vercel 予備ルート（設定済みのときだけ）。
+    # 1.5. Vercel 予備ルート（設定済みのときだけ）は、Workerが
+    # 1.5秒返らなければ並行開始するヘッジにする。直列だとWorkerの
+    # 遅い失敗（最大6秒）を毎回踏んでから予備へ進んでいた。
     # Vercel は Cloudflare と同じ /api/yt/search 形を返す（vercel-edge/ 参照）。
-    # 絞り込みにも対応しているため、絞り込み付きでも使える。
-    # 環境変数 VERCEL_API_BASE_URL が未設定の間はこの経路は動かない。
-    if raw is None:
-        vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
-        if vercel_base:
-            raw = await _try(f"{vercel_base}/api/yt/search", params, _SELFSEARCH_BUDGET)
+    vercel_base = os.environ.get("VERCEL_API_BASE_URL", "").strip().rstrip("/")
+    if not vercel_base:
+        raw = await _try(f"{_self_worker_base_url()}/api/yt/search", params, 6.0)
+    else:
+        worker_task = asyncio.ensure_future(
+            _try(f"{_self_worker_base_url()}/api/yt/search", params, 6.0))
+        done, _pending = await asyncio.wait({worker_task}, timeout=1.5)
+        if worker_task in done:
+            raw = worker_task.result()
+            if raw is None:
+                raw = await _try(f"{vercel_base}/api/yt/search", params,
+                                 _SELFSEARCH_BUDGET)
+        else:
+            vercel_task = asyncio.ensure_future(
+                _try(f"{vercel_base}/api/yt/search", params,
+                     _SELFSEARCH_BUDGET))
+            raw = None
+            pending = {worker_task, vercel_task}
+            while pending and raw is None:
+                done, pending = await asyncio.wait(
+                    pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    if task.result() is not None:
+                        raw = task.result()
+            for task in pending:
+                task.cancel()
     # 2. Worker が死んだときは GAS 中継（設定済みのときだけ）。
     # GAS は sp 非対応のため、絞り込み付きのときは使わない。
     if raw is None and not has_filter:
