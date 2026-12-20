@@ -111,7 +111,7 @@ check("WorkerのDLエラーもHTML頁", "function dlErrorPage" in worker
 _dl_src = (ROOT / "routers/videos/download.py").read_text()
 check("空ボディは失敗扱い", 'empty_body' in _dl_src)
 check("別取得元へ取り直す", "_dl_refetch_fallback" in _dl_src
-      and '"davidcyril", "typetype", "prince"' in _dl_src)
+      and '"typetype", "prince", "freemake", "davidcyril"' in _dl_src)
 check("downloadにvidを受ける", 'vid: str = Query(default="")' in _dl_src)
 check("page-dlがvidを付ける",
       "&vid=${encodeURIComponent(videoId)}" in

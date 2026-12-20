@@ -583,12 +583,24 @@ async def _dl_refetch_fallback(request: Request, role: str | None,
         from routers.videos.watch import _fetch_dl_source
     except Exception:
         return None
-    for source in ("davidcyril", "typetype", "prince", "freemake",
-                   "acethinker"):
+    # 取得元への問い合わせは並行に投げる。直列だと失敗が重なった
+    # ときにブラウザ側がタイムアウトして保存が始まらない。
+    # 中継の試行順は従来の優先順位のまま。
+    # DavidCyrilはgooglevideo URLのためRender中継が拒否されやすく、
+    # 最終的にはWorker裏側取得に落ちる。先に中継が通りやすい
+    # TypeType（720p）・Prince・Freemakeを試す。
+    sources = ("typetype", "prince", "freemake", "davidcyril",
+               "acethinker")
+
+    async def _fetch(source):
         try:
-            out = await _fetch_dl_source(video_id, source)
+            return await asyncio.wait_for(
+                _fetch_dl_source(video_id, source), timeout=20)
         except Exception:
-            out = None
+            return None
+
+    fetched = await asyncio.gather(*(_fetch(s) for s in sources))
+    for out in fetched:
         if not out:
             continue
         for fmt in (out.get("formatStreams") or []):
