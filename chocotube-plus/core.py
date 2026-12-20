@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # 表示専用のブランド名・バージョン（abehiroshi-cheap として独立）。
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
-APP_VERSION = "2.69"
+APP_VERSION = "2.70"
 
 
 def _site_name_from_env() -> str:
@@ -549,6 +549,26 @@ _TRUSTED_PROXY_NETWORKS = [
     )
 ]
 
+# v2.70: Render の前段 Cloudflare のエッジIPレンジ（公開一覧）。
+# 接続元がこのレンジのときは Cloudflare 経由とみなし、
+# CF-Connecting-IP（Cloudflare が上書きする実クライアントIP）を信用する。
+# 以前はプライベートIPの接続元しか前段プロキシと認めなかったため、
+# エッジIPがそのまま接続元に見える経路ではエッジIP自体を
+# クライアントIPとして記録してしまい、個別パスワード欄の
+# 最終接続IPが実IPと違う値になっていた。
+_CLOUDFLARE_NETWORKS = [
+    ipaddress.ip_network(cidr) for cidr in (
+        "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22",
+        "103.31.4.0/22", "141.101.64.0/18", "108.162.192.0/18",
+        "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22",
+        "198.41.128.0/17", "162.158.0.0/15", "104.16.0.0/13",
+        "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+        "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32",
+        "2405:b500::/32", "2405:8100::/32", "2a06:98c0::/29",
+        "2c0f:f248::/32",
+    )
+]
+
 
 def client_ip_from(request) -> str:
     """クライアントIPを返す（v1.71で信頼境界を修正）。
@@ -556,7 +576,8 @@ def client_ip_from(request) -> str:
     Render 前段（Cloudflare）はクライアントが送った X-Forwarded-For を
     消さずに末尾へ追記するため、先頭要素は偽装できる。IPブロックや
     レート制限の回避に使える形にしないため、次の順で判定する。
-    1. 接続元がプライベート/ループバック（＝前段プロキシ経由）のときだけ
+    1. 接続元がプライベート/ループバック、または Cloudflare の
+       エッジIPレンジ（＝前段プロキシ経由）のときだけ
        CF-Connecting-IP（Cloudflare が上書きする値）を使う。
     2. 同じ条件で XFF がある場合は「末尾から2番目」（前段が追記した
        実クライアント。末尾は Cloudflare のエッジIP）を使う。1要素だけ
@@ -571,7 +592,10 @@ def client_ip_from(request) -> str:
         # 信頼する範囲（RFC1918・ループバック・リンクローカル・CGNAT・
         # ULA）だけを明示する。
         addr = ipaddress.ip_address(peer_ip)
-        peer_is_proxy = any(addr in net for net in _TRUSTED_PROXY_NETWORKS)
+        peer_is_proxy = any(
+            addr.version == net.version and addr in net
+            for net in _TRUSTED_PROXY_NETWORKS + _CLOUDFLARE_NETWORKS
+        )
     if peer_is_proxy:
         cf_ip = normalize_ip(request.headers.get("cf-connecting-ip") or "")
         if cf_ip:

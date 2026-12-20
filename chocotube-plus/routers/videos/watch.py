@@ -695,6 +695,94 @@ async def _dlstream_variations_only(video_id: str) -> dict | None:
     }
 
 
+
+# ── ダウンロード取得元の選択（v2.70） ───────────────────────────────
+# owner要望「ダウンロードするときの取得元を選べるように」。再生側の
+# 個別選択（v2.61/v2.62）と同じ取得元を、ダウンロード画面と視聴画面の
+# ダウンロード欄でも選べる。auto は従来通り（companion→サーバー側
+# フォールバック＋Cobaltバリエーション補完）。個別指定時はその取得元
+# だけを使い、失敗したら自動へ逃がさず理由を返す（選んだ意味を守る）。
+_DL_SOURCE_LABELS = {
+    "cobalt": "Cobalt",
+    "instance": "インスタンス",
+    "freemake": "Freemake",
+    "prince": "Prince",
+    "acethinker": "Acethinker",
+    "davidcyril": "DavidCyril",
+    "prexzy": "Prexzy",
+    "piped": "Piped",
+}
+
+
+def _dl_source_of(request: Request) -> str:
+    source = (request.query_params.get("source") or "auto").strip().lower()
+    return source if source in _DL_SOURCE_LABELS else "auto"
+
+
+async def _fetch_dl_source(video_id: str, source: str) -> dict | None:
+    """指定取得元だけでダウンロード用形式一覧を取る。失敗時 None。"""
+    if source == "cobalt":
+        # Cobalt指定時は画質バリエーション＋MP3一式（v2.69）を返す。
+        variations = await _fetch_dl_variations(video_id)
+        if not (variations.get("formatStreams")
+                or variations.get("adaptiveFormats")):
+            return None
+        out = copy.deepcopy(variations)
+        out["_source"] = "cobalt"
+        return out
+    fetchers = {
+        "instance": _fetch_via_instance,
+        "freemake": _fetch_via_freemake,
+        "prince": _fetch_via_prince,
+        "acethinker": _fetch_via_acethinker,
+        "davidcyril": _fetch_via_davidcyril,
+        "prexzy": _fetch_via_prexzy,
+        "piped": _fetch_via_piped,
+    }
+    fetch = fetchers.get(source)
+    if fetch is None:
+        return None
+    out = await fetch(video_id, f"{video_id}|{source}",
+                      time.monotonic() + 16.0)
+    if not out or not (out.get("formatStreams")
+                       or out.get("adaptiveFormats")):
+        return None
+    out = copy.deepcopy(out)
+    label = _DL_SOURCE_LABELS[source]
+    for key in ("formatStreams", "adaptiveFormats"):
+        for fmt in out.get(key) or []:
+            if isinstance(fmt, dict) and fmt.get("url"):
+                fmt.setdefault("dlSource", label)
+                fmt["dlDirect"] = True
+    out["_source"] = source
+    return out
+
+
+async def _dl_source_out(video_id: str, source: str) -> dict | None:
+    """個別指定の結果に、足りないメタ情報（タイトル等）を補う。"""
+    out = await _fetch_dl_source(video_id, source)
+    if out is None:
+        return None
+    if not out.get("title"):
+        try:
+            info = await asyncio.wait_for(
+                _fetch_worker_videoinfo(video_id), timeout=4.0)
+        except Exception:
+            info = None
+        if info:
+            for key in ("title", "author", "viewCount", "publishedText",
+                        "videoThumbnails", "storyboards"):
+                if not out.get(key) and info.get(key):
+                    out[key] = info[key]
+    out.setdefault("title", "")
+    out.setdefault("author", "")
+    out.setdefault("viewCount", 0)
+    out.setdefault("publishedText", "")
+    out.setdefault("videoThumbnails", [])
+    out.setdefault("storyboards", [])
+    return out
+
+
 @router.get("/api/dlstream/{video_id}")
 async def _dlstream(video_id: str, request: Request):
     """Download-page data backed by the companion: stream formats plus the
@@ -704,6 +792,17 @@ async def _dlstream(video_id: str, request: Request):
     （_dlstream_server_fallback）で形式一覧を返す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
+    # v2.70: 取得元を個別指定されたら、その取得元だけで返す。
+    source = _dl_source_of(request)
+    if source != "auto":
+        out = await _dl_source_out(video_id, source)
+        if out is None:
+            label = _DL_SOURCE_LABELS[source]
+            return JSONResponse(
+                {"error": f"取得元「{label}」では取得できませんでした。"
+                          "別の取得元か自動をお試しください。"},
+                status_code=502)
+        return await _dlstream_respond(out, request)
     global _comp_ext_down_until
     now = time.time()
     hit = _DLSTREAM_CACHE.get(video_id)
@@ -2897,7 +2996,17 @@ async def api_dl_variations(video_id: str, request: Request):
 
     tier = await _tier_of(request)
     await _free_stream_delay(tier)
-    variations = await _fetch_dl_variations(video_id)
+    # v2.70: 視聴画面のダウンロード欄でも取得元を選べる。
+    source = _dl_source_of(request)
+    if source == "auto":
+        variations = await _fetch_dl_variations(video_id)
+    else:
+        variations = await _fetch_dl_source(video_id, source)
+        if variations is None:
+            label = _DL_SOURCE_LABELS[source]
+            return JSONResponse(
+                {"error": f"取得元「{label}」では取得できませんでした。"},
+                status_code=502)
     return JSONResponse(
         _limit_formats_for_role(variations, tier,
                                 emergency=await is_emergency()))

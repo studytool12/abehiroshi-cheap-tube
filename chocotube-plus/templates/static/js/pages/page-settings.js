@@ -1921,7 +1921,7 @@ function initOwnerPanel() {
     const headDesc = document.createElement('div');
     headDesc.className = 'settings-row-desc';
     const views = (user.viewToday === null || user.viewToday === undefined) ? '—' : String(user.viewToday);
-    headDesc.textContent = `最終ログイン：${formatUserDate(user.lastLoginAt)}／ログイン ${user.loginCount ?? 0} 回／今日の視聴 ${views} 回／今日のDL ${user.dlToday ?? '—'} 回`;
+    headDesc.textContent = `最終ログイン：${formatUserDate(user.lastLoginAt)}／最終アクセス：${user.lastSeenAt ? formatUserDate(user.lastSeenAt) : '記録なし'}／ログイン ${user.loginCount ?? 0} 回／今日の視聴 ${views} 回／今日のDL ${user.dlToday ?? '—'} 回`;
     head.appendChild(headDesc);
     // v1.51: 最終接続IPと直近の接続IP履歴を名前の近くに表示する。
     const ipDesc = document.createElement('div');

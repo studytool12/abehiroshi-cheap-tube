@@ -34,6 +34,7 @@ VIP レベル相当として扱う（視聴 1日50回・画質 720p まで・DL 
 静かに無効で、従来の共有合言葉フローだけが動く（後方互換）。
 """
 
+import asyncio
 import time
 
 import httpx
@@ -295,3 +296,37 @@ async def current_user(request: Request) -> dict | None:
     import core
 
     return await verify_user_token(token, ip=core.client_ip_from(request))
+
+
+_touch_tasks: set = set()
+
+
+def touch_current_user(request: Request) -> None:
+    """個人ログイン中なら、最終接続IP・最終アクセスの記録を裏で更新する。
+
+    v2.70: 共有VIP/ownerクッキーも持っている人は _role_of / _tier_of が
+    共有側で確定して current_user を呼ばないため、IPも最終アクセスも
+    記録されなかった。判定結果は変えず、検証キャッシュが古いときだけ
+    非同期に Worker へ問い合わせる（応答は待たせない）。"""
+    token = request.cookies.get(USER_COOKIE_NAME)
+    if not token:
+        return
+    cached = _user_verify_cache.get(token)
+    if cached and time.time() - cached[1] < _VERIFY_CACHE_TTL:
+        return
+    import core
+
+    ip = core.client_ip_from(request)
+
+    async def _run():
+        try:
+            await verify_user_token(token, ip=ip)
+        except Exception:
+            pass
+
+    try:
+        task = asyncio.get_running_loop().create_task(_run())
+    except RuntimeError:
+        return
+    _touch_tasks.add(task)
+    task.add_done_callback(_touch_tasks.discard)

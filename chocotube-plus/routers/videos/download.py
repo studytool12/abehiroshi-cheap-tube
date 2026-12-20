@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 
 import core
 from routers.users import (
@@ -313,6 +313,11 @@ _ALLOWED_EXACT_HOSTS = {
     "cobaltapi.cjs.nz": ("/tunnel",),
     "api.princetechn.com": ("/dl/",),
 }
+# v2.70: Piped取得元のプロキシURL（/videoplayback）も中継対象にする。
+_ALLOWED_HOST_SUFFIX_PATHS = (
+    (".ducks.party", ("/videoplayback",)),
+    (".private.coffee", ("/videoplayback",)),
+)
 
 
 def _host_allowed(url: str) -> bool:
@@ -323,6 +328,9 @@ def _host_allowed(url: str) -> bool:
     prefixes = _ALLOWED_EXACT_HOSTS.get(host)
     if prefixes is not None:
         return any(parsed.path.startswith(p) for p in prefixes)
+    for suffix, paths in _ALLOWED_HOST_SUFFIX_PATHS:
+        if host.endswith(suffix):
+            return any(parsed.path.startswith(p) for p in paths)
     return any(host == suffix[1:] or host.endswith(suffix) for suffix in _ALLOWED_HOST_SUFFIXES)
 
 
@@ -414,6 +422,91 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
             _dl_consume_lock_refs[key] = refs
 
 
+
+# ── 同一ドメイン中継（v2.70） ───────────────────────────────────────
+# owner要望「遷移先のリンクがブロックされるのでそこの修正」。
+# 従来は /download から取得元（googlevideo / workers.dev のプロキシ /
+# Cobalt tunnel / Prince）へ302で遷移していたため、学校フィルタ等で
+# 遷移先ドメインがブロックされるとダウンロードできなかった。
+# 帯域は別垢で無制限（2026-12-19指示）になったため、本体はこの
+# サーバー（同一ドメイン）から中継ストリームで返す。遷移先は
+# ブラウザから見えなくなる。via=pc（自宅PC中継）は従来通り302。
+# 回数は上流が実際に開けてから消費する（失敗時に回数を失わない）。
+_DL_RELAY_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
+_DL_RELAY_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+)
+
+
+async def _relay_download(request: Request, role: str | None,
+                          url: str, filename: str):
+    """上流を開き、成功したら回数を消費して同一ドメインから流す。"""
+    headers = {"User-Agent": _DL_RELAY_UA}
+    range_header = request.headers.get("range")
+    if range_header:
+        headers["Range"] = range_header
+    client = httpx.AsyncClient(timeout=_DL_RELAY_TIMEOUT,
+                               follow_redirects=True)
+    try:
+        upstream_req = client.build_request("GET", url, headers=headers)
+        upstream = await client.send(upstream_req, stream=True)
+    except Exception:
+        await client.aclose()
+        return JSONResponse(
+            {"error": "upstream_failed",
+             "message": "ダウンロード元に接続できませんでした。"
+                        "ダウンロードページから解析し直してください。"},
+            status_code=502)
+    # リダイレクト先が許可ホスト外なら中継しない（オープンプロキシ防止）。
+    if not _host_allowed(str(upstream.url)):
+        await upstream.aclose()
+        await client.aclose()
+        return JSONResponse(
+            {"error": "host_not_allowed",
+             "message": "このURLはダウンロードできません。"
+                        "ダウンロードページから解析し直してください。"},
+            status_code=400)
+    if upstream.status_code not in (200, 206):
+        status = upstream.status_code
+        await upstream.aclose()
+        await client.aclose()
+        return JSONResponse(
+            {"error": "upstream_error",
+             "message": f"ダウンロード元がエラー（HTTP {status}）を"
+                        "返しました。ストリームの有効期限が切れている"
+                        "可能性があるため、ダウンロードページから"
+                        "解析し直してください。"},
+            status_code=502)
+    consume_error, _receipt = await _consume_download(request, role, url, filename)
+    if consume_error is not None:
+        await upstream.aclose()
+        await client.aclose()
+        return consume_error
+
+    async def _body():
+        try:
+            async for chunk in upstream.aiter_bytes(256 * 1024):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    resp_headers = {
+        "Content-Disposition":
+            f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+        "Cache-Control": "private, no-store",
+        "Accept-Ranges": "bytes",
+    }
+    for name in ("content-length", "content-range"):
+        value = upstream.headers.get(name)
+        if value:
+            resp_headers[name] = value
+    media_type = upstream.headers.get("content-type") or "application/octet-stream"
+    return StreamingResponse(_body(), status_code=upstream.status_code,
+                             headers=resp_headers, media_type=media_type)
+
+
 @router.get("/download")
 async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default="")):
     # HEAD は回数を消費しない。Starlette は GET ルートに HEAD も
@@ -452,30 +545,11 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 status_code=403,
             )
     if via != "pc":
-        is_googlevideo = host.endswith(".googlevideo.com") or host == "googlevideo.com"
-        consume_error, receipt = await _consume_download(
-            request, role, url, filename, want_receipt=is_googlevideo)
-        if consume_error is not None:
-            return consume_error
-        # 帯域削減: 動画バイト列をこのサーバー経由で中継しない
-        # （via=pc も302のみで、v2.64以降サーバー中継は無い）。
-        if is_googlevideo:
-            # v1.50: googlevideo の URL は解決した出口 IP に紐づく場合が
-            # あり、サーバー側（Worker／Vercel／GAS 等）で解決した URL を
-            # ブラウザが直接開くと 403（権限がない）になることがある
-            # （v1.49 で実測）。回数カウントと権限チェックはこの
-            # エンドポイントで済んでいるため、バイト列の取得は
-            # Cloudflare Worker のプロキシへ 302 で誘導する。バイト列は
-            # Cloudflare を通るので Render の帯域は消費しない。
-            # サムネイル（ytimg）は IP 紐付けがないため従来通り直接。
-            proxy_url = (
-                f"{WORKER_BASE_URL}/api/dl/proxy"
-                f"?u={quote(url, safe='')}&f={quote(filename, safe='')}"
-            )
-            if receipt:
-                proxy_url += f"&r={quote(receipt, safe='')}"
-            return RedirectResponse(url=proxy_url, status_code=302)
-        return RedirectResponse(url=url, status_code=302)
+        # v2.70: 遷移先ブロック対策として同一ドメインから中継する。
+        # サムネイル（ytimg）だけは画像でIP紐付けも無いため従来通り302。
+        if is_thumbnail:
+            return RedirectResponse(url=url, status_code=302)
+        return await _relay_download(request, role, url, filename)
     # via=pc（自宅PC中継ダウンロード）: PC公開/dlが生きているときだけ
     # 302でブラウザを直接PCへ誘導する（本体はPC→ブラウザのみで
     # Renderの帯域を食わない）。

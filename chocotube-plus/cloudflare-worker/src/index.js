@@ -1177,6 +1177,10 @@ function publicUser(rec, extra = {}) {
     disabled: rec.disabled === true,
     createdAt: rec.createdAt || null,
     lastLoginAt: rec.lastLoginAt || null,
+    // v2.70: 最終アクセス（トークン検証のたびに最大10分間隔で更新）。
+    // ログインは30日クッキーで再入力が滅多にないため、最終ログイン
+    // だけでは活動が見えなかった。
+    lastSeenAt: typeof rec.lastSeenAt === "string" ? rec.lastSeenAt : null,
     loginCount: rec.loginCount || 0,
     // v1.51: 最終接続IPと直近の接続IP履歴（owner の管理用）。
     lastIp: isPlausibleIp(rec.lastIp) ? rec.lastIp : null,
@@ -1273,6 +1277,7 @@ async function handleUserLogin(request, env) {
     { expirationTtl: USER_TOKEN_TTL_SECONDS },
   );
   rec.lastLoginAt = new Date().toISOString();
+  rec.lastSeenAt = rec.lastLoginAt;
   rec.loginCount = (rec.loginCount || 0) + 1;
   // v1.51: アプリが渡した実クライアントIPを最終接続IPとして記録する
   // （このリクエスト自体はアプリサーバー経由のため、接続元では分からない）。
@@ -1302,7 +1307,14 @@ async function handleUserVerify(request, env, url) {
   // v1.51: アプリが接続IPを渡してきたら、変わったとき（または1時間以上
   // 古いとき）だけ最終接続IPを更新する。アプリ側の検証キャッシュにより
   // ここに来るのは最大でも数分ごとなので、KV 書き込みは増えない。
-  if (recordUserIp(rec, url.searchParams.get("ip") || "")) {
+  // v2.70: 最終アクセスも記録する（10分以上古いときだけ書き戻す）。
+  let dirty = recordUserIp(rec, url.searchParams.get("ip") || "");
+  const seenAt = Date.parse(rec.lastSeenAt || "");
+  if (!seenAt || Date.now() - seenAt > 10 * 60 * 1000) {
+    rec.lastSeenAt = new Date().toISOString();
+    dirty = true;
+  }
+  if (dirty) {
     await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
   }
   return jsonResponse({
@@ -1444,6 +1456,7 @@ async function handleOwnerUsersCreate(request, env) {
     disabled: false,
     createdAt: new Date().toISOString(),
     lastLoginAt: null,
+    lastSeenAt: null,
     loginCount: 0,
     lastIp: null,
     lastIpAt: null,

@@ -166,10 +166,14 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       'worker-videoinfo': 'Workerキャッシュ',
       'invidious-alt': 'Invidious',
       'dl-variations': 'ダウンロード用バリエーション',
+      'cobalt': 'Cobalt', 'instance': 'インスタンス',
+      'freemake': 'Freemake', 'prince': 'Prince',
+      'acethinker': 'Acethinker', 'davidcyril': 'DavidCyril',
+      'prexzy': 'Prexzy', 'piped': 'Piped',
     };
     const banner = document.createElement('div');
     banner.className = 'dl-limit-banner';
-    banner.textContent = `PC中継がオフのため、サーバー経由（${SRC_LABELS[streamData._source] || streamData._source}）で取得しました`;
+    banner.textContent = `取得元：${SRC_LABELS[streamData._source] || streamData._source} で取得しました`;
     container.appendChild(banner);
   }
 
@@ -778,7 +782,9 @@ async function fetchAndRender(videoId) {
   try {
     let streamData, meta;
     try {
-      const r = await fetch(`/api/dlstream/${encodeURIComponent(videoId)}`);
+      const srcSel = document.getElementById('dlSourceSelect');
+      const src = srcSel ? srcSel.value : 'auto';
+      const r = await fetch(`/api/dlstream/${encodeURIComponent(videoId)}?source=${encodeURIComponent(src)}`);
       const d = await r.json().catch(() => null);
       if (!r.ok || !d || d.error) {
         throw new Error((d && (d.message || d.error)) || `dlstream ${r.status}`);
@@ -795,6 +801,10 @@ async function fetchAndRender(videoId) {
         dlFailMsg = 'ダウンロード可能なストリームが見つかりませんでした。しばらく経ってからもう一度お試しください。';
       } else if (rawMsg.includes('companion')) {
         dlFailMsg = 'PC中継とサーバー経由の両方で取得に失敗しました。自宅PCが起動しているか確認するか、しばらく経ってからもう一度お試しください。';
+      } else if (rawMsg.startsWith('取得元')) {
+        // v2.70: 取得元を個別指定したときは自動へ逃がさず理由を出す
+        dlFailMsg = rawMsg;
+        throw dlErr;
       }
       const [streamResult, videoResult] = await Promise.all([
         withRetry(() => fetchStream(`/api/stream/${videoId}`), 2),
@@ -870,6 +880,19 @@ document.addEventListener('DOMContentLoaded', () => {
   input.addEventListener('input', () => {
     if (input.value.trim()) hideInputError();
   });
+
+  // v2.70: 取得元選択（端末に保存。解析済みなら選び直しで再解析）
+  const srcSel = document.getElementById('dlSourceSelect');
+  if (srcSel) {
+    try {
+      const saved = localStorage.getItem('abe_dl_source');
+      if (saved && [...srcSel.options].some(o => o.value === saved)) srcSel.value = saved;
+    } catch (_e) { /* 保存できなくても続ける */ }
+    srcSel.addEventListener('change', () => {
+      try { localStorage.setItem('abe_dl_source', srcSel.value); } catch (_e) {}
+      if (currentVideoId) fetchAndRender(currentVideoId);
+    });
+  }
 
   const params = new URLSearchParams(location.search);
   const initId = parseVideoId(params.get('v') || '');

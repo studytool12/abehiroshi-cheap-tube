@@ -690,15 +690,21 @@ function initDownloadBtn(videoId, meta) {
   if (btn.dataset.dlInit) return;
   btn.dataset.dlInit = '1';
 
-  function buildModalContent(dlStatus, variations) {
+  function buildModalContent(dlStatus, variations, dlSource) {
     body.innerHTML = '';
     const latestMeta = currentVideoMeta || meta;
     const latestVideoId = (new URLSearchParams(location.search)).get('v') || videoId;
     const safeTitle = (latestMeta.title || latestVideoId).replace(/[/\\?%*:|"<>]/g, '_').substring(0, 80);
-    const sd = { ...(currentStreamData || {}) };
+    // v2.70: 取得元を個別指定したときはその取得元の形式だけを出す。
+    const sd = (dlSource && dlSource !== 'auto')
+      ? { formatStreams: [], adaptiveFormats: [] }
+      : { ...(currentStreamData || {}) };
     // v2.69: 再生データが映像のみ／360pのみでも、音声+動画セットの
     // 画質バリエーション（144p〜1080p）とMP3をマージして出す。
-    if (variations) {
+    if (variations && dlSource && dlSource !== 'auto') {
+      sd.formatStreams = (variations.formatStreams || []).filter(f => f && f.url);
+      sd.adaptiveFormats = (variations.adaptiveFormats || []).filter(f => f && f.url);
+    } else if (variations) {
       const varFs = (variations.formatStreams || []).filter(f => f && f.url);
       if (varFs.length > 0) {
         const heights = new Set(varFs.map(f => parseInt(f.qualityLabel) || 0));
@@ -742,6 +748,51 @@ function initDownloadBtn(videoId, meta) {
       banner.className = 'dl-limit-banner';
       banner.textContent = 'ダウンロード無制限（owner）';
       body.appendChild(banner);
+    }
+
+    // v2.70: 取得元選択。選び直すとその取得元で取り直して描き直す。
+    {
+      const row = document.createElement('div');
+      row.className = 'dl-source-row';
+      const label = document.createElement('label');
+      label.textContent = '取得元';
+      const sel = document.createElement('select');
+      sel.className = 'dl-tool-select';
+      sel.setAttribute('aria-label', 'ダウンロードの取得元');
+      [['auto', '自動（おすすめ）'], ['cobalt', 'Cobalt'],
+       ['instance', 'インスタンス'], ['freemake', 'Freemake'],
+       ['prince', 'Prince'], ['acethinker', 'Acethinker'],
+       ['davidcyril', 'DavidCyril'], ['prexzy', 'Prexzy'],
+       ['piped', 'Piped']].forEach(([value, text]) => {
+        const opt = document.createElement('option');
+        opt.value = value; opt.textContent = text;
+        sel.appendChild(opt);
+      });
+      sel.value = dlSource || 'auto';
+      sel.addEventListener('change', async () => {
+        try { localStorage.setItem('abe_dl_source', sel.value); } catch (_e) {}
+        sel.disabled = true;
+        const vid = (new URLSearchParams(location.search)).get('v') || videoId;
+        let vars = null;
+        try {
+          const res = await fetch(`/api/dl-variations/${encodeURIComponent(vid)}?source=${encodeURIComponent(sel.value)}`, { signal: AbortSignal.timeout(20000) });
+          vars = res.ok ? await res.json() : null;
+          if (!res.ok && vars && vars.error) {
+            body.innerHTML = '';
+            const box = document.createElement('div');
+            box.className = 'dl-upgrade-box';
+            box.textContent = vars.error + ' 別の取得元か自動をお試しください。';
+            body.appendChild(box);
+            row.querySelector('select').disabled = false;
+            body.prepend(row);
+            return;
+          }
+        } catch (_e) { vars = null; }
+        buildModalContent(dlStatus, vars, sel.value);
+      });
+      label.appendChild(sel);
+      row.appendChild(label);
+      body.appendChild(row);
     }
 
     const formatStreams = sd.formatStreams || [];
@@ -815,7 +866,7 @@ function initDownloadBtn(videoId, meta) {
         const ext = getStreamExt(fmt);
         const src = fmt.dlSource ? ` · ${fmt.dlSource}` : '';
         const sub = (codec ? `${codec} · ${ext.toUpperCase()}` : ext.toUpperCase()) + src;
-        sec.appendChild(makeDlRow(quality, sub, fmt.url));
+        sec.appendChild(makeDlRow(quality, sub, buildDownloadUrl(fmt.url, `${safeTitle}_${quality}.${ext}`)));
       });
       body.appendChild(sec);
     }
@@ -837,7 +888,7 @@ function initDownloadBtn(videoId, meta) {
         const codec = getStreamCodecLabel(fmt);
         const ext = getStreamExt(fmt);
         const sub = codec ? `${codec} · ${ext.toUpperCase()}` : ext.toUpperCase();
-        sec.appendChild(makeDlRow(quality, sub, fmt.url));
+        sec.appendChild(makeDlRow(quality, sub, buildDownloadUrl(fmt.url, `${safeTitle}_${fmt.qualityLabel || 'video'}.${ext}`)));
       });
       body.appendChild(sec);
     }
@@ -851,7 +902,7 @@ function initDownloadBtn(videoId, meta) {
         const ext = getStreamExt(fmt);
         const src = fmt.dlSource ? ` · ${fmt.dlSource}` : '';
         const sub = (codec ? `${codec} · ${ext.toUpperCase()}` : ext.toUpperCase()) + src;
-        sec.appendChild(makeDlRow(kbps, sub, fmt.url));
+        sec.appendChild(makeDlRow(kbps, sub, buildDownloadUrl(fmt.url, `${safeTitle}_${kbps}.${ext}`)));
       });
       body.appendChild(sec);
     }
@@ -876,14 +927,17 @@ function initDownloadBtn(videoId, meta) {
       })(),
       (async () => {
         try {
-          const res = await fetch(`/api/dl-variations/${encodeURIComponent(latestVid0)}`, { signal: AbortSignal.timeout(12000) });
-          return res.ok ? await res.json() : null;
+          let src = 'auto';
+          try { src = localStorage.getItem('abe_dl_source') || 'auto'; } catch (_e) {}
+          const res = await fetch(`/api/dl-variations/${encodeURIComponent(latestVid0)}?source=${encodeURIComponent(src)}`, { signal: AbortSignal.timeout(20000) });
+          const data = res.ok ? await res.json() : null;
+          return { data, src: res.ok ? src : 'auto' };
         } catch (_e) {
-          return null; // バリエーションが無くても再生データ分は出す
+          return { data: null, src: 'auto' }; // バリエーションが無くても再生データ分は出す
         }
       })(),
     ]);
-    buildModalContent(dlStatus, variations);
+    buildModalContent(dlStatus, variations ? variations.data : null, variations ? variations.src : 'auto');
     const latestVid = (new URLSearchParams(location.search)).get('v') || videoId;
     const existingPageLink = document.getElementById('dlModalPageLink');
     if (existingPageLink) existingPageLink.href = `/dl?v=${latestVid}`;

@@ -207,6 +207,9 @@ async def _role_of(request: Request) -> str | None:
     個人ユーザー（v1.78）の順。個人ユーザーはレベル 1（VIP）以上なら
     "vip" として扱い、レベル 0（一般）は None（制限は従来の free と同じ）。
     既存の共有クッキー保持者の扱いは一切変えていない。"""
+    from routers.users import touch_current_user
+
+    touch_current_user(request)
     owner_token = request.cookies.get(OWNER_COOKIE_NAME)
     if owner_token and await _worker_verify(owner_token) == "owner":
         return "owner"
@@ -227,6 +230,9 @@ async def _tier_of(request: Request) -> str:
     （画質上限・視聴上限・経路選択の可否がレベルで違うため）。
     判定順は _role_of と同じ：共有 owner → 共有 VIP → 個人ユーザー。
     共有 VIP は VIP レベル相当（routers.users の確定仕様）。"""
+    from routers.users import touch_current_user
+
+    touch_current_user(request)
     owner_token = request.cookies.get(OWNER_COOKIE_NAME)
     if owner_token and await _worker_verify(owner_token) == "owner":
         return "owner"

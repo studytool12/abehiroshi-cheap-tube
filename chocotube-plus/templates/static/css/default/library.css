@@ -2198,3 +2198,15 @@ body.page-library .lib-hist-channel-name { font-weight: 700; overflow-wrap: anyw
 body.page-library .lib-hist-channel-meta { color: var(--muted); font-size: .82rem; }
 body.page-library .lib-hist-channel-toggle { color: var(--muted); font-size: .82rem; margin-left: auto; }
 body.page-library .lib-hist-channel-list { margin-top: 10px; }
+
+/* v2.70 ダウンロード取得元選択 */
+.dl-source-row {
+  display: flex; align-items: center; gap: 0.6rem;
+  margin: 0.8rem 0 0.2rem; font-size: 0.9rem; color: var(--text);
+}
+.dl-source-row label { display: inline-flex; align-items: center; gap: 0.6rem; }
+.dl-source-row .dl-tool-select {
+  background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: var(--radius-control, 10px);
+  padding: 0.45rem 0.6rem; font-size: 0.9rem;
+}
