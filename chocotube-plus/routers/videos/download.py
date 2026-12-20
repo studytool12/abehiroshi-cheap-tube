@@ -471,6 +471,16 @@ _DL_RELAY_UA = (
 )
 
 
+def _content_disposition(filename: str) -> str:
+    """attachment ヘッダー。iPhone Safari 等で filename* だけだと
+    保存名が崩れる場合があるため、ASCII の filename も併記する。"""
+    ascii_name = "".join(
+        c if 32 <= ord(c) < 127 and c not in '"\\' else "_"
+        for c in filename) or "download"
+    return (f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{quote(filename, safe='')}")
+
+
 async def _dl_worker_fallback(request: Request, role: str | None,
                               url: str, filename: str):
     """同一ドメイン中継が上流に拒否されたときの逃がし先。
@@ -479,9 +489,14 @@ async def _dl_worker_fallback(request: Request, role: str | None,
     上流に拒否され502になっていた（2026-12-20実測：本番ログで
     redirector.googlevideo.com への中継が連続502、VMやWorkerからは
     同じURLが200/206で開ける）。再生はブラウザ直接なので問題なく、
-    ダウンロード中継だけ死んでいた。googlevideoのときは従来の
-    Workerプロキシ（/api/dl/proxy、実測で取得成功）へ領収書付きで
-    誘導する。上流がWorkerでも失敗したら回数は返金される。
+    ダウンロード中継だけ死んでいた。
+
+    従来はブラウザを Workerプロキシ（workers.dev）へ302誘導していた
+    が、学校フィルタ（i-Filter）は workers.dev をブロックするため
+    端末では開けなかった（2026-12-20夜 owner報告「まだ無理」）。
+    ブラウザが直接触るのは onrender.com だけにし、Workerプロキシは
+    このサーバーから裏側で取得して同一ドメインで流す。
+    上流がWorkerでも失敗したら回数は返金される（領収書）。
     googlevideo以外は逃がし先が無いため理由の分かるエラー頁を返す。
     """
     host = (urlparse(url).hostname or "").lower()
@@ -494,7 +509,55 @@ async def _dl_worker_fallback(request: Request, role: str | None,
                   f"?u={quote(url, safe='')}&f={quote(filename, safe='')}")
         if receipt:
             target += f"&r={quote(receipt, safe='')}"
-        return RedirectResponse(url=target, status_code=302)
+        headers = {"User-Agent": _DL_RELAY_UA}
+        range_header = request.headers.get("range")
+        if range_header:
+            headers["Range"] = range_header
+        client = httpx.AsyncClient(timeout=_DL_RELAY_TIMEOUT,
+                                   follow_redirects=True)
+        try:
+            upstream_req = client.build_request("GET", target,
+                                                headers=headers)
+            upstream = await client.send(upstream_req, stream=True)
+        except Exception:
+            await client.aclose()
+            return _dl_error_page(
+                "ダウンロード元に接続できませんでした。ダウンロード"
+                "ページから解析し直してください。", 502)
+        media_type = (upstream.headers.get("content-type")
+                      or "application/octet-stream").split(";")[0].strip().lower()
+        empty_body = (upstream.headers.get("content-length") or "").strip() == "0"
+        if upstream.status_code not in (200, 206) or empty_body or media_type in (
+                "text/html", "application/json", "text/plain"):
+            await upstream.aclose()
+            await client.aclose()
+            return _dl_error_page(
+                "ダウンロード元に接続できませんでした。ストリームの"
+                "有効期限が切れている可能性があるため、ダウンロード"
+                "ページから解析し直してください。取得元を変えると"
+                "取れる場合もあります。", 502)
+
+        async def _body():
+            try:
+                async for chunk in upstream.aiter_bytes(256 * 1024):
+                    yield chunk
+            finally:
+                await upstream.aclose()
+                await client.aclose()
+
+        resp_headers = {
+            "Content-Disposition": _content_disposition(filename),
+            "Cache-Control": "private, no-store",
+            "Accept-Ranges": "bytes",
+        }
+        for name in ("content-length", "content-range"):
+            value = upstream.headers.get(name)
+            if value:
+                resp_headers[name] = value
+        return StreamingResponse(_body(),
+                                 status_code=upstream.status_code,
+                                 headers=resp_headers,
+                                 media_type=media_type)
     return _dl_error_page(
         "ダウンロード元に接続できませんでした。ストリームの有効期限が"
         "切れている可能性があるため、ダウンロードページから解析し直して"
@@ -531,13 +594,21 @@ async def _dl_refetch_fallback(request: Request, role: str | None,
         for fmt in (out.get("formatStreams") or []):
             url = (fmt or {}).get("url") or ""
             if url and url != failed_url and _host_allowed(url):
-                return await _relay_download(request, role, url, filename)
+                # final=False: 失敗したらエラー頁やWorker誘導で
+                # 打ち切らず、次の取得元の取り直しへ進む。
+                relayed = await _relay_download(
+                    request, role, url, filename, final=False)
+                if relayed is not None:
+                    return relayed
     return None
 
 
 async def _relay_download(request: Request, role: str | None,
-                          url: str, filename: str, video_id: str = ""):
-    """上流を開き、成功したら回数を消費して同一ドメインから流す。"""
+                          url: str, filename: str, video_id: str = "",
+                          final: bool = True):
+    """上流を開き、成功したら回数を消費して同一ドメインから流す。
+    final=False のときは失敗時に None を返し、呼び出し側が次の
+    取得元を試せるようにする（取り直しループ用）。"""
     headers = {"User-Agent": _DL_RELAY_UA}
     range_header = request.headers.get("range")
     if range_header:
@@ -549,6 +620,8 @@ async def _relay_download(request: Request, role: str | None,
         upstream = await client.send(upstream_req, stream=True)
     except Exception:
         await client.aclose()
+        if not final:
+            return None
         refetched = await _dl_refetch_fallback(
             request, role, video_id, filename, url)
         if refetched is not None:
@@ -558,6 +631,8 @@ async def _relay_download(request: Request, role: str | None,
     if not _host_allowed(str(upstream.url)):
         await upstream.aclose()
         await client.aclose()
+        if not final:
+            return None
         return _dl_error_page(
             "このURLはダウンロードできません。"
             "ダウンロードページから解析し直してください。", 400)
@@ -572,6 +647,8 @@ async def _relay_download(request: Request, role: str | None,
         # プロキシへ逃がし、それ以外はエラー頁。
         await upstream.aclose()
         await client.aclose()
+        if not final:
+            return None
         refetched = await _dl_refetch_fallback(
             request, role, video_id, filename, url)
         if refetched is not None:
@@ -592,8 +669,7 @@ async def _relay_download(request: Request, role: str | None,
             await client.aclose()
 
     resp_headers = {
-        "Content-Disposition":
-            f"attachment; filename*=UTF-8''{quote(filename, safe='')}",
+        "Content-Disposition": _content_disposition(filename),
         "Cache-Control": "private, no-store",
         "Accept-Ranges": "bytes",
     }

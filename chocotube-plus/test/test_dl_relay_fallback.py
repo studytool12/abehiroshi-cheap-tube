@@ -58,15 +58,16 @@ async def fallback_checks():
     orig = dl._consume_download
     dl._consume_download = fake_consume
     try:
-        # googlevideoはWorkerプロキシへ領収書付き302
+        # googlevideoはWorkerプロキシを裏側取得して同一ドメインで流す
+        # （workers.devへ302誘導すると学校フィルタで開けない）。
+        # 無効URLではWorkerがエラー頁を返すため、こちらも502 HTML頁。
         resp = await dl._dl_worker_fallback(
             FakeRequest(), "vip",
             "https://redirector.googlevideo.com/videoplayback?expire=9999999999&id=x",
             "動画_360p.mp4")
         loc = resp.headers.get("location", "")
-        check("googlevideo失敗時はWorkerプロキシへ302",
-              resp.status_code == 302 and "/api/dl/proxy" in loc
-              and "r=receipt-abc" in loc)
+        check("googlevideo失敗時もworkers.devへ302しない",
+              resp.status_code != 302 and "workers.dev" not in loc)
         check("フォールバックは領収書付きで消費",
               consumed and consumed[0][1] is True)
 
@@ -85,8 +86,11 @@ async def fallback_checks():
             "https://rr1---sn.googlevideo.com/videoplayback?x=invalid",
             "t.mp4")
         check("中継失敗がJSONエラーにならない",
-              resp.status_code in (302, 502)
+              resp.status_code in (200, 206, 502)
               and "application/json" not in resp.headers.get("content-type", ""))
+        check("Content-DispositionにASCII filename併記",
+              'filename="' in dl._content_disposition("動画_360p.mp4")
+              and "filename*=UTF-8''" in dl._content_disposition("動画_360p.mp4"))
     finally:
         dl._consume_download = orig
 
