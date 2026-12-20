@@ -77,8 +77,8 @@ for node in ast.walk(tree):
         names = [elt.elts[0].value for elt in node.value.elts]
         break
 check("autoチェーン順序",
-      names == ["cobalt", "instance", "freemake", "prince", "piped",
-                "davidcyril", "gas", "vercel", "acethinker", "prexzy", "self"])
+      names == ["cobalt", "instance", "freemake", "prince", "acethinker",
+                "piped", "typetype", "gas", "vercel", "davidcyril", "self"])
 
 # 個別エンドポイント・ホワイトリスト・単一経路
 for name in NEW:

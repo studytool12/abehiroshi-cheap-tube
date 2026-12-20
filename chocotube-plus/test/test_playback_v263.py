@@ -40,8 +40,8 @@ for node in ast.walk(tree):
         names = [elt.elts[0].value for elt in node.value.elts]
         break
 check("autoチェーン速度順",
-      names == ["cobalt", "instance", "freemake", "prince", "piped",
-                "davidcyril", "gas", "vercel", "acethinker", "prexzy", "self"])
+      names == ["cobalt", "instance", "freemake", "prince", "acethinker",
+                "piped", "typetype", "gas", "vercel", "davidcyril", "self"])
 check("cloudflareは再生経路に無い", "cloudflare" not in (names or []))
 
 # 段階ヘッジ（v2.65で freemake即時・prince 1.0秒に更新）

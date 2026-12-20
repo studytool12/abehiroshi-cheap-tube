@@ -3405,18 +3405,24 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # 本番Renderからは接続層遮断が確定済みのため最後のまま。
     # 成功率が低くても失敗が速いものは前に、失敗待ちが長いもの
     # （acethinker/prexzy）は後段に置き、実効速度を最速にする。
+    # 2026-12-20夜 再実測（通常動画5本、VM出口）: cobalt 5/5・0.70秒、
+    # instance 5/5・1.28秒、freemake 5/5・0.87秒、prince 4/5・3.29秒、
+    # acethinker 5/5非劣化・3.75秒まで回復、typetype 4/5・5.01秒、
+    # davidcyril 5/5だが360p劣化のみ・3.80秒、piped 1/5、
+    # prexzy 0/5・失敗14.4秒（2回連続）。acethinkerをヘッジ群へ昇格し、
+    # typetypeを前へ、davidcyrilは劣化安全網として後段へ。
+    # prexzyはautoから外す（個別選択は残す。失敗待ちが後段を潰すため）。
     routes = [
         ("cobalt", _fetch_via_cobalt),
         ("instance", _fetch_via_instance),
         ("freemake", _fetch_via_freemake),
         ("prince", _fetch_via_prince),
+        ("acethinker", _fetch_via_acethinker),
         ("piped", _fetch_via_piped),
-        ("davidcyril", _fetch_via_davidcyril),
+        ("typetype", _fetch_via_typetype),
         ("gas", _fetch_via_gas),
         ("vercel", _fetch_via_vercel),
-        ("acethinker", _fetch_via_acethinker),
-        ("prexzy", _fetch_via_prexzy),
-        ("typetype", _fetch_via_typetype),
+        ("davidcyril", _fetch_via_davidcyril),
         ("self", _fetch_via_direct),
     ]
     _exclude = exclude
@@ -3462,7 +3468,8 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
     # 早めるためヘッジを1.6秒→1.0秒に短縮。帯域は無制限扱いの
     # owner指示（2026-12-19）により、並行開始の増加は許容する。
     _HEDGE_DELAYS = {"cobalt": 0.0, "instance": 0.0,
-                     "freemake": 0.0, "prince": 1.0}
+                     "freemake": 0.0, "prince": 1.0,
+                     "acethinker": 2.0}
     _hedge_group = [(n, fn) for n, fn in active if n in _HEDGE_DELAYS]
     rest = [(n, fn) for n, fn in active if n not in _HEDGE_DELAYS]
     if len(_hedge_group) >= 2:
