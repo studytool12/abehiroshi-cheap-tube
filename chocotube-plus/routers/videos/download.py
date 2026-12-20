@@ -302,6 +302,17 @@ async def _dl_public_alive() -> bool:
 # playing them. Only allow the media hosts the app actually produces URLs
 # for, so the endpoint cannot be abused as an open proxy.
 _ALLOWED_HOST_SUFFIXES = (".googlevideo.com", ".ytimg.com")
+# v2.69: ダウンロード用バリエーション（音声+動画セットの画質違い・
+# MP3）はCobaltのtunnel URL、Cobalt全滅時はPrinceのプロキシURLで
+# 返る。これらも /download を通してVIP回数を数えたうえで302する
+# （本体は取得元→ブラウザ直行で、Render帯域は通らない）。
+# 悪用防止のためホストは完全一致＋パス接頭辞まで絞る。
+_ALLOWED_EXACT_HOSTS = {
+    "rue-cobalt.xenon.zone": ("/tunnel",),
+    "api.cobalt.liubquanti.click": ("/tunnel",),
+    "cobaltapi.cjs.nz": ("/tunnel",),
+    "api.princetechn.com": ("/dl/",),
+}
 
 
 def _host_allowed(url: str) -> bool:
@@ -309,6 +320,9 @@ def _host_allowed(url: str) -> bool:
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not host:
         return False
+    prefixes = _ALLOWED_EXACT_HOSTS.get(host)
+    if prefixes is not None:
+        return any(parsed.path.startswith(p) for p in prefixes)
     return any(host == suffix[1:] or host.endswith(suffix) for suffix in _ALLOWED_HOST_SUFFIXES)
 
 

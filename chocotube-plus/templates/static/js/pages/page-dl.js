@@ -38,6 +38,7 @@ function getStreamCodecLabel(fmt) {
   if (enc === 'vp9') return 'VP9';
   if (enc === 'h264' || enc === 'avc1') return 'H.264';
   if (enc === 'aac' || enc === 'mp4a') return 'AAC';
+  if (enc === 'mp3') return 'MP3';
   if (enc === 'opus') return 'Opus';
   if (fmt.type) {
     const t = fmt.type.toLowerCase();
@@ -164,6 +165,7 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       'gas-innertube': 'GAS中継',
       'worker-videoinfo': 'Workerキャッシュ',
       'invidious-alt': 'Invidious',
+      'dl-variations': 'ダウンロード用バリエーション',
     };
     const banner = document.createElement('div');
     banner.className = 'dl-limit-banner';
@@ -175,7 +177,9 @@ function renderSections(videoId, streamData, meta, dlStatus) {
   // 一覧に出さない。統合形式（音声+動画セット）もここで確実に拾う。
   const formatStreams   = (streamData.formatStreams   || []).filter(f => f && f.url);
   const adaptiveFormats = (streamData.adaptiveFormats || []).filter(f => f && f.url);
-  const dlProxy = (fmt, q) => streamData.dlProxyBase
+  // v2.69: Cobalt等のバリエーション（dlDirect）はPC中継を通さず、
+  // /download で回数を数えて取得元へ302する。
+  const dlProxy = (fmt, q) => (streamData.dlProxyBase && !fmt.dlDirect)
     ? `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}&via=pc`
     : `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}`;
   const videoFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('video/'));
@@ -184,21 +188,27 @@ function renderSections(videoId, streamData, meta, dlStatus) {
   const durationSec = Number(meta.lengthSeconds || streamData.lengthSeconds) || 0;
   const sizeOf = (fmt) => (typeof abeDlSizeText === 'function') ? abeDlSizeText(fmt, durationSec) : '';
 
-  /* ── 通常ストリーム ── */
-  if (canDownload && formatStreams.length > 0) {
-    /* 帯域削減: 中継バイト数を抑えるため最小の muxed（360p）を先頭＝初期選択にする */
-    const preferred = ['360p','240p','144p','480p','720p','720p60','1080p','1080p60'];
-    const sorted = [...formatStreams].sort((a, b) => {
-      const ai = preferred.indexOf(a.qualityLabel), bi = preferred.indexOf(b.qualityLabel);
-      return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-    });
+  /* ── 音声+動画セット ──
+     v2.69: 取得元によっては統合形式が無く欄自体が消えていたため、
+     常に欄を出し、無いときは理由を書く。画質は高い順
+     （144p〜1080pのバリエーションをサーバー側で補う）。 */
+  if (canDownload) {
+    const heightOf = (f) => parseInt(f.qualityLabel) || 0;
+    const sorted = [...formatStreams].sort((a, b) => heightOf(b) - heightOf(a));
     const { sec, list } = makeSection(COMBINED_ICON, '音声+動画セット（そのまま再生できる）', sorted.length);
+    if (sorted.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'dls-item';
+      empty.innerHTML = '<div class="dls-item-info"><span class="dls-item-sub">音声+動画セットは取得できませんでした。下の映像のみ・音声のみをご利用ください。</span></div>';
+      list.appendChild(empty);
+    }
     sorted.forEach(fmt => {
       const quality = fmt.qualityLabel || fmt.quality || '?';
       const codec   = getStreamCodecLabel(fmt);
       const ext     = getStreamExt(fmt);
       const sz = sizeOf(fmt);
-      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}${sz ? ' · ' + sz : ''}`, dlProxy(fmt, quality), { kind: 'combined', quality }));
+      const src = fmt.dlSource ? ` · ${fmt.dlSource}` : '';
+      list.appendChild(makeStreamRow(quality, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}${sz ? ' · ' + sz : ''}${src}`, dlProxy(fmt, quality), { kind: 'combined', quality }));
     });
     container.appendChild(sec);
   }
@@ -235,92 +245,14 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       const codec = getStreamCodecLabel(fmt);
       const ext   = getStreamExt(fmt);
       const sz = sizeOf(fmt);
-      list.appendChild(makeStreamRow(kbps, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}${sz ? ' · ' + sz : ''}`, dlProxy(fmt, kbps), { kind: 'audio', quality: kbps }));
+      const src = fmt.dlSource ? ` · ${fmt.dlSource}` : '';
+      list.appendChild(makeStreamRow(kbps, `${codec ? codec + ' · ' : ''}${ext.toUpperCase()}${sz ? ' · ' + sz : ''}${src}`, dlProxy(fmt, kbps), { kind: 'audio', quality: kbps }));
     });
     container.appendChild(sec);
   }
 
-  /* ── サムネイル ── */
-  const thumbDefaults = [
-    { label: 'maxres', size: '1280×720', displayUrl: thumbDisplayUrl(videoId, 'maxres'), url: `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`, key: 'maxresdefault' },
-    { label: 'sd',     size: '640×480',  displayUrl: thumbDisplayUrl(videoId, 'sd'),     url: `https://i.ytimg.com/vi/${videoId}/sddefault.jpg`,     key: 'sddefault' },
-    { label: 'hq',     size: '480×360',  displayUrl: thumbDisplayUrl(videoId, 'hq'),     url: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,     key: 'hqdefault' },
-    { label: 'mq',     size: '320×180',  displayUrl: thumbDisplayUrl(videoId, 'mq'),     url: `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,     key: 'mqdefault' },
-  ];
-
-  let thumbList = thumbDefaults.map(t => ({
-    ...t,
-    proxyUrl: `/download?url=${encodeURIComponent(t.url)}&filename=${encodeURIComponent(safeTitle + '_thumb_' + t.key + '.jpg')}`
-  }));
-
-  if (meta.videoThumbnails && meta.videoThumbnails.length > 0) {
-    const sorted = [...meta.videoThumbnails].sort((a, b) => (b.width || 0) - (a.width || 0));
-    const seen = new Set();
-    thumbList = [];
-    sorted.forEach(t => {
-      if (!t.url || seen.has(t.url)) return;
-      seen.add(t.url);
-      const w = t.width || '?'; const h = t.height || '?';
-      const ql = (t.quality || '').toLowerCase();
-      // /download は ytimg / googlevideo しか受け付けない。
-      // それ以外のホスト（インスタンス経由のサムネイル等）は
-      // そのまま開くリンクにしないと 400 になってしまう。
-      let isYtimg = false;
-      try {
-        const h = new URL(t.url).hostname.toLowerCase();
-        isYtimg = h === 'ytimg.com' || h.endsWith('.ytimg.com');
-      } catch (_e) { /* 不正なURLは直接リンク扱い */ }
-      thumbList.push({
-        label: t.quality || 'thumb',
-        size: `${w}×${h}`,
-        displayUrl: thumbDisplayUrl(videoId, ql),
-        url: t.url,
-        proxyUrl: isYtimg
-          ? `/download?url=${encodeURIComponent(t.url)}&filename=${encodeURIComponent(safeTitle + '_thumb_' + ql + '.jpg')}`
-          : t.url
-      });
-    });
-  }
-
-  if (thumbList.length > 0) {
-    const thumbSec = document.createElement('div');
-    thumbSec.className = 'dls-section';
-    thumbSec.innerHTML = `
-      <div class="dls-section-header">
-        ${THUMB_ICON}
-        <span class="dls-section-title">サムネイル</span>
-        <span class="dls-section-count">${thumbList.length}件</span>
-      </div>
-    `;
-    const grid = document.createElement('div');
-    grid.className = 'dls-thumb-grid';
-
-    thumbList.forEach(t => {
-      const card = document.createElement('div');
-      card.className = 'dls-thumb-card';
-      card.dataset.dlKind = 'thumb';
-      card.dataset.dlQuality = t.label;
-      card.innerHTML = `
-        <div class="dls-thumb-card-img">
-          <div class="thumb-sk"></div>
-          <img src="${escapeHtml(t.displayUrl)}" alt="${escapeHtml(t.label)}" loading="lazy"
-            onload="this.classList.add('loaded');this.previousElementSibling.style.display='none'"
-            onerror="this.previousElementSibling.style.display='none'" />
-        </div>
-        <div class="dls-thumb-card-body">
-          <span class="dls-thumb-card-label">${escapeHtml(t.label)}</span>
-          <span class="dls-thumb-card-sub">${escapeHtml(t.size)} · JPG</span>
-          <a class="dls-thumb-card-btn" href="${escapeHtml(t.proxyUrl)}" target="_blank" rel="noopener noreferrer">
-            ${DL_SVG} ダウンロード
-          </a>
-        </div>
-      `;
-      grid.appendChild(card);
-    });
-
-    thumbSec.appendChild(grid);
-    container.appendChild(thumbSec);
-  }
+  /* v2.69: サムネイルのダウンロード欄は廃止（owner要望
+     「サムネイルの取得はいらない」）。上のプレビュー画像は従来通り。 */
 
   /* ── ストーリーボード ── */
   const storyboards = meta.storyboards || streamData.storyboards || [];
@@ -403,7 +335,6 @@ function renderSections(videoId, streamData, meta, dlStatus) {
 
   // 回数を使い切っていたら、メディアのダウンロードリンクは押せない
   // ようにする（押すと別タブに生のJSONエラーが出るだけだった）。
-  // サムネイルは回数対象外なのでそのまま使える。
   if (dlExhausted) {
     container.querySelectorAll('.dls-item a[href^="/download?"]').forEach(a => {
       a.setAttribute('aria-disabled', 'true');
@@ -423,7 +354,7 @@ function renderSections(videoId, streamData, meta, dlStatus) {
     });
   }
 
-  // B9修正: サムネイル・ストーリーボード節は常に表示されるため
+  // B9修正: ストーリーボード節は常に表示されるため
   // container.children.length では0件を判定できない。ストリーム件数で判定する。
   if (canDownload && formatStreams.length + videoFormats.length + audioFormats.length === 0) {
     const noStreams = document.createElement('p');

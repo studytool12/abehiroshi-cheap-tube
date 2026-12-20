@@ -666,6 +666,35 @@ async def _dlstream_respond(out: dict, request: Request):
     return _limit_formats_for_role(out, tier, emergency=await is_emergency())
 
 
+async def _dlstream_finish(out: dict, video_id: str, request: Request):
+    """v2.69: バリエーションを足してからキャッシュし、応答する。
+    キャッシュは制限前（全画質）で持つため、レベル制限は
+    _dlstream_respond が毎回かける従来方式のまま。"""
+    out = await _enrich_dlstream_variations(out, video_id)
+    _cache_put_capped(_DLSTREAM_CACHE, video_id,
+                      (time.time(), copy.deepcopy(out)), _DLSTREAM_CACHE_MAX)
+    return await _dlstream_respond(out, request)
+
+
+async def _dlstream_variations_only(video_id: str) -> dict | None:
+    """v2.69: companionもサーバー側経路も全滅したときの最後の砦。
+    ダウンロード用バリエーションだけでも形式一覧として返す。"""
+    try:
+        variations = await _fetch_dl_variations(video_id)
+    except Exception:
+        return None
+    if not (variations.get("formatStreams")
+            or variations.get("adaptiveFormats")):
+        return None
+    return {
+        "formatStreams": variations.get("formatStreams") or [],
+        "adaptiveFormats": variations.get("adaptiveFormats") or [],
+        "_source": "dl-variations",
+        "title": "", "author": "", "viewCount": 0,
+        "publishedText": "", "videoThumbnails": [], "storyboards": [],
+    }
+
+
 @router.get("/api/dlstream/{video_id}")
 async def _dlstream(video_id: str, request: Request):
     """Download-page data backed by the companion: stream formats plus the
@@ -710,9 +739,10 @@ async def _dlstream(video_id: str, request: Request):
         # 返せるうちは返す。全部だめなときだけ従来の 502 を返す。
         out = await _dlstream_server_fallback(video_id)
         if out is None:
+            out = await _dlstream_variations_only(video_id)
+        if out is None:
             return JSONResponse({"error": comp_error or "companion request failed"}, status_code=502)
-        _cache_put_capped(_DLSTREAM_CACHE, video_id, (time.time(), copy.deepcopy(out)), _DLSTREAM_CACHE_MAX)
-        return await _dlstream_respond(out, request)
+        return await _dlstream_finish(out, video_id, request)
     ps = data.get("playabilityStatus") or {}
     if ps.get("status") not in ("OK", None):
         return JSONResponse({"error": f"not playable: {ps.get('reason') or ps.get('status')}"}, status_code=502)
@@ -722,9 +752,10 @@ async def _dlstream(video_id: str, request: Request):
         # v1.45: companion が応答しても形式が空ならサーバー側も試す
         out = await _dlstream_server_fallback(video_id)
         if out is None:
+            out = await _dlstream_variations_only(video_id)
+        if out is None:
             return JSONResponse({"error": "no streams"}, status_code=502)
-        _cache_put_capped(_DLSTREAM_CACHE, video_id, (time.time(), copy.deepcopy(out)), _DLSTREAM_CACHE_MAX)
-        return await _dlstream_respond(out, request)
+        return await _dlstream_finish(out, video_id, request)
     vd = data.get("videoDetails") or {}
     out["title"] = vd.get("title") or ""
     out["author"] = vd.get("author") or ""
@@ -747,8 +778,7 @@ async def _dlstream(video_id: str, request: Request):
         # blocked by the user's web filter).
         out["dlProxyBase"] = _COMP_EXT_URL
         out["dlToken"] = _COMP_EXT_SECRET
-    _cache_put_capped(_DLSTREAM_CACHE, video_id, (time.time(), copy.deepcopy(out)), _DLSTREAM_CACHE_MAX)
-    return await _dlstream_respond(out, request)
+    return await _dlstream_finish(out, video_id, request)
 
 
 # ── Transcript endpoints ──────────────────────────────────────────────────────
@@ -2663,6 +2693,214 @@ async def _fetch_via_piped(video_id: str, cache_key: str,
         _route_record_failure("piped")
         _SELF_LAST_REASON = f"piped_{type(e).__name__}"
         return None
+
+
+# ── ダウンロード用バリエーション（v2.69） ─────────────────────────────
+# owner要望「david cyrilのダウンロードに限らず、ダウンロード全般が
+# 動画と音声がセットになったダウンロード欄が表示されない。360pだけ
+# でなく、バリエーションを増やす。サムネイルの取得はいらない」。
+# 原因は取得元ごとに返る形式が偏ること：DavidCyrilは360p統合1本、
+# Prexzy等は映像のみ／音声のみ、dlstreamのサーバー側経路はadaptive
+# のみ、という具合で「音声+動画セット」欄が消えたり360pだけに
+# なったりしていた。対策としてダウンロード専用に、画質を指定して
+# 統合ファイルを作れるCobaltへ144p〜1080pとMP3（320/128kbps）を
+# 並行に問い合わせ、既存の形式一覧へマージする。再生チェーンには
+# 触らない（再生開始速度・経路順は不変）。Cobaltが全滅したときは
+# Prince（720p統合）とDavidCyril（360p統合）で最低限の統合欄を出す。
+# レベル制限は応答時の _limit_formats_for_role が従来通りかけるため、
+# キャッシュは制限前の全バリエーションで持つ（dlstreamと同じ方式）。
+_DL_VAR_CACHE: dict = {}
+_DL_VAR_TTL = 180
+_DL_VAR_CACHE_MAX = 200
+_DL_VAR_QUALITIES = (1080, 720, 480, 360, 240, 144)
+_DL_VAR_AUDIO_KBPS = (320, 128)
+
+
+def _cobalt_filename_height(filename: str, fallback: int = 0) -> int:
+    """Cobaltのファイル名「… (720p, h264).mp4」から実際の高さを取る。
+    1080p指定でも元動画が720pまでなら720pで返るため、指定値ではなく
+    実物をラベルにする（重複した画質行を出さないため）。"""
+    m = re.search(r"\((\d{3,4})p[,)]", str(filename or ""))
+    return int(m.group(1)) if m else fallback
+
+
+def _cobalt_variation_entry(url: str, filename: str, requested: int) -> dict:
+    height = _cobalt_filename_height(filename, requested)
+    label = f"{height}p" if height else f"{requested}p"
+    return {
+        "url": url, "itag": "", "type": "video/mp4",
+        "quality": label, "qualityLabel": label, "fps": 30,
+        "size": "", "bitrate": "0", "container": "mp4",
+        "encoding": "H.264", "dlSource": "Cobalt", "dlDirect": True,
+    }
+
+
+def _cobalt_audio_entry(url: str, kbps: int) -> dict:
+    return {
+        "url": url, "itag": "", "type": "audio/mpeg",
+        "quality": "", "qualityLabel": "", "fps": 0,
+        "size": "", "bitrate": str(kbps * 1000), "container": "mp3",
+        "encoding": "MP3", "dlSource": "Cobalt", "dlDirect": True,
+    }
+
+
+def _merge_dl_variations(out: dict, variations: dict | None) -> dict:
+    """形式一覧へダウンロード用バリエーションをマージする（純粋関数）。
+    統合形式は画質の重複を除いて高い順に、MP3は音声一覧の先頭へ。
+    既存の統合形式（googlevideo等）は、同じ画質のバリエーションが
+    無いときだけ残す。"""
+    if not isinstance(out, dict) or not variations:
+        return out
+    var_fs = [f for f in (variations.get("formatStreams") or [])
+              if isinstance(f, dict) and f.get("url")]
+    var_af = [f for f in (variations.get("adaptiveFormats") or [])
+              if isinstance(f, dict) and f.get("url")]
+    if var_fs:
+        seen_heights = {_fmt_height(f) for f in var_fs} - {0}
+        seen_urls = {f["url"] for f in var_fs}
+        kept = []
+        for f in out.get("formatStreams") or []:
+            if not isinstance(f, dict) or not f.get("url"):
+                continue
+            if f["url"] in seen_urls:
+                continue
+            h = _fmt_height(f)
+            if h and h in seen_heights:
+                continue
+            kept.append(f)
+        merged = var_fs + kept
+        merged.sort(key=lambda f: _fmt_height(f), reverse=True)
+        out["formatStreams"] = merged
+    if var_af:
+        existing = [f for f in (out.get("adaptiveFormats") or [])
+                    if isinstance(f, dict)]
+        have = {(f.get("container"), str(f.get("bitrate")))
+                for f in existing if f.get("container") == "mp3"}
+        add = [f for f in var_af
+               if (f.get("container"), str(f.get("bitrate"))) not in have]
+        out["adaptiveFormats"] = add + existing
+    return out
+
+
+async def _cobalt_one_variation(video_id: str, payload: dict,
+                                deadline: float) -> tuple[str, str] | None:
+    """Cobalt 1件分（画質1つ／音声1つ）。インスタンスを順に試し、
+    最初にURLが返ったものを (url, filename) で返す。"""
+    try:
+        cl = await get_client()
+    except Exception:
+        return None
+    for base in _COBALT_INSTANCES:
+        _timeout = _budget_timeout(deadline, 4.0)
+        if _timeout is None:
+            return None
+        try:
+            r = await cl.post(
+                f"{base}/",
+                json={"url": f"https://www.youtube.com/watch?v={video_id}",
+                      **payload},
+                headers={"User-Agent": _BROWSER_UA,
+                         "Accept": "application/json"},
+                timeout=httpx.Timeout(_timeout))
+            if r.status_code != 200:
+                continue
+            data = r.json()
+            if data.get("status") in ("tunnel", "redirect") and data.get("url"):
+                return data["url"], str(data.get("filename") or "")
+        except Exception:
+            continue
+    return None
+
+
+async def _fetch_dl_variations(video_id: str) -> dict:
+    """ダウンロード用バリエーション一式（制限前）。失敗しても空の
+    一覧を返し、呼び出し側の既存表示を壊さない。"""
+    now = time.time()
+    hit = _DL_VAR_CACHE.get(video_id)
+    if hit and now - hit[0] < _DL_VAR_TTL:
+        return copy.deepcopy(hit[1])
+    deadline = time.monotonic() + 9.0
+    jobs = [("video", q, {"videoQuality": str(q)})
+            for q in _DL_VAR_QUALITIES]
+    jobs += [("audio", kbps, {"downloadMode": "audio",
+                               "audioFormat": "mp3",
+                               "audioBitrate": str(kbps)})
+             for kbps in _DL_VAR_AUDIO_KBPS]
+    results = await asyncio.gather(
+        *[_cobalt_one_variation(video_id, payload, deadline)
+          for _kind, _val, payload in jobs],
+        return_exceptions=True)
+    format_streams: list[dict] = []
+    adaptive: list[dict] = []
+    seen_heights: set[int] = set()
+    for (kind, val, _payload), res in zip(jobs, results):
+        if not res or isinstance(res, BaseException):
+            continue
+        url, filename = res
+        if kind == "video":
+            entry = _cobalt_variation_entry(url, filename, val)
+            h = _fmt_height(entry)
+            if h and h in seen_heights:
+                continue
+            seen_heights.add(h)
+            format_streams.append(entry)
+        else:
+            adaptive.append(_cobalt_audio_entry(url, val))
+    if not format_streams:
+        # Cobalt全滅時の最低限：Prince 720p＋DavidCyril 360pの統合。
+        fb_deadline = time.monotonic() + 8.0
+        prince, david = await asyncio.gather(
+            _fetch_via_prince(video_id, f"{video_id}|prince", fb_deadline),
+            _fetch_via_davidcyril(video_id, f"{video_id}|davidcyril",
+                                  fb_deadline),
+            return_exceptions=True)
+        for src, res in (("Prince", prince), ("DavidCyril", david)):
+            if not res or isinstance(res, BaseException):
+                continue
+            for f in res.get("formatStreams") or []:
+                if not f.get("url"):
+                    continue
+                h = _fmt_height(f)
+                if h and h in seen_heights:
+                    continue
+                seen_heights.add(h)
+                entry = dict(f)
+                entry["dlSource"] = src
+                entry["dlDirect"] = True
+                format_streams.append(entry)
+    format_streams.sort(key=lambda f: _fmt_height(f), reverse=True)
+    out = {"formatStreams": format_streams, "adaptiveFormats": adaptive,
+           "_source": "dl-variations"}
+    if format_streams or adaptive:
+        _cache_put_capped(_DL_VAR_CACHE, video_id,
+                          (time.time(), copy.deepcopy(out)),
+                          _DL_VAR_CACHE_MAX)
+    return out
+
+
+async def _enrich_dlstream_variations(out: dict, video_id: str) -> dict:
+    """dlstreamの結果へバリエーションを足す。失敗時は元のまま返す。"""
+    try:
+        variations = await _fetch_dl_variations(video_id)
+        return _merge_dl_variations(out, variations)
+    except Exception:
+        return out
+
+
+@router.get("/api/dl-variations/{video_id}")
+async def api_dl_variations(video_id: str, request: Request):
+    """視聴画面のダウンロードモーダル用。再生データが映像のみ／
+    360pのみでも、音声+動画セットの画質バリエーションを出す。"""
+    if not _YDL_ID_RE.match(video_id or ""):
+        return JSONResponse({"error": "invalid video id"}, status_code=400)
+    from routers.vip import _tier_of
+
+    tier = await _tier_of(request)
+    await _free_stream_delay(tier)
+    variations = await _fetch_dl_variations(video_id)
+    return JSONResponse(
+        _limit_formats_for_role(variations, tier,
+                                emergency=await is_emergency()))
 
 
 # v2.61: Acethinker / Freemake の個別選択用エンドポイント（owner要望）。

@@ -513,6 +513,7 @@ function getStreamCodecLabel(fmt) {
   if (enc === 'vp9') return 'VP9';
   if (enc === 'h264' || enc === 'avc1') return 'H.264';
   if (enc === 'aac' || enc === 'mp4a') return 'AAC';
+  if (enc === 'mp3') return 'MP3';
   if (enc === 'opus') return 'Opus';
   if (fmt.type) {
     const t = fmt.type.toLowerCase();
@@ -689,12 +690,28 @@ function initDownloadBtn(videoId, meta) {
   if (btn.dataset.dlInit) return;
   btn.dataset.dlInit = '1';
 
-  function buildModalContent(dlStatus) {
+  function buildModalContent(dlStatus, variations) {
     body.innerHTML = '';
     const latestMeta = currentVideoMeta || meta;
     const latestVideoId = (new URLSearchParams(location.search)).get('v') || videoId;
     const safeTitle = (latestMeta.title || latestVideoId).replace(/[/\\?%*:|"<>]/g, '_').substring(0, 80);
-    const sd = currentStreamData || {};
+    const sd = { ...(currentStreamData || {}) };
+    // v2.69: 再生データが映像のみ／360pのみでも、音声+動画セットの
+    // 画質バリエーション（144p〜1080p）とMP3をマージして出す。
+    if (variations) {
+      const varFs = (variations.formatStreams || []).filter(f => f && f.url);
+      if (varFs.length > 0) {
+        const heights = new Set(varFs.map(f => parseInt(f.qualityLabel) || 0));
+        const kept = (sd.formatStreams || []).filter(f => f && f.url && !heights.has(parseInt(f.qualityLabel) || 0));
+        sd.formatStreams = [...varFs, ...kept]
+          .sort((a, b) => (parseInt(b.qualityLabel) || 0) - (parseInt(a.qualityLabel) || 0));
+      }
+      const varMp3 = (variations.adaptiveFormats || []).filter(f => f && f.url && f.container === 'mp3');
+      if (varMp3.length > 0) {
+        const have = new Set((sd.adaptiveFormats || []).filter(f => f.container === 'mp3').map(f => String(f.bitrate)));
+        sd.adaptiveFormats = [...varMp3.filter(f => !have.has(String(f.bitrate))), ...(sd.adaptiveFormats || [])];
+      }
+    }
 
     // v1.18 VIP 区別化：Free はダウンロード禁止。ボタンは表示するが、
     // 押したときはアップグレード案内を出す（形式一覧は出さない）。
@@ -781,18 +798,23 @@ function initDownloadBtn(videoId, meta) {
     const AUDIO_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>`;
     const THUMB_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>`;
 
-    if (formatStreams.length > 0) {
-      const sec = makeSection('通常ストリーム（映像＋音声）', COMBINED_ICON);
-      const preferred = ['1080p60','1080p','720p60','720p','480p','360p','240p','144p'];
-      const sorted = [...formatStreams].sort((a, b) => {
-        const ai = preferred.indexOf(a.qualityLabel); const bi = preferred.indexOf(b.qualityLabel);
-        return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
-      });
+    {
+      // v2.69: 統合欄は常に出す（無いときは理由を書く）。
+      const sec = makeSection('音声+動画セット（そのまま再生できる）', COMBINED_ICON);
+      const sorted = [...formatStreams].filter(f => f && f.url)
+        .sort((a, b) => (parseInt(b.qualityLabel) || 0) - (parseInt(a.qualityLabel) || 0));
+      if (sorted.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'dl-item';
+        empty.innerHTML = '<div class="dl-item-info"><span class="dl-item-sub">音声+動画セットは取得できませんでした。下の映像のみ・音声のみをご利用ください。</span></div>';
+        sec.appendChild(empty);
+      }
       sorted.forEach(fmt => {
         const quality = fmt.qualityLabel || fmt.quality || '?';
         const codec = getStreamCodecLabel(fmt);
         const ext = getStreamExt(fmt);
-        const sub = codec ? `${codec} · ${ext.toUpperCase()}` : ext.toUpperCase();
+        const src = fmt.dlSource ? ` · ${fmt.dlSource}` : '';
+        const sub = (codec ? `${codec} · ${ext.toUpperCase()}` : ext.toUpperCase()) + src;
         sec.appendChild(makeDlRow(quality, sub, fmt.url));
       });
       body.appendChild(sec);
@@ -827,35 +849,14 @@ function initDownloadBtn(videoId, meta) {
         const kbps = fmt.bitrate ? `${Math.round(parseInt(fmt.bitrate) / 1000)}kbps` : '?';
         const codec = getStreamCodecLabel(fmt);
         const ext = getStreamExt(fmt);
-        const sub = codec ? `${codec} · ${ext.toUpperCase()}` : ext.toUpperCase();
+        const src = fmt.dlSource ? ` · ${fmt.dlSource}` : '';
+        const sub = (codec ? `${codec} · ${ext.toUpperCase()}` : ext.toUpperCase()) + src;
         sec.appendChild(makeDlRow(kbps, sub, fmt.url));
       });
       body.appendChild(sec);
     }
 
-    const thumbSec = makeSection('サムネイル', THUMB_ICON);
-    const thumbDefs = [
-      { label: 'maxres (1280×720)', key: 'maxresdefault', url: `https://i.ytimg.com/vi/${latestVideoId}/maxresdefault.jpg` },
-      { label: 'hq (480×360)', key: 'hqdefault', url: `https://i.ytimg.com/vi/${latestVideoId}/hqdefault.jpg` },
-      { label: 'mq (320×180)', key: 'mqdefault', url: `https://i.ytimg.com/vi/${latestVideoId}/mqdefault.jpg` },
-      { label: 'sd (640×480)', key: 'sddefault', url: `https://i.ytimg.com/vi/${latestVideoId}/sddefault.jpg` },
-    ];
-    if (latestMeta.videoThumbnails && latestMeta.videoThumbnails.length > 0) {
-      const apiThumbs = [...latestMeta.videoThumbnails].sort((a, b) => (b.width || 0) - (a.width || 0));
-      const seen = new Set();
-      apiThumbs.forEach(t => {
-        if (!t.url || seen.has(t.url)) return;
-        seen.add(t.url);
-        const w = t.width || '?'; const h = t.height || '?';
-        const label = `${t.quality || ''} ${w}×${h}`.trim();
-        thumbSec.appendChild(makeDlRow(label, 'JPG', buildDownloadUrl(t.url, `${safeTitle}_thumb_${w}x${h}.jpg`)));
-      });
-    } else {
-      thumbDefs.forEach(td => {
-        thumbSec.appendChild(makeDlRow(td.label, 'JPG', buildDownloadUrl(td.url, `${safeTitle}_thumb_${td.key}.jpg`)));
-      });
-    }
-    body.appendChild(thumbSec);
+    // v2.69: サムネイルのダウンロード欄は廃止（owner要望）。
 
     if (body.children.length === 0) {
       body.innerHTML = '<div class="dl-empty">ダウンロード可能なストリームがありません。</div>';
@@ -863,14 +864,26 @@ function initDownloadBtn(videoId, meta) {
   }
 
   btn.addEventListener('click', async () => {
-    let dlStatus = null;
-    try {
-      const res = await fetch('/api/dl/status', { signal: AbortSignal.timeout(5000) });
-      if (res.ok) dlStatus = await res.json();
-    } catch (_e) {
-      dlStatus = null; // 取れなければ従来どおり形式一覧を出す
-    }
-    buildModalContent(dlStatus);
+    const latestVid0 = (new URLSearchParams(location.search)).get('v') || videoId;
+    const [dlStatus, variations] = await Promise.all([
+      (async () => {
+        try {
+          const res = await fetch('/api/dl/status', { signal: AbortSignal.timeout(5000) });
+          return res.ok ? await res.json() : null;
+        } catch (_e) {
+          return null; // 取れなければ従来どおり形式一覧を出す
+        }
+      })(),
+      (async () => {
+        try {
+          const res = await fetch(`/api/dl-variations/${encodeURIComponent(latestVid0)}`, { signal: AbortSignal.timeout(12000) });
+          return res.ok ? await res.json() : null;
+        } catch (_e) {
+          return null; // バリエーションが無くても再生データ分は出す
+        }
+      })(),
+    ]);
+    buildModalContent(dlStatus, variations);
     const latestVid = (new URLSearchParams(location.search)).get('v') || videoId;
     const existingPageLink = document.getElementById('dlModalPageLink');
     if (existingPageLink) existingPageLink.href = `/dl?v=${latestVid}`;
