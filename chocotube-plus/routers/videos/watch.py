@@ -2453,6 +2453,41 @@ _COBALT_INSTANCES = [
 ]
 
 
+async def _cobalt_tunnel_alive(cl, url: str,
+                               deadline: float | None) -> bool:
+    """tunnel URLの中身を先頭だけ確認する。
+
+    2026-12-20実測: xenonのtunnelはURLが返っても200・0バイトで
+    中身が空の動画が4/5あり、URL採用時点で勝者にしていたため
+    ダウンロードが全滅していた。先頭1KBをRange取得し、空・
+    HTML/JSONなら不採用にして次インスタンスへ回す。"""
+    _timeout = _budget_timeout(deadline, 4.0)
+    if _timeout is None:
+        return False
+    try:
+        async with cl.stream(
+                "GET", url,
+                headers={"User-Agent": _BROWSER_UA,
+                         "Range": "bytes=0-1023"},
+                timeout=httpx.Timeout(_timeout),
+                follow_redirects=True) as resp:
+            if resp.status_code not in (200, 206):
+                return False
+            ctype = (resp.headers.get("content-type") or "") \
+                .split(";")[0].strip().lower()
+            if ctype in ("text/html", "application/json", "text/plain"):
+                return False
+            if (resp.headers.get("content-length") or "").strip() == "0":
+                return False
+            async for chunk in resp.aiter_bytes(1024):
+                return bool(chunk)
+            return False
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        return False
+
+
 async def _fetch_via_cobalt(video_id: str, cache_key: str,
                             deadline: float | None = None) -> dict | None:
     # v2.65 高速化＋安定化: 3台直列をやめ、ヘッジ付き並行にした。
@@ -2490,6 +2525,9 @@ async def _fetch_via_cobalt(video_id: str, cache_key: str,
                 return None
             data = r.json()
             if data.get("status") in ("tunnel", "redirect") and data.get("url"):
+                if not await _cobalt_tunnel_alive(cl, data["url"], deadline):
+                    _SELF_LAST_REASON = "cobalt_tunnel_empty"
+                    return None
                 return _single_muxed(data["url"], "720p", "cobalt",
                                      data.get("filename") or "")
             _SELF_LAST_REASON = "cobalt_no_stream_url"
@@ -3016,7 +3054,9 @@ async def _cobalt_one_variation(video_id: str, payload: dict,
                 continue
             data = r.json()
             if data.get("status") in ("tunnel", "redirect") and data.get("url"):
-                return data["url"], str(data.get("filename") or "")
+                if await _cobalt_tunnel_alive(cl, data["url"], deadline):
+                    return data["url"], str(data.get("filename") or "")
+                continue
         except Exception:
             continue
     return None

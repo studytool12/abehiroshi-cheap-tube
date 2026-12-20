@@ -548,8 +548,9 @@ async def _dl_worker_fallback(request: Request, role: str | None,
         resp_headers = {
             "Content-Disposition": _content_disposition(filename),
             "Cache-Control": "private, no-store",
-            "Accept-Ranges": "bytes",
         }
+        if upstream.status_code == 206:
+            resp_headers["Accept-Ranges"] = "bytes"
         for name in ("content-length", "content-range"):
             value = upstream.headers.get(name)
             if value:
@@ -683,8 +684,9 @@ async def _relay_download(request: Request, role: str | None,
     resp_headers = {
         "Content-Disposition": _content_disposition(filename),
         "Cache-Control": "private, no-store",
-        "Accept-Ranges": "bytes",
     }
+    if upstream.status_code == 206:
+        resp_headers["Accept-Ranges"] = "bytes"
     for name in ("content-length", "content-range"):
         value = upstream.headers.get(name)
         if value:
