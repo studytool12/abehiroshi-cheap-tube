@@ -1,12 +1,13 @@
 import asyncio
 import hashlib
+import html
 import os
 import time
 from urllib.parse import parse_qs, quote, urlparse
 
 import httpx
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 
 import core
 from routers.users import (
@@ -39,6 +40,38 @@ _DL_EMERGENCY_MESSAGE = (
     "緊急帯域保護モード中のため、今はダウンロードできません。"
     "しばらく経ってからもう一度お試しください。"
 )
+
+
+def _dl_error_page(message: str, status_code: int) -> HTMLResponse:
+    """/download のエラー表示。
+
+    /download はブラウザ遷移で開くため、JSONで返すと日本語が
+    文字化けしたり download.json として保存されたりする
+    （2026-12-20 owner報告：DavidCyril取得元のダウンロードが
+    文字化けページ／download.json になる）。charset付きHTMLで
+    理由が読める形にする。"""
+    body = f"""<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ダウンロードできません</title>
+<style>
+body{{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;
+margin:0;padding:48px 20px;background:#f2f2f7;color:#1c1c1e}}
+.card{{max-width:480px;margin:0 auto;background:#fff;border-radius:20px;
+padding:28px 24px;box-shadow:0 8px 32px rgba(0,0,0,.08)}}
+h1{{font-size:20px;margin:0 0 12px}}
+p{{font-size:15px;line-height:1.7;margin:0 0 20px;color:#3a3a3c}}
+a{{display:inline-block;background:#007aff;color:#fff;text-decoration:none;
+border-radius:12px;padding:12px 20px;font-size:15px;font-weight:600}}
+@media(prefers-color-scheme:dark){{body{{background:#000;color:#fff}}
+.card{{background:#1c1c1e}}p{{color:#d1d1d6}}}}
+</style></head><body><div class="card">
+<h1>ダウンロードできません</h1>
+<p>{html.escape(message)}</p>
+<a href="javascript:history.back()">戻る</a>
+</div></body></html>"""
+    return HTMLResponse(body, status_code=status_code,
+                        headers={"Cache-Control": "private, no-store"})
 
 
 # v1.79 安定化：Worker 呼び出しの一時的なネットワーク失敗で全体を
@@ -366,7 +399,7 @@ def _dl_dedupe_identity(url: str, filename: str) -> str:
 
 
 async def _consume_download(request: Request, role: str | None, url: str, filename: str,
-                            want_receipt: bool = False) -> tuple[JSONResponse | None, str | None]:
+                            want_receipt: bool = False) -> tuple[HTMLResponse | None, str | None]:
     """VIP のダウンロード回数を1回消費する。owner は数えない。
     戻り値：(エラー応答 or None, 領収書 or None)。
     v2.15: want_receipt のときだけ領収書を受け取り、Workerプロキシへ
@@ -389,15 +422,11 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
                 return None, None
             ok, data = await _worker_dl_consume(token, url if want_receipt else "")
             if not ok:
-                return JSONResponse(
-                    {"error": "download_unavailable", "message": "認証サーバーに接続できませんでした。しばらく経ってからもう一度お試しください。"},
-                    status_code=502,
-                ), None
+                return _dl_error_page(
+                    "認証サーバーに接続できませんでした。しばらく経ってからもう一度お試しください。",
+                    502), None
             if not data.get("allowed"):
-                return JSONResponse(
-                    {"error": "download_limit", "message": _DL_LIMIT_MESSAGE},
-                    status_code=403,
-                ), None
+                return _dl_error_page(_DL_LIMIT_MESSAGE, 403), None
             if len(_dl_recent_consumes) >= _DL_DEDUPE_MAX:
                 for stale in [k for k, t in _dl_recent_consumes.items() if now - t >= _DL_DEDUPE_TTL]:
                     del _dl_recent_consumes[stale]
@@ -439,6 +468,36 @@ _DL_RELAY_UA = (
 )
 
 
+async def _dl_worker_fallback(request: Request, role: str | None,
+                              url: str, filename: str):
+    """同一ドメイン中継が上流に拒否されたときの逃がし先。
+
+    DavidCyril等のgooglevideo URLは、本番Renderの出口IPから開くと
+    上流に拒否され502になっていた（2026-12-20実測：本番ログで
+    redirector.googlevideo.com への中継が連続502、VMやWorkerからは
+    同じURLが200/206で開ける）。再生はブラウザ直接なので問題なく、
+    ダウンロード中継だけ死んでいた。googlevideoのときは従来の
+    Workerプロキシ（/api/dl/proxy、実測で取得成功）へ領収書付きで
+    誘導する。上流がWorkerでも失敗したら回数は返金される。
+    googlevideo以外は逃がし先が無いため理由の分かるエラー頁を返す。
+    """
+    host = (urlparse(url).hostname or "").lower()
+    if host == "googlevideo.com" or host.endswith(".googlevideo.com"):
+        consume_error, receipt = await _consume_download(
+            request, role, url, filename, want_receipt=True)
+        if consume_error is not None:
+            return consume_error
+        target = (f"{WORKER_BASE_URL}/api/dl/proxy"
+                  f"?u={quote(url, safe='')}&f={quote(filename, safe='')}")
+        if receipt:
+            target += f"&r={quote(receipt, safe='')}"
+        return RedirectResponse(url=target, status_code=302)
+    return _dl_error_page(
+        "ダウンロード元に接続できませんでした。ストリームの有効期限が"
+        "切れている可能性があるため、ダウンロードページから解析し直して"
+        "ください。取得元を変えると取れる場合もあります。", 502)
+
+
 async def _relay_download(request: Request, role: str | None,
                           url: str, filename: str):
     """上流を開き、成功したら回数を消費して同一ドメインから流す。"""
@@ -453,31 +512,23 @@ async def _relay_download(request: Request, role: str | None,
         upstream = await client.send(upstream_req, stream=True)
     except Exception:
         await client.aclose()
-        return JSONResponse(
-            {"error": "upstream_failed",
-             "message": "ダウンロード元に接続できませんでした。"
-                        "ダウンロードページから解析し直してください。"},
-            status_code=502)
+        return await _dl_worker_fallback(request, role, url, filename)
     # リダイレクト先が許可ホスト外なら中継しない（オープンプロキシ防止）。
     if not _host_allowed(str(upstream.url)):
         await upstream.aclose()
         await client.aclose()
-        return JSONResponse(
-            {"error": "host_not_allowed",
-             "message": "このURLはダウンロードできません。"
-                        "ダウンロードページから解析し直してください。"},
-            status_code=400)
-    if upstream.status_code not in (200, 206):
-        status = upstream.status_code
+        return _dl_error_page(
+            "このURLはダウンロードできません。"
+            "ダウンロードページから解析し直してください。", 400)
+    media_type = (upstream.headers.get("content-type")
+                  or "application/octet-stream").split(";")[0].strip().lower()
+    if upstream.status_code not in (200, 206) or media_type in (
+            "text/html", "application/json", "text/plain"):
+        # 上流のエラーページ／JSONを動画ファイルとして保存させない。
+        # googlevideoはWorkerプロキシへ逃がし、それ以外はエラー頁。
         await upstream.aclose()
         await client.aclose()
-        return JSONResponse(
-            {"error": "upstream_error",
-             "message": f"ダウンロード元がエラー（HTTP {status}）を"
-                        "返しました。ストリームの有効期限が切れている"
-                        "可能性があるため、ダウンロードページから"
-                        "解析し直してください。"},
-            status_code=502)
+        return await _dl_worker_fallback(request, role, url, filename)
     consume_error, _receipt = await _consume_download(request, role, url, filename)
     if consume_error is not None:
         await upstream.aclose()
@@ -502,7 +553,6 @@ async def _relay_download(request: Request, role: str | None,
         value = upstream.headers.get(name)
         if value:
             resp_headers[name] = value
-    media_type = upstream.headers.get("content-type") or "application/octet-stream"
     return StreamingResponse(_body(), status_code=upstream.status_code,
                              headers=resp_headers, media_type=media_type)
 
@@ -513,15 +563,11 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
     # 通すため、そのままだとリンクチェッカーやダウンロード
     # マネージャの事前確認だけで1回消費してしまう。
     if request.method == "HEAD":
-        return JSONResponse(
-            {"error": "method_not_allowed", "message": "HEADではダウンロードできません。"},
-            status_code=405,
-        )
+        return _dl_error_page("HEADではダウンロードできません。", 405)
     if not _host_allowed(url):
-        return JSONResponse(
-            {"error": "host_not_allowed", "message": "このURLはダウンロードできません。ダウンロードページから解析し直してください。"},
-            status_code=400,
-        )
+        return _dl_error_page(
+            "このURLはダウンロードできません。ダウンロードページから解析し直してください。",
+            400)
     filename = (filename or "").strip()[:200] or "download"
     # v1.18 VIP 区別化：メディアのダウンロードは VIP 以上だけ。
     # サムネイル（ytimg）は画像のため対象外。
@@ -536,14 +582,8 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
             # v1.29: 緊急帯域保護モードのときは free のダウンロードは止まる
             # （普段から free は VIP 専用のため止まっているが、理由を分けて伝える）。
             if await core.is_emergency():
-                return JSONResponse(
-                    {"error": "download_emergency", "message": _DL_EMERGENCY_MESSAGE},
-                    status_code=403,
-                )
-            return JSONResponse(
-                {"error": "download_requires_vip", "message": _DL_UPGRADE_MESSAGE},
-                status_code=403,
-            )
+                return _dl_error_page(_DL_EMERGENCY_MESSAGE, 403)
+            return _dl_error_page(_DL_UPGRADE_MESSAGE, 403)
     if via != "pc":
         # v2.70: 遷移先ブロック対策として同一ドメインから中継する。
         # サムネイル（ytimg）だけは画像でIP紐付けも無いため従来通り302。
@@ -560,10 +600,9 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
     from routers.videos.watch import _COMP_EXT_SECRET
 
     if not await _dl_public_alive():
-        return JSONResponse(
-            {"error": "pc_relay_offline", "message": "PC中継に接続できないため、PC経由ダウンロードは使えません。帯域保護のためサーバーでは中継しません。自宅PCを起動して中継（ngrok / Tailscale）を有効にしてから、もう一度お試しください。"},
-            status_code=502,
-        )
+        return _dl_error_page(
+            "PC中継に接続できないため、PC経由ダウンロードは使えません。自宅PCを起動して中継（ngrok / Tailscale）を有効にしてから、もう一度お試しください。",
+            502)
     consume_error, _receipt = await _consume_download(request, role, url, filename)
     if consume_error is not None:
         return consume_error

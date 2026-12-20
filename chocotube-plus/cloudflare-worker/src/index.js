@@ -664,6 +664,29 @@ async function _dlReceiptSettle(env, receipt, target, success) {
   return true;
 }
 
+
+// /api/dl/proxy はブラウザ遷移で開くため、エラーはJSONでなく
+// charset付きHTMLで返す（JSONだと文字化け／download.json保存になる）。
+function dlErrorPage(message, status) {
+  const esc = String(message).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+  const body = `<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">`
+    + `<meta name="viewport" content="width=device-width, initial-scale=1">`
+    + `<title>ダウンロードできません</title><style>`
+    + `body{font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans",sans-serif;margin:0;padding:48px 20px;background:#f2f2f7;color:#1c1c1e}`
+    + `.card{max-width:480px;margin:0 auto;background:#fff;border-radius:20px;padding:28px 24px;box-shadow:0 8px 32px rgba(0,0,0,.08)}`
+    + `h1{font-size:20px;margin:0 0 12px}p{font-size:15px;line-height:1.7;margin:0 0 20px;color:#3a3a3c}`
+    + `a{display:inline-block;background:#007aff;color:#fff;text-decoration:none;border-radius:12px;padding:12px 20px;font-size:15px;font-weight:600}`
+    + `@media(prefers-color-scheme:dark){body{background:#000;color:#fff}.card{background:#1c1c1e}p{color:#d1d1d6}}`
+    + `</style></head><body><div class="card"><h1>ダウンロードできません</h1>`
+    + `<p>${esc}</p><a href="javascript:history.back()">戻る</a></div></body></html>`;
+  return new Response(body, {
+    status,
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-store" },
+  });
+}
+
 async function handleDlProxy(request, env, url) {
   const target = url.searchParams.get("u") || "";
   const receipt = url.searchParams.get("r") || "";
@@ -672,11 +695,11 @@ async function handleDlProxy(request, env, url) {
   try {
     parsed = new URL(target);
   } catch (_e) {
-    return jsonResponse({ ok: false, error: "invalid_url" }, 400);
+    return dlErrorPage("このURLはダウンロードできません。ダウンロードページから解析し直してください。", 400);
   }
   const host = parsed.hostname.toLowerCase();
   if (parsed.protocol !== "https:" || !(host === "googlevideo.com" || host.endsWith(".googlevideo.com"))) {
-    return jsonResponse({ ok: false, error: "host_not_allowed" }, 400);
+    return dlErrorPage("このURLはダウンロードできません。ダウンロードページから解析し直してください。", 400);
   }
   const headers = {};
   const range = request.headers.get("Range");
@@ -686,7 +709,7 @@ async function handleDlProxy(request, env, url) {
     upstream = await fetch(parsed.toString(), { headers, redirect: "follow" });
   } catch (_e) {
     const refunded = await _dlReceiptSettle(env, receipt, target, false);
-    return jsonResponse({ ok: false, error: "upstream_failed", refunded, message: "ダウンロード元に接続できませんでした。ダウンロードページから解析し直してください。" + (refunded ? "（ダウンロード回数は返金しました）" : "") }, 502);
+    return dlErrorPage("ダウンロード元に接続できませんでした。ダウンロードページから解析し直してください。" + (refunded ? "（ダウンロード回数は返金しました）" : ""), 502);
   }
   if (!upstream.ok) {
     // 上流エラー（URL期限切れの403等）の本文を attachment で返すと、
@@ -694,12 +717,16 @@ async function handleDlProxy(request, env, url) {
     // 分かるJSONエラーにして、本文は読まずに捨てる。
     try { if (upstream.body) await upstream.body.cancel(); } catch (_e) {}
     const refunded = await _dlReceiptSettle(env, receipt, target, false);
-    return jsonResponse({
-      ok: false,
-      error: "upstream_error",
-      refunded,
-      message: `ダウンロード元がエラー（HTTP ${upstream.status}）を返しました。ストリームの有効期限が切れている可能性があるため、ダウンロードページから解析し直してください。` + (refunded ? "（ダウンロード回数は返金しました）" : ""),
-    }, 502);
+    return dlErrorPage(`ダウンロード元がエラー（HTTP ${upstream.status}）を返しました。ストリームの有効期限が切れている可能性があるため、ダウンロードページから解析し直してください。` + (refunded ? "（ダウンロード回数は返金しました）" : ""), 502);
+  }
+  const upstreamType = (upstream.headers.get("content-type") || "")
+    .split(";")[0].trim().toLowerCase();
+  if (upstreamType === "text/html" || upstreamType === "application/json"
+      || upstreamType === "text/plain") {
+    // エラーページ／JSONを動画ファイルとして保存させない。
+    try { if (upstream.body) await upstream.body.cancel(); } catch (_e) {}
+    const refunded = await _dlReceiptSettle(env, receipt, target, false);
+    return dlErrorPage("ダウンロード元が動画ではなくエラーページを返しました。ダウンロードページから解析し直してください。" + (refunded ? "（ダウンロード回数は返金しました）" : ""), 502);
   }
   const respHeaders = new Headers();
   respHeaders.set(

@@ -110,8 +110,11 @@ async def relay_checks():
         resp = await dl._relay_download(
             req, "vip", "https://rr1---sn.googlevideo.com/videoplayback?x=invalid",
             "t.mp4")
-        check("上流エラーは502で回数未消費",
-              resp.status_code == 502 and consumed == [])
+        # 2026-12-20修正：googlevideo中継が上流に拒否されたら
+        # Workerプロキシへ領収書付きで逃がす（失敗時は返金）。
+        check("上流エラーはWorkerプロキシへ302",
+              resp.status_code == 302
+              and "/api/dl/proxy" in resp.headers.get("location", ""))
     finally:
         dl._consume_download = orig
 
