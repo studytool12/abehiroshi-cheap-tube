@@ -344,6 +344,9 @@ _ALLOWED_EXACT_HOSTS = {
     "rue-cobalt.xenon.zone": ("/tunnel",),
     "api.cobalt.liubquanti.click": ("/tunnel",),
     "cobaltapi.cjs.nz": ("/tunnel",),
+    # TypeType（2026-12-20追加）: ダウンローダージョブの成果物だけ中継可。
+    "typetype.1356.horse": ("/api/downloader/jobs/",),
+    "wt-piped.strangled.net": ("/api/downloader/jobs/",),
     "api.princetechn.com": ("/dl/",),
 }
 # v2.70: Piped取得元のプロキシURL（/videoplayback）も中継対象にする。

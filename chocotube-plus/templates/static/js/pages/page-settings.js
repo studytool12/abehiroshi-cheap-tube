@@ -912,11 +912,102 @@ function initVip() {
   refreshStatus();
 }
 
+
+/* ownerパネル整理（2026-12-20 owner要望「ごちゃついてるから整理」）:
+ * 全部開いた長い一覧を、ダッシュボード＋グループ別アコーディオンに
+ * 作り替える。項目・機能・IDは一切変えず、到達可能性を保つ。
+ * 長い説明は2行で畳んでタップで開く。設定検索中は全グループを開く。 */
+function organizeOwnerPanel(extraRows) {
+  if (extraRows.dataset.organized) return;
+  extraRows.dataset.organized = '1';
+  const sections = [...extraRows.querySelectorAll(':scope > section.settings-section')];
+  if (!sections.length) return;
+
+  const dash = document.createElement('div');
+  dash.className = 'owner-dash';
+  const dashTitle = document.createElement('div');
+  dashTitle.className = 'owner-dash-title';
+  dashTitle.textContent = '管理ダッシュボード';
+  const dashNote = document.createElement('div');
+  dashNote.className = 'owner-dash-note';
+  dashNote.textContent = '項目はグループごとに畳んであります。よく使うものから開いてください。探すときは上の設定検索も使えます。';
+  const nav = document.createElement('div');
+  nav.className = 'owner-dash-nav';
+  dash.appendChild(dashTitle);
+  dash.appendChild(dashNote);
+  dash.appendChild(nav);
+  extraRows.insertBefore(dash, sections[0]);
+
+  const groups = [];
+  sections.forEach((section, i) => {
+    const titleEl = section.querySelector(':scope > .settings-section-title');
+    const title = titleEl ? titleEl.textContent.trim() : ('グループ' + (i + 1));
+    const rowCount = section.querySelectorAll(':scope > .settings-row').length;
+    const details = document.createElement('details');
+    details.className = 'owner-group';
+    details.id = 'ownerGroup' + i;
+    // サイトの状態だけ最初から開き、他は畳んで全体を見渡せるようにする
+    if (title.indexOf('サイトの状態') === 0) details.open = true;
+    const summary = document.createElement('summary');
+    summary.className = 'owner-group-summary';
+    const name = document.createElement('span');
+    name.className = 'owner-group-name';
+    name.textContent = title;
+    const count = document.createElement('span');
+    count.className = 'owner-group-count';
+    count.textContent = rowCount + '項目';
+    const chevron = document.createElement('span');
+    chevron.className = 'owner-group-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    summary.appendChild(name);
+    summary.appendChild(count);
+    summary.appendChild(chevron);
+    details.appendChild(summary);
+    extraRows.insertBefore(details, section);
+    details.appendChild(section);
+    groups.push(details);
+
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'owner-dash-chip';
+    chip.textContent = title;
+    chip.addEventListener('click', () => {
+      details.open = true;
+      details.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    nav.appendChild(chip);
+  });
+
+  const healthChip = document.createElement('a');
+  healthChip.className = 'owner-dash-chip owner-dash-chip--link';
+  healthChip.href = '/health';
+  healthChip.textContent = 'healthを開く';
+  nav.appendChild(healthChip);
+
+  // 長い説明は畳んでおき、タップで全文を開く（情報は削らない）
+  extraRows.querySelectorAll('.settings-row-info .settings-row-desc').forEach((desc) => {
+    if ((desc.textContent || '').length > 150) {
+      desc.classList.add('owner-desc-clamp');
+      desc.title = 'タップで全文を表示';
+      desc.addEventListener('click', () => desc.classList.toggle('owner-desc-open'));
+    }
+  });
+
+  // 設定検索中は畳んだ中身も見えるよう全グループを開く
+  const searchInput = document.getElementById('settingsSearchInput');
+  if (searchInput) {
+    searchInput.addEventListener('input', () => {
+      if (searchInput.value.trim()) groups.forEach((g) => { g.open = true; });
+    });
+  }
+}
+
 /* owner 専用パネル（管理タブの owner だけに見える部分）。
  * ユーザー管理・サイトの状態・帯域と表示の設定・セキュリティ・要望。 */
 function initOwnerPanel() {
   const extraRows = document.getElementById('ownerExtraRows');
   if (!extraRows) return;
+  organizeOwnerPanel(extraRows);
   const totalLabel = document.getElementById('ownerTotalAccessLabel');
   const bwRow = document.getElementById('ownerBandwidthRow');
   const bwMessage = document.getElementById('ownerBandwidthMessage');

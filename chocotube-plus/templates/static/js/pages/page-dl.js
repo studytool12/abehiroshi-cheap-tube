@@ -169,7 +169,7 @@ function renderSections(videoId, streamData, meta, dlStatus) {
       'cobalt': 'Cobalt', 'instance': 'インスタンス',
       'freemake': 'Freemake', 'prince': 'Prince',
       'acethinker': 'Acethinker', 'davidcyril': 'DavidCyril',
-      'prexzy': 'Prexzy', 'piped': 'Piped',
+      'prexzy': 'Prexzy', 'piped': 'Piped', 'typetype': 'TypeType',
     };
     const banner = document.createElement('div');
     banner.className = 'dl-limit-banner';

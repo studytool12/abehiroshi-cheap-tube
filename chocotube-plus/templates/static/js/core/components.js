@@ -739,6 +739,11 @@ async function fetchPipedStream(videoId, extraSignal) {
   return fetchNamedStream('piped', videoId, extraSignal);
 }
 
+// TypeType（2026-12-20追加）: ジョブ生成方式で720pセットを返す。
+async function fetchTypetypeStream(videoId, extraSignal) {
+  return fetchNamedStream('typetype', videoId, extraSignal);
+}
+
 async function fetchSiaStream(videoId, extraSignal) {
   const url = `/api/siastream/${encodeURIComponent(videoId)}`;
   let lastErr;

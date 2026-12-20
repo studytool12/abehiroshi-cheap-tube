@@ -710,6 +710,7 @@ _DL_SOURCE_LABELS = {
     "acethinker": "Acethinker",
     "davidcyril": "DavidCyril",
     "prexzy": "Prexzy",
+    "typetype": "TypeType",
     "piped": "Piped",
 }
 
@@ -737,6 +738,7 @@ async def _fetch_dl_source(video_id: str, source: str) -> dict | None:
         "acethinker": _fetch_via_acethinker,
         "davidcyril": _fetch_via_davidcyril,
         "prexzy": _fetch_via_prexzy,
+        "typetype": _fetch_via_typetype,
         "piped": _fetch_via_piped,
     }
     fetch = fetchers.get(source)
@@ -2711,6 +2713,115 @@ async def _fetch_via_prexzy(video_id: str, cache_key: str,
         return None
 
 
+# TypeType（GitHubのYouTube代替プロジェクト群で使われる公開インスタンス。
+# notPipeのインスタンス一覧から発見、2026-12-20実測）: ダウンローダー
+# ジョブを作ると720pの音声+動画セットMP4を生成して返す。実測では
+# typetype.1356.horse が約7秒で720p完了（もう1台は約60秒と遅いため
+# 予備）。ジョブ生成方式のため再生開始は遅めだが、画質は720pで
+# DavidCyril（360p）より上。成果物URLは約2時間有効。
+_TYPETYPE_HOSTS = ("https://typetype.1356.horse",
+                   "https://wt-piped.strangled.net")
+
+
+async def _typetype_job(cl, host: str, video_id: str,
+                        deadline: float | None) -> dict | None:
+    watch_url = f"https://www.youtube.com/watch?v={video_id}"
+    timeout = _budget_timeout(deadline, 8.0)
+    if timeout is None:
+        return None
+    r = await cl.get(f"{host}/api/streams/youtube/sabr/bootstrap",
+                     params={"url": watch_url},
+                     headers={"User-Agent": _BROWSER_UA},
+                     timeout=httpx.Timeout(timeout))
+    if r.status_code != 200:
+        return None
+    data = r.json()
+    cands = [s for s in (data.get("videoOnlyStreams") or [])
+             if isinstance(s, dict)
+             and str(s.get("codec") or "").startswith("avc")
+             and 0 < int(s.get("height") or 0) <= 720]
+    if not cands:
+        return None
+    cands.sort(key=lambda s: int(s.get("height") or 0), reverse=True)
+    pick = cands[0]
+    height = int(pick.get("height") or 720)
+    timeout = _budget_timeout(deadline, 8.0)
+    if timeout is None:
+        return None
+    r = await cl.post(
+        f"{host}/api/downloader/jobs",
+        json={"url": watch_url, "options": {
+            "mode": "video", "quality": str(height), "format": "mp4",
+            "videoItag": str(pick.get("itag") or ""), "height": height,
+            "fps": int(pick.get("fps") or 30) or 30,
+            "videoCodec": pick.get("codec") or "",
+            "allowQualityFallback": False, "sponsorBlock": False,
+            "thumbnailOnly": False, "subtitles": {"enabled": False}}},
+        headers={"User-Agent": _BROWSER_UA},
+        timeout=httpx.Timeout(timeout))
+    if r.status_code not in (200, 201):
+        return None
+    job_id = str((r.json() or {}).get("id") or "")
+    if not job_id:
+        return None
+    timeout = _budget_timeout(deadline, 30.0)
+    if timeout is None:
+        return None
+    import json as _json
+    async with cl.stream(
+            "GET", f"{host}/api/downloader/jobs/{job_id}/events",
+            headers={"User-Agent": _BROWSER_UA,
+                     "Accept": "text/event-stream"},
+            timeout=httpx.Timeout(timeout)) as ev:
+        if ev.status_code != 200:
+            return None
+        async for line in ev.aiter_lines():
+            if deadline is not None and time.monotonic() > deadline:
+                return None
+            if not line.startswith("data:"):
+                continue
+            try:
+                event = _json.loads(line[5:].strip())
+            except Exception:
+                continue
+            status = event.get("status")
+            if status == "done" and event.get("artifactUrl"):
+                resolved = event.get("resolved") or {}
+                return _single_muxed(
+                    host + str(event["artifactUrl"]),
+                    f"{int(resolved.get('height') or height)}p",
+                    "typetype", str(data.get("title") or ""))
+            if status in ("error", "failed"):
+                return None
+    return None
+
+
+async def _fetch_via_typetype(video_id: str, cache_key: str,
+                              deadline: float | None = None) -> dict | None:
+    global _SELF_LAST_REASON
+    try:
+        cl = await get_client()
+        for host in _TYPETYPE_HOSTS:
+            try:
+                out = await _typetype_job(cl, host, video_id, deadline)
+            except Exception:
+                out = None
+            if out and _has_stream_url(out):
+                _route_record_success("typetype")
+                _self_cache_put(cache_key, out)
+                _SELF_LAST_REASON = ""
+                return out
+            if deadline is not None and time.monotonic() > deadline - 3:
+                break
+        _route_record_failure("typetype")
+        _SELF_LAST_REASON = "typetype_no_stream_url"
+        return None
+    except Exception as e:
+        _route_record_failure("typetype")
+        _SELF_LAST_REASON = f"typetype_{type(e).__name__}"
+        return None
+
+
 def _parse_piped(data) -> dict | None:
     if not isinstance(data, dict):
         return None
@@ -3058,6 +3169,7 @@ _NAMED_FETCHERS = {
     "davidcyril": _fetch_via_davidcyril,
     "prexzy": _fetch_via_prexzy,
     "piped": _fetch_via_piped,
+    "typetype": _fetch_via_typetype,
 }
 
 
@@ -3084,6 +3196,11 @@ async def api_prexzy_stream(video_id: str, request: Request):
 @router.get("/api/pipedstream/{video_id}")
 async def api_piped_stream(video_id: str, request: Request):
     return await _api_named_stream(video_id, request, "piped")
+
+
+@router.get("/api/typetypestream/{video_id}")
+async def api_typetype_stream(video_id: str, request: Request):
+    return await _api_named_stream(video_id, request, "typetype")
 
 
 async def _fetch_via_vercel(video_id: str, cache_key: str, deadline: float | None = None) -> dict | None:
@@ -3299,6 +3416,7 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         ("vercel", _fetch_via_vercel),
         ("acethinker", _fetch_via_acethinker),
         ("prexzy", _fetch_via_prexzy),
+        ("typetype", _fetch_via_typetype),
         ("self", _fetch_via_direct),
     ]
     _exclude = exclude
@@ -3640,7 +3758,7 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     ただし経路の単一選択はプレミアム限定機能で、それ以外は auto に倒す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "typetype", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of as _tier_of_delay
@@ -3729,7 +3847,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto", f
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     # v1.46: 再生ページのラジオで選んだ単一経路（cloudflare/gas/self）。
     # ただし単一選択はプレミアム限定機能で、それ以外は auto に倒す。
-    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "typetype", "gas", "self"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of

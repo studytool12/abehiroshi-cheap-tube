@@ -1635,3 +1635,109 @@ html body .gesture-toast {
     transition: none;
   }
 }
+
+/* ── ownerパネル整理（2026-12-20）: ダッシュボード＋アコーディオン ── */
+html body.page-settings .owner-dash {
+  background: var(--ios-fill);
+  border-radius: var(--ios-radius-card);
+  padding: 1.1rem 1.1rem 1rem;
+  margin-bottom: 1.2rem;
+}
+html body.page-settings .owner-dash-title {
+  font-size: 1.35rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+html body.page-settings .owner-dash-note {
+  font-size: var(--ios-footnote);
+  color: var(--muted);
+  line-height: 1.55;
+  margin: 0.3rem 0 0.9rem;
+}
+html body.page-settings .owner-dash-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+html body.page-settings .owner-dash-chip {
+  appearance: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.55rem 0.95rem;
+  border-radius: 999px;
+  background: var(--ios-fill-2);
+  color: var(--text, inherit);
+  text-decoration: none;
+  transition: transform 0.25s var(--ease-spring), background-color 0.2s;
+}
+html body.page-settings .owner-dash-chip:active { transform: scale(0.95); }
+html body.page-settings .owner-dash-chip--link {
+  background: var(--accent, #007aff);
+  color: #fff;
+}
+html body.page-settings details.owner-group {
+  margin-bottom: 1rem;
+  scroll-margin-top: 5.5rem;
+}
+html body.page-settings details.owner-group > summary.owner-group-summary {
+  list-style: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  background: var(--ios-fill);
+  border-radius: var(--ios-radius-card);
+  padding: 1rem 1.1rem;
+  -webkit-tap-highlight-color: transparent;
+}
+html body.page-settings details.owner-group > summary::-webkit-details-marker { display: none; }
+html body.page-settings .owner-group-name {
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  flex: 1;
+}
+html body.page-settings .owner-group-count {
+  font-size: var(--ios-footnote);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+html body.page-settings .owner-group-chevron {
+  width: 9px;
+  height: 9px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.35s var(--ease-spring);
+  flex-shrink: 0;
+}
+html body.page-settings details.owner-group[open] > summary .owner-group-chevron {
+  transform: rotate(45deg);
+}
+html body.page-settings details.owner-group[open] > summary.owner-group-summary {
+  border-radius: var(--ios-radius-card) var(--ios-radius-card) 0 0;
+}
+html body.page-settings details.owner-group > section.settings-section {
+  border-radius: 0 0 var(--ios-radius-card) var(--ios-radius-card);
+  margin-bottom: 0;
+}
+html body.page-settings details.owner-group > section > .settings-section-title {
+  display: none;
+}
+html body.page-settings .owner-desc-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  cursor: pointer;
+}
+html body.page-settings .owner-desc-clamp.owner-desc-open {
+  -webkit-line-clamp: unset;
+}
+@media (prefers-reduced-motion: reduce) {
+  html body.page-settings .owner-group-chevron,
+  html body.page-settings .owner-dash-chip { transition: none; }
+}

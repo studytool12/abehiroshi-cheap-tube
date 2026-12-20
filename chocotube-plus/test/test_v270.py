@@ -58,7 +58,7 @@ check("source不正値はauto",
       w._dl_source_of(FakeRequest("10.0.0.1", query={"source": "evil"})) == "auto")
 check("取得元ラベル一式",
       set(w._DL_SOURCE_LABELS) == {"cobalt", "instance", "freemake", "prince",
-                                   "acethinker", "davidcyril", "prexzy", "piped"})
+                                   "acethinker", "davidcyril", "prexzy", "piped", "typetype"})
 
 
 async def source_checks():

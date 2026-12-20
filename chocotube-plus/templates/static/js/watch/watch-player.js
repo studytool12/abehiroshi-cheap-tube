@@ -763,6 +763,7 @@ function initDownloadBtn(videoId, meta) {
        ['instance', 'インスタンス'], ['freemake', 'Freemake'],
        ['prince', 'Prince'], ['acethinker', 'Acethinker'],
        ['davidcyril', 'DavidCyril'], ['prexzy', 'Prexzy'],
+       ['typetype', 'TypeType'],
        ['piped', 'Piped']].forEach(([value, text]) => {
         const opt = document.createElement('option');
         opt.value = value; opt.textContent = text;
