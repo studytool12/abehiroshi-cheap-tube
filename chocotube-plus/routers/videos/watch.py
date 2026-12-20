@@ -3038,8 +3038,12 @@ async def _cobalt_one_variation(video_id: str, payload: dict,
         cl = await get_client()
     except Exception:
         return None
-    for base in _COBALT_INSTANCES:
-        _timeout = _budget_timeout(deadline, 4.0)
+    # バリエーションは8ジョブ並行のため、空tunnelの多いxenonを
+    # 先に踏むと確認の往復が8倍になる。実測で中身があった
+    # liubquantiを先に試す。
+    for base in (_COBALT_INSTANCES[1], _COBALT_INSTANCES[0],
+                 _COBALT_INSTANCES[2]):
+        _timeout = _budget_timeout(deadline, 6.0)
         if _timeout is None:
             return None
         try:
@@ -3069,7 +3073,7 @@ async def _fetch_dl_variations(video_id: str) -> dict:
     hit = _DL_VAR_CACHE.get(video_id)
     if hit and now - hit[0] < _DL_VAR_TTL:
         return copy.deepcopy(hit[1])
-    deadline = time.monotonic() + 9.0
+    deadline = time.monotonic() + 14.0
     jobs = [("video", q, {"videoQuality": str(q)})
             for q in _DL_VAR_QUALITIES]
     jobs += [("audio", kbps, {"downloadMode": "audio",
