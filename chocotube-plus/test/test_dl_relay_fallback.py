@@ -100,5 +100,20 @@ worker = (ROOT / "cloudflare-worker/src/index.js").read_text()
 check("WorkerのDLエラーもHTML頁", "function dlErrorPage" in worker
       and "upstream_error" not in worker.split("handleDlProxy")[1].split("handleDlConsume")[0])
 
-print("FAILURES:", failures if failures else "none")
+
+# 2026-12-20追加: Cobalt tunnelが200・0バイト／502で返る動画があり、
+# 自動取得のダウンロードが保存できなかった。vid付きで別取得元へ
+# 取り直すフォールバックと、空ボディを失敗扱いにすることを固定する。
+_dl_src = (ROOT / "routers/videos/download.py").read_text()
+check("空ボディは失敗扱い", 'empty_body' in _dl_src)
+check("別取得元へ取り直す", "_dl_refetch_fallback" in _dl_src
+      and '"davidcyril", "typetype", "prince"' in _dl_src)
+check("downloadにvidを受ける", 'vid: str = Query(default="")' in _dl_src)
+check("page-dlがvidを付ける",
+      "&vid=${encodeURIComponent(videoId)}" in
+      (ROOT / "templates/static/js/pages/page-dl.js").read_text())
+check("watch-playerがvidを付ける",
+      "&vid=${encodeURIComponent(currentVideoId)}" in
+      (ROOT / "templates/static/js/watch/watch-player.js").read_text())
+print("FAILURES2:", failures if failures else "none")
 sys.exit(1 if failures else 0)

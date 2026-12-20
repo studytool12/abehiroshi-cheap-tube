@@ -184,8 +184,8 @@ function renderSections(videoId, streamData, meta, dlStatus) {
   // v2.69: Cobalt等のバリエーション（dlDirect）はPC中継を通さず、
   // /download で回数を数えて取得元へ302する。
   const dlProxy = (fmt, q) => (streamData.dlProxyBase && !fmt.dlDirect)
-    ? `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}&via=pc`
-    : `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}`;
+    ? `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}&via=pc&vid=${encodeURIComponent(videoId)}`
+    : `/download?url=${encodeURIComponent(fmt.url)}&filename=${encodeURIComponent(safeTitle + '_' + q + '.' + getStreamExt(fmt))}&vid=${encodeURIComponent(videoId)}`;
   const videoFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('video/'));
   const audioFormats    = adaptiveFormats.filter(f => f.type && f.type.startsWith('audio/'));
   // v2.51: 推定サイズ表示（分かる場合だけ。追加通信なし）

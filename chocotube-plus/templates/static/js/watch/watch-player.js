@@ -529,7 +529,9 @@ function getStreamCodecLabel(fmt) {
 }
 
 function buildDownloadUrl(streamUrl, filename) {
-  return `/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(filename)}`;
+  const vid = (typeof currentVideoId !== 'undefined' && currentVideoId)
+    ? `&vid=${encodeURIComponent(currentVideoId)}` : '';
+  return `/download?url=${encodeURIComponent(streamUrl)}&filename=${encodeURIComponent(filename)}${vid}`;
 }
 
 function makeDlRow(label, sublabel, href) {

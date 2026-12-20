@@ -501,8 +501,42 @@ async def _dl_worker_fallback(request: Request, role: str | None,
         "ください。取得元を変えると取れる場合もあります。", 502)
 
 
+async def _dl_refetch_fallback(request: Request, role: str | None,
+                               video_id: str, filename: str,
+                               failed_url: str):
+    """中継が失敗したら、別取得元で取り直して届ける。
+
+    2026-12-20実測: Cobalt tunnelが200でも中身0バイト／502で返る
+    動画があり、自動取得のダウンロードが保存できなかった。vidが
+    分かればDavidCyril（安定・360p）→TypeType（720p）→Prince→
+    Freemake→Acethinkerの順に取り直し、最初に開けたものを中継する。
+    回数は成功した中継で1回だけ消費される。"""
+    import re as _re
+    if not video_id or not _re.fullmatch(r"[A-Za-z0-9_-]{6,20}", video_id):
+        return None
+    if filename.lower().endswith((".mp3", ".m4a", ".opus", ".jpg", ".png")):
+        return None
+    try:
+        from routers.videos.watch import _fetch_dl_source
+    except Exception:
+        return None
+    for source in ("davidcyril", "typetype", "prince", "freemake",
+                   "acethinker"):
+        try:
+            out = await _fetch_dl_source(video_id, source)
+        except Exception:
+            out = None
+        if not out:
+            continue
+        for fmt in (out.get("formatStreams") or []):
+            url = (fmt or {}).get("url") or ""
+            if url and url != failed_url and _host_allowed(url):
+                return await _relay_download(request, role, url, filename)
+    return None
+
+
 async def _relay_download(request: Request, role: str | None,
-                          url: str, filename: str):
+                          url: str, filename: str, video_id: str = ""):
     """上流を開き、成功したら回数を消費して同一ドメインから流す。"""
     headers = {"User-Agent": _DL_RELAY_UA}
     range_header = request.headers.get("range")
@@ -515,6 +549,10 @@ async def _relay_download(request: Request, role: str | None,
         upstream = await client.send(upstream_req, stream=True)
     except Exception:
         await client.aclose()
+        refetched = await _dl_refetch_fallback(
+            request, role, video_id, filename, url)
+        if refetched is not None:
+            return refetched
         return await _dl_worker_fallback(request, role, url, filename)
     # リダイレクト先が許可ホスト外なら中継しない（オープンプロキシ防止）。
     if not _host_allowed(str(upstream.url)):
@@ -525,12 +563,19 @@ async def _relay_download(request: Request, role: str | None,
             "ダウンロードページから解析し直してください。", 400)
     media_type = (upstream.headers.get("content-type")
                   or "application/octet-stream").split(";")[0].strip().lower()
-    if upstream.status_code not in (200, 206) or media_type in (
+    empty_body = (upstream.headers.get("content-length") or "").strip() == "0"
+    if upstream.status_code not in (200, 206) or empty_body or media_type in (
             "text/html", "application/json", "text/plain"):
-        # 上流のエラーページ／JSONを動画ファイルとして保存させない。
-        # googlevideoはWorkerプロキシへ逃がし、それ以外はエラー頁。
+        # 上流のエラーページ／JSON／空っぽを動画として保存させない
+        # （Cobalt tunnelが200・0バイトで返る動画を2026-12-20に実測）。
+        # まず別取得元で取り直し、駄目ならgooglevideoはWorker
+        # プロキシへ逃がし、それ以外はエラー頁。
         await upstream.aclose()
         await client.aclose()
+        refetched = await _dl_refetch_fallback(
+            request, role, video_id, filename, url)
+        if refetched is not None:
+            return refetched
         return await _dl_worker_fallback(request, role, url, filename)
     consume_error, _receipt = await _consume_download(request, role, url, filename)
     if consume_error is not None:
@@ -561,7 +606,7 @@ async def _relay_download(request: Request, role: str | None,
 
 
 @router.get("/download")
-async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default="")):
+async def download(request: Request, url: str = Query(...), filename: str = Query(default="download"), via: str = Query(default=""), vid: str = Query(default="")):
     # HEAD は回数を消費しない。Starlette は GET ルートに HEAD も
     # 通すため、そのままだとリンクチェッカーやダウンロード
     # マネージャの事前確認だけで1回消費してしまう。
@@ -592,7 +637,7 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
         # サムネイル（ytimg）だけは画像でIP紐付けも無いため従来通り302。
         if is_thumbnail:
             return RedirectResponse(url=url, status_code=302)
-        return await _relay_download(request, role, url, filename)
+        return await _relay_download(request, role, url, filename, vid)
     # via=pc（自宅PC中継ダウンロード）: PC公開/dlが生きているときだけ
     # 302でブラウザを直接PCへ誘導する（本体はPC→ブラウザのみで
     # Renderの帯域を食わない）。
