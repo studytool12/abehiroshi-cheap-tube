@@ -185,9 +185,28 @@ def _route_health() -> dict:
             "matrix": {"playback": matrix_playback, "instances": matrix_instances}}
 
 
+_health_cache: dict = {"at": 0.0, "payload": None}
+_health_lock = asyncio.Lock()
+
+
 @router.get("/api/health")
 async def api_health():
-    """Light checks only, safe to call every 30s from the page."""
+    """Light checks only, safe to call every 30s from the page.
+    GAS確認等で3秒級かかるため15秒キャッシュし、同時実行も1つに
+    絞る（ページの30秒自動更新の体感を上げる）。"""
+    now = time.time()
+    if _health_cache["payload"] is not None and now - _health_cache["at"] < 15:
+        return JSONResponse(_health_cache["payload"])
+    async with _health_lock:
+        now = time.time()
+        if _health_cache["payload"] is not None and now - _health_cache["at"] < 15:
+            return JSONResponse(_health_cache["payload"])
+        payload = await _api_health_uncached()
+        _health_cache.update({"at": time.time(), "payload": payload})
+        return JSONResponse(payload)
+
+
+async def _api_health_uncached() -> dict:
     results = await asyncio.gather(
         _check_worker(),
         _check_companion(),
@@ -207,15 +226,13 @@ async def api_health():
         },
     )
     all_ok = all(c["ok"] for c in checks)
-    return JSONResponse(
-        {
-            "ok": all_ok,
-            "checked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
-            "checks": checks,
-            # v2.11 経路ヘルス可視化: 回避中の経路・インスタンス（無ければ空）
-            "routes": _route_health(),
-        }
-    )
+    return {
+        "ok": all_ok,
+        "checked_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime()),
+        "checks": checks,
+        # v2.11 経路ヘルス可視化: 回避中の経路・インスタンス（無ければ空）
+        "routes": _route_health(),
+    }
 
 
 _deep_cache: dict = {"at": 0.0, "payload": None}
