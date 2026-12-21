@@ -272,7 +272,10 @@ async def _try_personal_upgrade(request: Request, passphrase: str):
         worker_user_login,
     )
 
-    status, result = await worker_user_login(passphrase, ip=_client_ip(request))
+    status, result = await worker_user_login(
+        passphrase, ip=_client_ip(request),
+        ua=request.headers.get("user-agent") or "",
+        country=request.headers.get("cf-ipcountry") or "")
     if status != 200 or not result.get("ok") or not result.get("token"):
         return None
     user = result.get("user")

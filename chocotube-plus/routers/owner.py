@@ -109,6 +109,16 @@ async def api_owner_status(request: Request):
     return {"ok": True, "owner": await is_owner(request)}
 
 
+@router.get("/api/owner/ip-debug")
+async def api_owner_ip_debug(request: Request):
+    """owner診断：このリクエストのIP判定材料をそのまま返す。
+    個別パスワード欄の最終接続IPが実IPと違うとき、どのヘッダーが
+    届いているかを確認するためのもの（2026-12-21 owner要望）。"""
+    if not await is_owner(request):
+        return JSONResponse({"ok": False, "message": "owner 専用です"}, status_code=403)
+    return {"ok": True, **core.client_ip_details(request)}
+
+
 @router.post("/api/owner/force-logout")
 async def api_owner_force_logout(request: Request):
     if not await is_owner(request):

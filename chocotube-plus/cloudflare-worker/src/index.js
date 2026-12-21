@@ -1170,7 +1170,11 @@ function cleanIpHistory(raw) {
   const out = [];
   for (const item of raw) {
     if (item && isPlausibleIp(item.ip) && typeof item.at === "string") {
-      out.push({ ip: item.ip, at: item.at });
+      out.push({
+        ip: item.ip, at: item.at,
+        ua: typeof item.ua === "string" ? item.ua.slice(0, 300) : "",
+        country: typeof item.country === "string" ? item.country.slice(0, 8) : "",
+      });
     }
     if (out.length >= 5) break;
   }
@@ -1182,16 +1186,26 @@ function cleanIpHistory(raw) {
  * 5件までの履歴を持つ。記録が変わったときだけ true を返す（呼び出し側は
  * true のときだけ KV へ書き戻し、書き込みを増やさない）。
  */
-function recordUserIp(rec, ip) {
-  if (!isPlausibleIp(ip)) return false;
+function recordUserIp(rec, ip, ua = "", country = "") {
+  // 2026-12-21 owner要望「さらに詳しい情報も取得できるように」:
+  // IPに加えて端末情報（User-Agent）と国コードも記録する。
+  ua = typeof ua === "string" ? ua.slice(0, 300) : "";
+  country = typeof country === "string" ? country.slice(0, 8) : "";
+  let dirty = false;
+  if (ua && rec.lastUa !== ua) { rec.lastUa = ua; dirty = true; }
+  if (country && rec.lastCountry !== country) {
+    rec.lastCountry = country; dirty = true;
+  }
+  if (!isPlausibleIp(ip)) return dirty;
   const nowIso = new Date().toISOString();
   const history = cleanIpHistory(rec.ipHistory);
   const last = history[0];
   const stale = !rec.lastIpAt || Date.now() - Date.parse(rec.lastIpAt) > 60 * 60 * 1000;
-  if (rec.lastIp === ip && last && last.ip === ip && !stale) return false;
+  if (rec.lastIp === ip && last && last.ip === ip && !stale) return dirty;
   rec.lastIp = ip;
   rec.lastIpAt = nowIso;
-  rec.ipHistory = [{ ip, at: nowIso }, ...history.filter((h) => h.ip !== ip)].slice(0, 5);
+  rec.ipHistory = [{ ip, at: nowIso, ua, country },
+    ...history.filter((h) => h.ip !== ip)].slice(0, 5);
   return true;
 }
 
@@ -1212,6 +1226,8 @@ function publicUser(rec, extra = {}) {
     // v1.51: 最終接続IPと直近の接続IP履歴（owner の管理用）。
     lastIp: isPlausibleIp(rec.lastIp) ? rec.lastIp : null,
     lastIpAt: typeof rec.lastIpAt === "string" ? rec.lastIpAt : null,
+    lastUa: typeof rec.lastUa === "string" ? rec.lastUa.slice(0, 300) : "",
+    lastCountry: typeof rec.lastCountry === "string" ? rec.lastCountry.slice(0, 8) : "",
     ipHistory: cleanIpHistory(rec.ipHistory),
     ...extra,
   };
@@ -1308,7 +1324,9 @@ async function handleUserLogin(request, env) {
   rec.loginCount = (rec.loginCount || 0) + 1;
   // v1.51: アプリが渡した実クライアントIPを最終接続IPとして記録する
   // （このリクエスト自体はアプリサーバー経由のため、接続元では分からない）。
-  recordUserIp(rec, body && typeof body.ip === "string" ? body.ip : "");
+  recordUserIp(rec, body && typeof body.ip === "string" ? body.ip : "",
+    body && typeof body.ua === "string" ? body.ua : "",
+    body && typeof body.country === "string" ? body.country : "");
   await env.ABE_CONFIG.put(`users:${rec.id}`, JSON.stringify(rec));
   await env.ABE_CONFIG.delete(rateKey);
   return jsonResponse({
@@ -1335,7 +1353,8 @@ async function handleUserVerify(request, env, url) {
   // 古いとき）だけ最終接続IPを更新する。アプリ側の検証キャッシュにより
   // ここに来るのは最大でも数分ごとなので、KV 書き込みは増えない。
   // v2.70: 最終アクセスも記録する（10分以上古いときだけ書き戻す）。
-  let dirty = recordUserIp(rec, url.searchParams.get("ip") || "");
+  let dirty = recordUserIp(rec, url.searchParams.get("ip") || "",
+    url.searchParams.get("ua") || "", url.searchParams.get("country") || "");
   const seenAt = Date.parse(rec.lastSeenAt || "");
   if (!seenAt || Date.now() - seenAt > 10 * 60 * 1000) {
     rec.lastSeenAt = new Date().toISOString();

@@ -610,6 +610,24 @@ def client_ip_from(request) -> str:
     return peer_ip or peer or "unknown"
 
 
+def client_ip_details(request) -> dict:
+    """owner診断用：IP判定の材料を全部返す（2026-12-21 owner要望
+    「ipアドレス取得とかができてない。さらに詳しい情報も」）。
+    どのヘッダーが実際に届いているか分からないと直せないため、
+    判定結果と生の材料を並べて見せる。"""
+    peer = (request.client.host if request.client else None) or ""
+    return {
+        "resolved": client_ip_from(request),
+        "peer": peer,
+        "xForwardedFor": request.headers.get("x-forwarded-for") or "",
+        "cfConnectingIp": request.headers.get("cf-connecting-ip") or "",
+        "trueClientIp": request.headers.get("true-client-ip") or "",
+        "xRealIp": request.headers.get("x-real-ip") or "",
+        "cfIpCountry": request.headers.get("cf-ipcountry") or "",
+        "userAgent": (request.headers.get("user-agent") or "")[:300],
+    }
+
+
 def blocked_ip_hash(normalized_ip: str) -> str:
     """ブロック照合用ハッシュ（Worker 側は保存済みIPの sha256Hex と一致させる）。"""
     return hashlib.sha256(normalized_ip.encode("utf-8")).hexdigest()

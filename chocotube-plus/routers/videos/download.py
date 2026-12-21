@@ -539,7 +539,7 @@ async def _dl_worker_fallback(request: Request, role: str | None,
 
         async def _body():
             try:
-                async for chunk in upstream.aiter_bytes(256 * 1024):
+                async for chunk in upstream.aiter_bytes(1024 * 1024):
                     yield chunk
             finally:
                 await upstream.aclose()
@@ -675,7 +675,7 @@ async def _relay_download(request: Request, role: str | None,
 
     async def _body():
         try:
-            async for chunk in upstream.aiter_bytes(256 * 1024):
+            async for chunk in upstream.aiter_bytes(1024 * 1024):
                 yield chunk
         finally:
             await upstream.aclose()

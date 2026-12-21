@@ -202,7 +202,9 @@ async def _worker_get(path: str, params: dict) -> tuple[int, dict]:
         return 502, {"ok": False, "error": "worker_unreachable"}
 
 
-async def worker_user_login(passphrase: str, ip: str | None = None) -> tuple[int, dict]:
+async def worker_user_login(passphrase: str, ip: str | None = None,
+                            ua: str | None = None,
+                            country: str | None = None) -> tuple[int, dict]:
     """個人パスワードで Worker にログインする。
     成功：(200, {ok, token, expiresAt, user: {id, name, level}})。
     パスワード違い・停止中：(403, ...)。Worker 未対応：(404, ...)。
@@ -213,6 +215,10 @@ async def worker_user_login(passphrase: str, ip: str | None = None) -> tuple[int
     payload: dict = {"passphrase": passphrase}
     if ip:
         payload["ip"] = ip
+    if ua:
+        payload["ua"] = ua[:300]
+    if country:
+        payload["country"] = country[:8]
     return await _worker_post("/api/users/login", payload)
 
 
@@ -242,7 +248,9 @@ def _clean_user(raw) -> dict | None:
     }
 
 
-async def verify_user_token(token: str, ip: str | None = None) -> dict | None:
+async def verify_user_token(token: str, ip: str | None = None,
+                            ua: str | None = None,
+                            country: str | None = None) -> dict | None:
     """個人トークンを検証し、{id, name, level} を返す。無効なら None。
     Worker 未対応（404）のときも None（個人ログイン自体が存在しない扱い）。
     v1.51: キャッシュ切れで Worker に聞き直すときだけ接続IPも渡し、
@@ -257,6 +265,10 @@ async def verify_user_token(token: str, ip: str | None = None) -> dict | None:
     params: dict = {"token": token}
     if ip:
         params["ip"] = ip
+    if ua:
+        params["ua"] = ua[:300]
+    if country:
+        params["country"] = country[:8]
     status, result = await _worker_get("/api/users/verify", params)
     # Worker の一時障害（502・5xx）を「無効」として5分キャッシュしない
     # （vip.py の _worker_verify と同じ方針）。確定した結果だけ覚える。
@@ -295,7 +307,10 @@ async def current_user(request: Request) -> dict | None:
         return None
     import core
 
-    return await verify_user_token(token, ip=core.client_ip_from(request))
+    return await verify_user_token(
+        token, ip=core.client_ip_from(request),
+        ua=request.headers.get("user-agent") or "",
+        country=request.headers.get("cf-ipcountry") or "")
 
 
 _touch_tasks: set = set()
@@ -317,10 +332,12 @@ def touch_current_user(request: Request) -> None:
     import core
 
     ip = core.client_ip_from(request)
+    ua = request.headers.get("user-agent") or ""
+    country = request.headers.get("cf-ipcountry") or ""
 
     async def _run():
         try:
-            await verify_user_token(token, ip=ip)
+            await verify_user_token(token, ip=ip, ua=ua, country=country)
         except Exception:
             pass
 

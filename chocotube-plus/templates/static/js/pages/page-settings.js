@@ -2028,6 +2028,14 @@ function initOwnerPanel() {
       ipDesc.textContent = '最終接続IP：まだ記録がありません';
     }
     head.appendChild(ipDesc);
+    // 2026-12-21 owner要望: 端末情報（UA）と国コードも表示する。
+    if (user.lastUa || user.lastCountry) {
+      const uaDesc = document.createElement('div');
+      uaDesc.className = 'settings-row-desc';
+      uaDesc.textContent = '端末：' + (user.lastUa || '不明')
+        + (user.lastCountry ? `／国：${user.lastCountry}` : '');
+      head.appendChild(uaDesc);
+    }
     wrap.appendChild(head);
 
     const row = document.createElement('div');
