@@ -7,7 +7,7 @@ CroxyProxy はクローズドソースのため移植ではなく自作（FastAP
 
 制限（帯域保護のため owner／VIP のみ。free は対象外）：
 - 取得サイズ上限：HTML 2MB・その他 5MB。超えたら 413。
-- 同時取得は全体で 3 件まで。1IP あたり 10 分に 20 件まで。
+- 同時取得は全体で10件まで（素材の並行取得で高速化）。
 - 取得できないサイト・表示が崩れるサイトはある前提（第1段階）。
 - Cookie・JS の書き換えは第2段階（今回は未対応＝「保留」）。
   ログインが必要なページや JS で動的に読み込む内容は表示できない。
@@ -40,8 +40,11 @@ router = APIRouter()
 _BROWSE_HTML_MAX_BYTES = 2 * 1024 * 1024
 _BROWSE_ASSET_MAX_BYTES = 5 * 1024 * 1024
 _BROWSE_TIMEOUT = httpx.Timeout(connect=5.0, read=10.0, write=5.0, pool=5.0)
-# 同時取得は全体で 3 件まで。
-_BROWSE_SEMAPHORE = asyncio.Semaphore(3)
+# 同時取得は全体で10件まで。owner要望（2026-12-21）「ブラウジングの
+# 低速なのが目立ってるから改善」。従来3件では画像・CSSが数十件ある
+# ページで素材取得が直列に近く、表示完了まで待たされていた。
+# サイズ上限・回数制限は従来通りで帯域側の歯止めは残す。
+_BROWSE_SEMAPHORE = asyncio.Semaphore(10)
 # 1IP あたり 10 分に 40 件まで。学校はNATで全員が同じIPになるため、
 # 小さすぎると複数人で使っただけで全員が止まってしまう。
 _BROWSE_RATE_WINDOW_SECONDS = 10 * 60
@@ -276,6 +279,15 @@ def _is_private_ip(host: str) -> bool:
     return False
 
 
+# 検証済み（公開IPのみ）の解決結果を60秒だけ覚える。入口の安全性
+# 検査と取得側で同じホストを2回引いていたうえ、素材ごとに同じ
+# CDNホストを引き直していたため、ここが体感速度を落としていた。
+# 覚えるのは公開IPと確認できたものだけなので、内部IPへの接続は
+# 起きない（期限切れ後は改めて検証する）。
+_DNS_CACHE_TTL_SECONDS = 60.0
+_dns_cache: dict[str, tuple[float, list[str]]] = {}
+
+
 async def _resolve_safe(host: str) -> list[str]:
     """ホスト名を1回だけ解決し、全IPが公開IPならその一覧を返す。
 
@@ -291,6 +303,10 @@ async def _resolve_safe(host: str) -> list[str]:
         return [host]
     except ValueError:
         pass
+    cache_key = host.lower().rstrip(".")
+    hit = _dns_cache.get(cache_key)
+    if hit and time.monotonic() - hit[0] < _DNS_CACHE_TTL_SECONDS:
+        return list(hit[1])
     try:
         ascii_host = host.encode("idna").decode("ascii")
     except Exception:
@@ -307,6 +323,10 @@ async def _resolve_safe(host: str) -> list[str]:
             return []
         if addr not in addresses:
             addresses.append(addr)
+    if addresses:
+        if len(_dns_cache) > 500:
+            _dns_cache.clear()
+        _dns_cache[cache_key] = (time.monotonic(), list(addresses))
     return addresses
 
 
@@ -761,6 +781,12 @@ class _BrowseRewriter(HTMLParser):
             if attr_map.get("data-srcset") and not attr_map.get("srcset"):
                 new_attrs.append(
                     ("srcset", _rewrite_srcset(attr_map["data-srcset"], self.base)))
+        # 画面外の画像・埋め込みを後回しにして、本文と先頭表示を
+        # 先に出す（高速化）。サイト側が明示している場合は触らない。
+        if tag in ("img", "iframe") and not attr_map.get("loading"):
+            new_attrs.append(("loading", "lazy"))
+        if tag == "img" and not attr_map.get("decoding"):
+            new_attrs.append(("decoding", "async"))
         return new_attrs
 
     def _apply_base(self, attrs: list) -> None:
@@ -861,8 +887,33 @@ class _BrowseRewriter(HTMLParser):
         return "".join(self.out)
 
 
+def _looks_js_required(html_text: str) -> bool:
+    """簡易表示（スクリプト実行なし）では中身が出ないページか推定する。
+
+    owner要望（2026-12-21）「安定してJavaScriptのサイトを開ける
+    ようにして」。簡易表示は本体と同一オリジンのためスクリプトを
+    実行できない（実行すると取得先サイトがログイン権限で本体APIを
+    呼べてしまう）。JS必須ページは高機能ブラウザ側が担当なので、
+    ここでは検出してそちらへ案内する。"""
+    for m in re.finditer(r"<noscript[^>]*>(.*?)</noscript>",
+                         html_text, re.IGNORECASE | re.DOTALL):
+        text = re.sub(r"<[^>]+>", " ", m.group(1)).lower()
+        if "javascript" in text or "java script" in text \
+                or "jsを有効" in text or "js が必要" in text:
+            return True
+    scripts = len(re.findall(r"<script[\s>]", html_text, re.IGNORECASE))
+    if scripts < 3:
+        return False
+    visible = re.sub(r"<script.*?</script>|<style.*?</style>",
+                     " ", html_text, flags=re.IGNORECASE | re.DOTALL)
+    visible = re.sub(r"<[^>]+>", " ", visible)
+    visible = re.sub(r"\s+", " ", visible).strip()
+    return len(visible) < 200
+
+
 def _inject_bar(html_text: str, target_url: str,
-                nav: tuple[bool, bool] = (False, False)) -> str:
+                nav: tuple[bool, bool] = (False, False),
+                js_required: bool = False) -> str:
     """ページ先頭にプロキシ経由であることの案内バーを入れる。
     v2.21: 戻る／進む／再読み込みと、アドレス欄から直接開くフォーム付き
     （スクリプト無しで動くリンク・フォームだけを使う）。"""
@@ -876,6 +927,17 @@ def _inject_bar(html_text: str, target_url: str,
     forward = (f'<a href="/browse/nav?dir=forward" style="{btn}">進む →</a>'
                if can_forward else f'<span style="{off}">進む →</span>')
     reload_url = "/browse/go?u=" + quote(target_url, safe="") + "&__nav=reload"
+    # JavaScriptで動くサイトは高機能ブラウザで開けるよう、現在の
+    # ページを引き継ぐ導線を常に出す。JS必須と推定できたページでは
+    # 目立つ案内にする。
+    web_proxy_url = "/web-proxy?u=" + quote(target_url, safe="")
+    js_link = (
+        f'<a href="{html_lib.escape(web_proxy_url, quote=True)}" '
+        f'style="{btn}background:#fff;color:#0e7490;font-weight:700;">'
+        'JavaScriptが必要なページのようです。高機能ブラウザで開く</a>'
+        if js_required else
+        f'<a href="{html_lib.escape(web_proxy_url, quote=True)}" '
+        f'style="{btn}">高機能ブラウザで開く</a>')
     bar = (
         '<div style="position:sticky;top:0;z-index:2147483647;'
         'background:#0e7490;color:#fff;font:13px/1.5 sans-serif;'
@@ -892,7 +954,8 @@ def _inject_bar(html_text: str, target_url: str,
         '<button type="submit" style="padding:3px 10px;border:0;border-radius:4px;'
         'background:#fff;color:#0e7490;font:13px/1.5 sans-serif;cursor:pointer;">開く</button>'
         '</form>'
-        '<a href="/browse" style="color:#fff;white-space:nowrap;">ブラウジングに戻る</a>'
+        + js_link
+        + '<a href="/browse" style="color:#fff;white-space:nowrap;">ブラウジングに戻る</a>'
         "</div>"
     )
     # frameset文書にバーを入れるとフレーム表示自体が崩れるため入れない。
@@ -1080,7 +1143,8 @@ async def browse_go(request: Request, u: str = ""):
         if dest not in ("iframe", "frame"):
             nav_state = _history_record(_rate_key(request), final_url, nav)
         return HTMLResponse(
-            _inject_bar(rw.result(), final_url, nav_state),
+            _inject_bar(rw.result(), final_url, nav_state,
+                        js_required=_looks_js_required(text)),
             headers={**headers, "Content-Type": "text/html; charset=utf-8"},
         )
     if "text/css" in content_type.lower():
@@ -1187,6 +1251,17 @@ async def browse_res(request: Request, u: str = ""):
     # 素材URLを直接開かれた場合もスクリプトが本体オリジンで
     # 実行されないようCSPを付ける（素材としての読み込みには影響なし）。
     headers = dict(_BROWSE_HEADERS)
+    # 高速化（2026-12-21 owner要望）: 画像・フォント・CSS等の素材は
+    # 端末内キャッシュを許可し、同じページの再表示や共通素材の
+    # 取り直しを省く。HTML本文は従来通り no-store。
+    _ctype = content_type.split(";")[0].strip().lower()
+    if _ctype == "text/css":
+        headers["Cache-Control"] = "private, max-age=300"
+    elif _ctype.startswith(("image/", "font/", "audio/", "video/")) \
+            or _ctype in ("application/font-woff", "application/font-woff2",
+                          "application/x-font-woff",
+                          "application/x-font-woff2"):
+        headers["Cache-Control"] = "private, max-age=3600"
     if "text/css" in content_type.lower():
         text = _decode_text(body, content_type)
         return Response(_rewrite_css_urls(text, final_url), media_type="text/css; charset=utf-8", headers=headers)

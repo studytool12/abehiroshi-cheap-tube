@@ -2650,35 +2650,48 @@ async def _fetch_via_prince(video_id: str, cache_key: str,
 
 async def _fetch_via_davidcyril(video_id: str, cache_key: str,
                                 deadline: float | None = None) -> dict | None:
+    # owner報告（2026-12-21）「david cyrilが視聴できません」。
+    # 実測ではAPI自体は生きていてURLも返るが、応答に5.6〜6.8秒
+    # かかっており、従来の8秒上限では本番の出口次第で切れて
+    # いた。上限を10秒に広げ、失敗しても予算が残っていれば
+    # 1回だけ取り直す（個別選択の予算16秒・フロント18秒内）。
     global _SELF_LAST_REASON
     try:
         cl = await get_client()
-        _timeout = _budget_timeout(deadline, 8.0)
-        if _timeout is None:
-            _SELF_LAST_REASON = "budget_exceeded"
-            return None
-        r = await cl.get(
-            "https://apis.davidcyril.name.ng/download/ytmp4",
-            params={"url": f"https://www.youtube.com/watch?v={video_id}"},
-            headers={"User-Agent": _BROWSER_UA, "Accept": "application/json"},
-            timeout=httpx.Timeout(_timeout))
-        if r.status_code != 200:
-            _route_record_failure("davidcyril")
-            _SELF_LAST_REASON = f"davidcyril_http_{r.status_code}"
-            return None
-        out = _parse_result_download(r.json(), "davidcyril")
-        if not out or not _has_stream_url(out):
-            _route_record_failure("davidcyril")
-            _SELF_LAST_REASON = "davidcyril_no_stream_url"
-            return None
-        _route_record_success("davidcyril")
-        _self_cache_put(cache_key, out)
-        _SELF_LAST_REASON = ""
-        return out
     except Exception as e:
         _route_record_failure("davidcyril")
         _SELF_LAST_REASON = f"davidcyril_{type(e).__name__}"
         return None
+    for attempt in range(2):
+        _timeout = _budget_timeout(deadline, 10.0)
+        if _timeout is None:
+            _SELF_LAST_REASON = "budget_exceeded"
+            break
+        try:
+            r = await cl.get(
+                "https://apis.davidcyril.name.ng/download/ytmp4",
+                params={"url": f"https://www.youtube.com/watch?v={video_id}"},
+                headers={"User-Agent": _BROWSER_UA,
+                         "Accept": "application/json"},
+                timeout=httpx.Timeout(_timeout))
+            if r.status_code != 200:
+                _SELF_LAST_REASON = f"davidcyril_http_{r.status_code}"
+                continue
+            out = _parse_result_download(r.json(), "davidcyril")
+            if not out or not _has_stream_url(out):
+                _SELF_LAST_REASON = "davidcyril_no_stream_url"
+                continue
+            _route_record_success("davidcyril")
+            _self_cache_put(cache_key, out)
+            _SELF_LAST_REASON = ""
+            return out
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            _SELF_LAST_REASON = f"davidcyril_{type(e).__name__}"
+            continue
+    _route_record_failure("davidcyril")
+    return None
 
 
 def _parse_prexzy(mp4_data, mp3_data) -> dict | None:
@@ -3102,7 +3115,7 @@ async def _fetch_dl_variations(video_id: str) -> dict:
             adaptive.append(_cobalt_audio_entry(url, val))
     if not format_streams:
         # Cobalt全滅時の最低限：Prince 720p＋DavidCyril 360pの統合。
-        fb_deadline = time.monotonic() + 8.0
+        fb_deadline = time.monotonic() + 12.0
         prince, david = await asyncio.gather(
             _fetch_via_prince(video_id, f"{video_id}|prince", fb_deadline),
             _fetch_via_davidcyril(video_id, f"{video_id}|davidcyril",
