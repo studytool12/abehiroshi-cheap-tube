@@ -39,7 +39,7 @@ APP_NAME = "choco-tube-plus"
 # 表示専用のブランド名・バージョン（abehiroshi-cheap として独立）。
 # APP_NAME は難読化バックエンド（RapidAPI / Zernio / Sia）のキー復号に
 # 使われているため値を変更すると取得が壊れる。表示名は必ずこちらを使う。
-APP_VERSION = "2.70"
+APP_VERSION = "2.71"
 
 
 def _site_name_from_env() -> str:
@@ -90,36 +90,34 @@ BANDWIDTH_STARTED_ISO = _datetime.datetime.now(_datetime.timezone.utc).isoformat
 BANDWIDTH = {"bytes": 0, "requests": 0, "by_path": {}}
 BANDWIDTH_FREE_LIMIT_BYTES = 5 * 1024 * 1024 * 1024  # Render 無料枠（月 5GB）
 
-INVIDIOUS_REGISTRY_URL = "https://api.invidious.io/instances.json"
-# 一覧の取得失敗・空振りに備える動作確認済みフォールバック。
-# 取得できた一覧にも合成する。
-# 2026-12-14 再確認：検索＋動画情報の両方が JSON で返るのは下の2件のみ。
-# 死んでいる予備（ritoge・materialio・yewtu・protokolla・projectsegfau系・
-# slipfox・qwik）は、失敗待ちで切り替えを遅くするだけなので外した。
-# darkness.services は動画情報のみ可・検索は 400（DBプール枯渇）で未回復のため入れない。
-# - yt.chocolatemoo53.com: trending / search / 動画情報すべて応答。動画は
-#   adaptiveFormats（映像・音声分離）のみ返すため、前端は HQ モードで再生する。
-# - invidious.ducks.party: search / 動画情報とも応答（2026-12-14 確認）。
-# 2026-12-16 再実測（公開43件）: chocolatemoo 8/8 で回復、ducks は
-# 動画1/8（キャッシュ済みのみ）・検索は応答。Piped系も動画1/8止まり。
-FALLBACK_INSTANCES = [
+# v2.71: 外部インスタンスは実測で選んだ5件の固定リストにした。
+# 公式レジストリ（api.invidious.io）の全件マージは廃止（403・無応答の
+# 候補を踏む待ちが再生開始を遅くしていたため）。
+# 2026-12-22 実測（VM出口、検索3件・動画6本・trending）:
+# - yt.chocolatemoo53.com: 検索3/3・中央値1.03秒、動画4/6・0.99秒、
+#   trending 0.14秒。唯一動画形式（URL入り）が返る本命。
+# - invidious.ducks.party: 検索3/3・1.20秒、動画0/6（500）。検索専用。
+# - invidious.materialio.us: 検索3/3・1.39秒、動画0/6（500）。検索専用。
+# - inv.nadeko.net / invidious.tiekoetter.com: 現在API 403だが失敗が
+#   速い（0.3〜0.6秒）。API再開時の予備として末尾に置く。
+# 削除: y.com.sb（無応答・切断）、invidious.darkness.services（検索400・
+# 動画無応答）、invidious.ritoge.com（無応答）、invidious.nerdvpn.de
+# （403）ほかレジストリ経由で混ざっていた全候補。
+FIXED_INSTANCES = [
     "https://yt.chocolatemoo53.com",
     "https://invidious.ducks.party",
+    "https://invidious.materialio.us",
+    "https://inv.nadeko.net",
+    "https://invidious.tiekoetter.com",
 ]
-# v2.17 検索／動画の経路分離。片方だけ通るインスタンスを、通る経路
-# にだけ末尾の予備として足し、通らない経路からは（公式レジストリ
-# 経由で混ざっていても）外す。従来は混ぜると動画情報／検索の試行
-# 予算を失敗待ちで食うため、どちらも使えなかった。
-# 2026-12-15 実測: materialio は検索200（2.4秒）・動画500。
-# darkness.services は動画200（1.6秒）・検索は無応答（20秒超）。
-# y.com.sb は 12/15 09:00 見回りで検索・trending・popular・suggestions
-# すべて200（動画は500 Companion起動中）のため検索専用に追加。
-# 01:00 回では接続切断だったので不安定な可能性あり（末尾予備のみ）。
-SEARCH_ONLY_INSTANCES = ["https://invidious.materialio.us",
-                         "https://y.com.sb"]
-# v2.57: darkness.services は検索400未回復・動画もキャッシュ済みのみ
-# （2026-12-16実測）のため対象外。動画専用予備は現在なし。
-VIDEO_ONLY_INSTANCES = []
+# 動画情報の取得で最初に試す本命（URL入り形式が返るのはここだけ）。
+FALLBACK_INSTANCES = ["https://yt.chocolatemoo53.com"]
+# 検索は通るが動画は500の2件。動画経路からは外す。
+SEARCH_ONLY_INSTANCES = ["https://invidious.ducks.party",
+                         "https://invidious.materialio.us"]
+# 現在403の予備2件。動画経路の末尾でのみ試す（失敗が速い）。
+VIDEO_ONLY_INSTANCES = ["https://inv.nadeko.net",
+                        "https://invidious.tiekoetter.com"]
 _DISCOVERY_CATEGORIES = {"search", "search_suggestions", "popular",
                          "hashtag", "channel_search"}
 
@@ -129,22 +127,16 @@ def _is_discovery_category(category: str) -> bool:
 
 
 def _instances_for_category(instances: list, category: str) -> list:
-    """カテゴリに合うインスタンスだけに絞り、専用予備を末尾に足す。"""
-    discovery = _is_discovery_category(category)
-    # 専用予備は入力のどこにあっても一旦外し、必ず末尾に回す
-    # （レジストリ順で先頭に来ると、動作確認済みより先に踏むため）。
-    out = []
-    for base in instances:
-        if base in SEARCH_ONLY_INSTANCES or base in VIDEO_ONLY_INSTANCES:
-            continue
-        if base not in out:
-            out.append(base)
-    extras = SEARCH_ONLY_INSTANCES if discovery else (
-        VIDEO_ONLY_INSTANCES if category == "video" else [])
-    for base in extras:
-        if base not in out:
-            out.append(base)
-    return out
+    """固定5件からカテゴリに合う順序で返す（入力一覧は使わない）。
+
+    v2.71: レジストリ由来の候補が混ざらないよう、常に対象は
+    FIXED_INSTANCES のみ。検索系・その他は実測速度順、動画は
+    検索専用（動画500）を外して本命＋予備の順。"""
+    if category == "video":
+        return [*FALLBACK_INSTANCES, *VIDEO_ONLY_INSTANCES]
+    return list(FIXED_INSTANCES)
+
+
 INNERTUBE_BASE = "https://choco-youtube-js.onrender.com"
 CACHE_TTL = 5 * 60
 
@@ -1299,57 +1291,12 @@ _proxy_inflight: dict = {}
 _INVIDIOUS_LIST_KEY = "__invidious_list__"
 
 
-async def _fetch_registry_instances() -> list:
-    """api.invidious.io の公式レジストリからインスタンス一覧を取得する。"""
-    try:
-        client = await get_client()
-        resp = await client.get(INVIDIOUS_REGISTRY_URL, timeout=10)
-        resp.raise_for_status()
-        data = resp.json()
-        out = []
-        for item in data if isinstance(data, list) else []:
-            if isinstance(item, list) and item and isinstance(item[0], str):
-                host = item[0].strip().rstrip("/")
-                # v1.92 緊急修理: レジストリには .onion / .i2p / .ygg 等、
-                # 通常の HTTPS では到達できないホストが混ざる。直列
-                # フェイルオーバーでこれらを踏むと接続待ちだけで
-                # 動画情報取得が数十秒級に膨らみ、全体が失敗していた。
-                # v2.23: inv-ygg.* のような Yggdrasil 経由ホストも通常の
-                # HTTPS では実質到達できず、直列試行の待ち時間になるため外す。
-                if (host.endswith((".onion", ".i2p", ".ygg")) or "." not in host
-                        or "-ygg." in host or host.startswith("inv-ygg.")):
-                    continue
-                out.append("https://" + host)
-        return out
-    except Exception:
-        return []
-
-
 async def _fetch_invidious_list() -> list:
-    """インスタンス一覧をキャッシュ付きで取得する。
+    """インスタンス一覧（v2.71: 実測で選んだ固定5件のみ）。
 
-    かつては本家リポジトリの injidious.json を取得していたが、独立に伴い
-    公式レジストリ（api.invidious.io）と内蔵フォールバックのみを使う。
-    """
-    now = time.time()
-    cached = category_cache.get(_INVIDIOUS_LIST_KEY)
-    if cached and now - cached["time"] < CACHE_TTL:
-        return cached["instances"]
-    instances = []
-    # 公式レジストリと動作確認済みフォールバックを合成する。
-    # インスタンスは入れ替わりが激しいため、複数ソースを束ねて母数を確保し、
-    # 一覧の取得失敗・空振りでも探索系（trending/search 等）が全滅しないようにする
-    registry = await _fetch_registry_instances()
-    # v1.92 緊急修理: 動作確認済みフォールバックを先頭に置く。直列
-    # フェイルオーバーでは順序がそのまま待ち時間になるため、未確認の
-    # レジストリ候補（403 や無応答が多い）を先に踏まない。
-    merged = list(dict.fromkeys([*FALLBACK_INSTANCES, *instances, *registry]))
-    if not merged:
-        if cached:
-            return cached["instances"]
-        return []
-    category_cache[_INVIDIOUS_LIST_KEY] = {"instances": merged, "time": now}
-    return merged
+    公式レジストリの全件マージは廃止した。候補の入れ替えは
+    実測して FIXED_INSTANCES を書き換える運用にする。"""
+    return list(FIXED_INSTANCES)
 
 
 async def get_instances(category: str) -> list:

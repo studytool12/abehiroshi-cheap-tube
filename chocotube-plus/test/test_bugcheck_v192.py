@@ -43,29 +43,10 @@ async def main():
         async def get(self, url, timeout=None):
             return FakeResp()
 
-    orig_client = core.get_client
-    core.get_client = lambda: _async_value(FakeClient())
-    try:
-        hosts = await core._fetch_registry_instances()
-    finally:
-        core.get_client = orig_client
-    check("registry excludes unreachable", hosts == ["https://inv.example.net"])
-
-    # フォールバック優先
-    core.category_cache.pop(core._INVIDIOUS_LIST_KEY, None)
-    orig_registry = core._fetch_registry_instances
-
-    async def fake_registry():
-        return ["https://inv.example.net"]
-
-    core._fetch_registry_instances = fake_registry
-    try:
-        merged = await core._fetch_invidious_list()
-    finally:
-        core._fetch_registry_instances = orig_registry
-        core.category_cache.pop(core._INVIDIOUS_LIST_KEY, None)
-    check("fallback instances first",
-          merged[: len(core.FALLBACK_INSTANCES)] == core.FALLBACK_INSTANCES)
+    # v2.71: レジストリ取得は廃止し固定5件のみ
+    check("registry abolished", not hasattr(core, "_fetch_registry_instances"))
+    merged = await core._fetch_invidious_list()
+    check("fixed instances", merged == core.FIXED_INSTANCES)
 
     # videoinfo: Invidious 失敗 → プレイヤーメタデータ
     orig_parallel = watch.proxy_parallel

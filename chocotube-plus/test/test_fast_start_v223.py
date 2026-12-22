@@ -113,31 +113,9 @@ async def main():
         core._INSTANCE_STATS.update(orig_stats)
         core._proxy_resp_cache.clear()
 
-    # レジストリの ygg 除外
-    orig_client = core.get_client
-
-    class RegResp:
-        def raise_for_status(self):
-            pass
-
-        def json(self):
-            return [["inv-ygg.nadeko.net"], ["inv.nadeko.ygg"],
-                    ["yt.chocolatemoo53.com"], ["x.onion"]]
-
-    class RegClient:
-        async def get(self, url, timeout=None):
-            return RegResp()
-
-    async def fake_reg_client():
-        return RegClient()
-
-    core.get_client = fake_reg_client
-    try:
-        hosts = await core._fetch_registry_instances()
-        check("registry excludes ygg/onion",
-              hosts == ["https://yt.chocolatemoo53.com"])
-    finally:
-        core.get_client = orig_client
+    # v2.71: レジストリ取得は廃止し固定5件のみ
+    check("registry abolished", not hasattr(core, "_fetch_registry_instances"))
+    check("fixed instances", len(core.FIXED_INSTANCES) == 5)
 
     # _fetch_via_instance ヘッジ
     class Resp:
@@ -172,10 +150,10 @@ async def main():
         t0 = time.monotonic()
         out = await W._fetch_via_instance("abcdefghijk", "abcdefghijk|test223")
         elapsed = time.monotonic() - t0
-        check("instance hedge darkness wins fast",
+        check("instance hedge reserve wins fast",
               out is not None
-              and out["_invidious_instance"].endswith("darkness.services")
-              and elapsed < 4.0)
+              and out["_invidious_instance"].endswith("nadeko.net")
+              and elapsed < 4.0)  # v2.71 予備はnadeko
         check("instance losers not failures",
               "https://yt.chocolatemoo53.com" not in core._INSTANCE_HEALTH)
     finally:

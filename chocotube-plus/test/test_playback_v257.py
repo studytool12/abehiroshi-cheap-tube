@@ -21,12 +21,15 @@ def _assign_list(path, name):
 def test_alt_instances():
     alt = _assign_list("routers/videos/watch.py", "_ALT_INVIDIOUS_INSTANCES")
     assert alt == ["https://yt.chocolatemoo53.com",
-                   "https://invidious.ducks.party"], alt
+                   "https://inv.nadeko.net",
+                   "https://invidious.tiekoetter.com"], alt  # v2.71
     assert not any("darkness" in b for b in alt)
 
 
 def test_video_only_empty():
-    assert _assign_list("core.py", "VIDEO_ONLY_INSTANCES") == []
+    # v2.71: 予備2件（現在403・失敗が速い）
+    assert _assign_list("core.py", "VIDEO_ONLY_INSTANCES") == [
+        "https://inv.nadeko.net", "https://invidious.tiekoetter.com"]
 
 
 def test_auto_order():

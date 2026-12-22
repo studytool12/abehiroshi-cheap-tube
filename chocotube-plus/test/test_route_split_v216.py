@@ -21,26 +21,20 @@ M = core.SEARCH_ONLY_INSTANCES[0]
 D = core.VIDEO_ONLY_INSTANCES[0]
 base = list(core.FALLBACK_INSTANCES)
 
-# 検索系: 検索専用が末尾、動画専用は混ざっていても除外
+# v2.71: 固定5件のみ。検索系・その他は実測速度順の5件、
+# 動画は検索専用（動画500）を外した3件。入力一覧は使わない。
 for cat in ["search", "search_suggestions", "trending", "trending_music",
-            "popular", "hashtag", "channel_search"]:
+            "popular", "hashtag", "channel_search",
+            "comments", "channel", "channel_videos", "playlist", "captions"]:
     out = core._instances_for_category(base + [D], cat)
-    check(f"{cat}: search-only last", out[-len(core.SEARCH_ONLY_INSTANCES):] == list(core.SEARCH_ONLY_INSTANCES) and out[:len(base)] == base)
-    check(f"{cat}: video-only excluded", D not in out)
+    check(f"{cat}: fixed 5", out == list(core.FIXED_INSTANCES))
 
-# 動画: 動画専用が末尾、検索専用は混ざっていても除外
 out = core._instances_for_category(base + [M], "video")
-check("video: video-only last", out[-1] == D and out[:len(base)] == base)
+check("video: main + reserves",
+      out == list(core.FALLBACK_INSTANCES) + list(core.VIDEO_ONLY_INSTANCES))
 check("video: search-only excluded", M not in out)
-
-# その他カテゴリ: どちらも足さず、混ざっていれば外す
-for cat in ["comments", "channel", "channel_videos", "playlist", "captions"]:
-    out = core._instances_for_category(base + [M, D], cat)
-    check(f"{cat}: neither", M not in out and D not in out and out == base)
-
-# 重複しない・順序維持
-out = core._instances_for_category([M] + base + [M], "search")
-check("dedup", out.count(M) == 1 and out[-len(core.SEARCH_ONLY_INSTANCES):] == list(core.SEARCH_ONLY_INSTANCES))
+check("dedup", core._instances_for_category([M] + base + [M], "search")
+      == list(core.FIXED_INSTANCES))
 
 # get_instances / get_video_back_instances が分離を通る
 async def fake_list():
@@ -48,7 +42,7 @@ async def fake_list():
 core._fetch_invidious_list = fake_list
 s = asyncio.run(core.get_instances("search"))
 v = asyncio.run(core.get_video_back_instances())
-check("get_instances search", M in s and D not in s)
+check("get_instances search", s == list(core.FIXED_INSTANCES))
 check("get_video_back", D in v and M not in v)
 
 # proxy_parallel: レジストリ取得失敗時のフォールバックにも分離が効く
@@ -66,7 +60,7 @@ try:
     asyncio.run(core.proxy_parallel("search", "/api/v1/search?q=x", budget=5))
 except Exception:
     pass
-check("fallback search tries search-only", M in seen and D not in seen)
+check("fallback search tries fixed", M in seen and D in seen)
 seen.clear()
 try:
     asyncio.run(core.proxy_parallel("video", "/api/v1/videos/abcdefghijk", budget=5))

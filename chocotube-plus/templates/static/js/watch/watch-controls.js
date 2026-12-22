@@ -37,6 +37,7 @@ function instanceHostname(invInstance) {
   if (invInstance === 'sia') return 'Sia';
   if (invInstance === 'ytdlp') return 'yt-dlp';
   if (invInstance === 'companion') return 'Companion';
+  if (invInstance === 'orangepi') return 'Orange Pi（自宅）';
   try { return new URL(invInstance).hostname; } catch { return invInstance; }
 }
 
@@ -75,7 +76,7 @@ async function fetchAltStream(videoId, extraSignal) {
   const _routeAllowed = (typeof canSelectSelfRoute === 'function') && canSelectSelfRoute();
   const _selfRoute = !_routeAllowed
     ? 'auto'
-    : (['instance', 'acethinker', 'freemake', 'cobalt', 'prince', 'davidcyril', 'prexzy', 'piped', 'typetype', 'gas', 'self'].includes(_savedRoute) ? _savedRoute : 'auto');
+    : (['instance', 'acethinker', 'freemake', 'cobalt', 'prince', 'davidcyril', 'prexzy', 'piped', 'typetype', 'gas', 'self', 'orangepi'].includes(_savedRoute) ? _savedRoute : 'auto');
   const _fresh = (typeof window !== 'undefined' && window._streamFreshOnce) ? '&fresh=1' : '';
   const res = await fetch(`/api/altstream/${encodeURIComponent(videoId)}?route=${encodeURIComponent(_selfRoute)}${_fresh}`, {
     signal: combineAbortSignals(extraSignal, 50000)

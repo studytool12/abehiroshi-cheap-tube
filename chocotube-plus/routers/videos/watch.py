@@ -1773,9 +1773,11 @@ async def api_video_info(video_id: str, request: Request = None, nocache: bool =
 # invidious.ducks.party と Piped（private.coffee／ducks.party）は
 # 1/8（キャッシュ済み動画のみ、他は404／bot判定500）で予備止まり。
 # darkness.services は検索400未回復のため対象外として外した。
+# v2.71: 固定5件のうち動画経路で試す3件（検索専用2件は動画500のため除外）。
 _ALT_INVIDIOUS_INSTANCES = [
     "https://yt.chocolatemoo53.com",
-    "https://invidious.ducks.party",
+    "https://inv.nadeko.net",
+    "https://invidious.tiekoetter.com",
 ]
 _ALT_TIMEOUT = 10.0
 # altstream 全体デッドライン45秒（フロント打ち切り50秒に収める）。
@@ -3431,6 +3433,17 @@ async def _fetch_self_innertube_once(video_id: str, route: str = "auto",
         return await _fetch_via_gas(video_id, cache_key, deadline)
     if route == "self":
         return await _fetch_via_direct(video_id, cache_key, deadline)
+    if route == "orangepi":
+        # v2.71: Orange Pi（自宅）専用の個別選択。外部インスタンスを
+        # 使わず、このサーバー（Pi上なら自宅IP）からの自前Innertube
+        # 直結のみで取得する。Pi停止中でRenderフォールバックが応答
+        # している場合はRenderからの直結になる（接続層で遮断され
+        # やすいため、その場合は altstream 側で auto へ逃がす）。
+        out = await _fetch_via_direct(video_id, cache_key, deadline)
+        if out:
+            out = dict(out)
+            out["_source"] = "orangepi"
+        return out
     # v2.01: auto の順序を実測成功率順に変更（インスタンス → GAS →
     # Vercel → 直結）。従来は本番で接続層遮断が確定している直結と
     # 成功率の低い Vercel を先に踏み、最も成功するインスタンス経路
@@ -3822,7 +3835,7 @@ async def api_self_stream(video_id: str, request: Request, route: str = "auto"):
     ただし経路の単一選択はプレミアム限定機能で、それ以外は auto に倒す。"""
     if not _YDL_ID_RE.match(video_id):
         return JSONResponse({"error": "invalid video id"}, status_code=400)
-    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "typetype", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "typetype", "gas", "self", "orangepi"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of as _tier_of_delay
@@ -3911,7 +3924,7 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto", f
         return JSONResponse({"error": "invalid video id"}, status_code=400)
     # v1.46: 再生ページのラジオで選んだ単一経路（cloudflare/gas/self）。
     # ただし単一選択はプレミアム限定機能で、それ以外は auto に倒す。
-    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "typetype", "gas", "self"):
+    if route not in ("auto", "cloudflare", "instance", "acethinker", "freemake", "cobalt", "prince", "davidcyril", "prexzy", "piped", "typetype", "gas", "self", "orangepi"):
         route = "auto"
     route = await _effective_route(request, route)
     from routers.vip import _tier_of
@@ -3943,7 +3956,9 @@ async def api_alt_stream(video_id: str, request: Request, route: str = "auto", f
         # 失敗したら、再生不能で終わらせず auto チェーンへ逃がす。
         # 経路選択は「優先する経路」として扱い、失敗時のみ次へ進む。
         # v2.08: 劣化応答（再生可能）では逃げない。単一選択の結果を返す。
-        self_out = await _fetch_self_innertube(video_id, route="auto", deadline=deadline, exclude=route)
+        self_out = await _fetch_self_innertube(
+            video_id, route="auto", deadline=deadline,
+            exclude="self" if route == "orangepi" else route)
         _escaped_to_auto = True
     if self_out and not _is_degraded_stream(self_out):
         _self_label = self_out.get("_source") or "innertube-self"
