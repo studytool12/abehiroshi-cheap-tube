@@ -39,14 +39,17 @@ for node in ast.walk(tree):
             and isinstance(node.value, ast.List):
         names = [elt.elts[0].value for elt in node.value.elts]
         break
-check("autoチェーン速度順",
-      names == ["cobalt", "instance", "freemake", "prince", "acethinker",
-                "piped", "typetype", "gas", "vercel", "davidcyril", "self"])
+# v2.73で自前最優先（self先頭）に変更。外部の相対順序は維持。
+check("autoチェーン自前優先順",
+      names == ["self", "cobalt", "instance", "freemake", "prince",
+                "acethinker", "piped", "typetype", "gas", "vercel",
+                "davidcyril"])
 check("cloudflareは再生経路に無い", "cloudflare" not in (names or []))
 
 # 段階ヘッジ（v2.65で freemake即時・prince 1.0秒に更新）
-check("ヘッジ遅延表", '"cobalt": 0.0' in src and '"instance": 0.0' in src
-      and '"freemake": 0.0' in src and '"prince": 1.0' in src)
+check("ヘッジ遅延表", '"self": 0.0' in src and '"cobalt": 0.8' in src
+      and '"instance": 0.8' in src and '"freemake": 1.0' in src
+      and '"prince": 1.8' in src)  # v2.73 自前優先
 
 # 失敗待ち短縮
 check("acethinkerタイムアウト7秒",
@@ -55,9 +58,9 @@ check("freemakeタイムアウト6秒",
       "_budget_timeout(deadline, 6.0)" in inspect.getsource(w._fetch_via_freemake))
 
 # フロントautoレースも速度順（v2.65で free即時、prince 1000ms）
-check("フロントレース cobalt即時", "['cobalt', sig => fetchCobaltStream(videoId, sig), 0]" in controls)
-check("フロントレース free即時", "['free',   sig => fetchFreemakeStream(videoId, sig), 0]" in controls)
-check("フロントレース prince 1000ms", "['prince', sig => fetchPrinceStream(videoId, sig), 1000]" in controls)
+check("フロントレース cobalt 800ms予備", "['cobalt', sig => fetchCobaltStream(videoId, sig), 800]" in controls)
+check("フロントレース free 1000ms予備", "['free',   sig => fetchFreemakeStream(videoId, sig), 1000]" in controls)
+check("フロントレース prince 1800ms予備", "['prince', sig => fetchPrinceStream(videoId, sig), 1800]" in controls)
 check("フロントレース aceは2.5秒ヘッジのまま",
       "['ace',    sig => fetchAcethinkerStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS]" in controls)
 

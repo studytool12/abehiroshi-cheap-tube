@@ -220,7 +220,7 @@ async def main():
           "fetchCompanionStream(videoId).catch" not in js)
     check("frontend alt immediate", "AUTO_RACE_HEDGE_MS = 0" in js)
     check("frontend secondary hedge",
-          "AUTO_RACE_SECONDARY_HEDGE_MS = 2500" in js)
+          "AUTO_RACE_SECONDARY_HEDGE_MS = 3300" in js)  # v2.73 自前優先
 
 
 asyncio.run(main())

@@ -43,15 +43,16 @@ check("cobalt インスタンス3台のまま", len(w._COBALT_INSTANCES) == 3)
 
 # サーバー側ヘッジ表
 src = inspect.getsource(w._fetch_self_innertube_once)
-check("ヘッジ表 freemake即時・prince1.0秒",
-      '"freemake": 0.0' in src and '"prince": 1.0' in src)
+check("ヘッジ表 v2.73自前優先 self即時・freemake1.0秒・prince1.8秒",
+      '"self": 0.0' in src and '"freemake": 1.0' in src
+      and '"prince": 1.8' in src)
 check("cloudflareは再生経路に無い", '("cloudflare"' not in src)
 
 # フロント側レース
-check("フロント free即時",
-      "['free',   sig => fetchFreemakeStream(videoId, sig), 0]" in controls)
-check("フロント prince 1000ms",
-      "['prince', sig => fetchPrinceStream(videoId, sig), 1000]" in controls)
+check("フロント free 1000ms予備（v2.73）",
+      "['free',   sig => fetchFreemakeStream(videoId, sig), 1000]" in controls)
+check("フロント prince 1800ms予備（v2.73）",
+      "['prince', sig => fetchPrinceStream(videoId, sig), 1800]" in controls)
 
 # 動作確認: 1台目が遅くても2台目の成功で即返る（直列なら遅い台を待つ）
 class _Resp:

@@ -167,7 +167,7 @@ const _autoRaceCache = new Map(); // key -> { at, result }
 const _autoRaceInflight = new Map(); // key -> Promise
 const AUTO_RACE_CACHE_MS = 10 * 60 * 1000;
 const AUTO_RACE_HEDGE_MS = 0; // v2.23: 自前API（altstream）は即時起動
-const AUTO_RACE_SECONDARY_HEDGE_MS = 2500; // 死活の悪い取得元の起動ヘッジ
+const AUTO_RACE_SECONDARY_HEDGE_MS = 3300; // v2.73: 自前優先のため外部の二次取得元はさらに後ろへ
 
 // v2.07: 取得元の失敗記憶（この端末のみ、サーバーへ送らない）。
 // 失敗した取得元は90秒→倍々（上限10分）レースから外し、死んだ取得元を
@@ -247,20 +247,25 @@ async function _runAutoRace(videoId, invPath) {
   // v2.65: 同日夜の再実測で freemake が5/5・中央値0.47秒まで回復
   // していたため即時開始に格上げ、prince は1.0秒ヘッジに短縮
   // （サーバー側チェーンと揃える）。
+  // v2.73: owner要望「自前を最優先にして外部は予備に残して」。
+  // 自前を含む altstream と自宅 companion は即時開始、外部取得元は
+  // 短いヘッジ遅延で予備として並行開始する。自前が速く取れれば
+  // 外部は開始しない。自前が失敗・遅延しても外部が0.8秒後から
+  // 走るため、再生開始を大きく遅らせない。
   const _entries = [
-    ['cobalt', sig => fetchCobaltStream(videoId, sig), 0],
-    ['inv',    sig => fetchStream(invPath, sig), 0],
     ['comp',   sig => fetchCompanionStream(videoId, sig), 0],
-    ['free',   sig => fetchFreemakeStream(videoId, sig), 0],
-    ['prince', sig => fetchPrinceStream(videoId, sig), 1000],
-    ['piped',  sig => fetchPipedStream(videoId, sig), 2000],
-    ['david',  sig => fetchDavidcyrilStream(videoId, sig), 2000],
+    ['cobalt', sig => fetchCobaltStream(videoId, sig), 800],
+    ['inv',    sig => fetchStream(invPath, sig), 800],
+    ['free',   sig => fetchFreemakeStream(videoId, sig), 1000],
+    ['prince', sig => fetchPrinceStream(videoId, sig), 1800],
+    ['piped',  sig => fetchPipedStream(videoId, sig), 2800],
+    ['david',  sig => fetchDavidcyrilStream(videoId, sig), 2800],
     ['ace',    sig => fetchAcethinkerStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['prexzy', sig => fetchPrexzyStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['typetype', sig => fetchTypetypeStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['zernio', sig => fetchZernioStreamData(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
     ['sia',    sig => fetchSiaStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
-    ['ydl',    sig => fetchYtdlpStream(videoId, sig), AUTO_RACE_SECONDARY_HEDGE_MS],
+    ['ydl',    sig => fetchYtdlpStream(videoId, sig), 2500], // yt-dlpは自前経路のため従来の2500ms維持
   ];
   const _chosen = new Set(pickRaceSources([..._entries.map(e => e[0]), 'alt']));
   const _promises = {};

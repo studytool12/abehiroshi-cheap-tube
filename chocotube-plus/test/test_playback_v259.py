@@ -18,7 +18,7 @@ def test_auto_order_no_cloudflare():
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "routes":
             names = [elt.elts[0].value for elt in node.value.elts]
-            assert names == ["cobalt", "instance", "freemake", "prince", "piped", "davidcyril", "gas", "vercel", "acethinker", "prexzy", "self"], names
+            assert names == ["self", "cobalt", "instance", "freemake", "prince", "acethinker", "piped", "typetype", "gas", "vercel", "davidcyril"], names  # v2.73 自前優先
             assert "cloudflare" not in names
             return
     raise AssertionError("routes list not found")
@@ -37,8 +37,8 @@ def test_route_cloudflare_maps_to_instance():
 
 
 def test_hedge_instance_gas():
-    # v2.63: 段階ヘッジ（cobalt/instance即時開始）に変更
-    assert '"cobalt": 0.0' in SRC and '"instance": 0.0' in SRC
+    # v2.73: 自前優先（self即時、cobalt/instanceは0.8秒予備開始）
+    assert '"self": 0.0' in SRC and '"cobalt": 0.8' in SRC and '"instance": 0.8' in SRC
     assert '["instance", "cloudflare"]' not in SRC
 
 
