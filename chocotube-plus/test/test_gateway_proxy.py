@@ -140,12 +140,19 @@ class Upstream:
             raise httpx.ConnectError("refused", request=request)
         if self.mode == "read_timeout":
             raise httpx.ReadTimeout("slow", request=request)
+        if self.mode == "flaky_version":
+            # /version の初回だけ接続失敗、2回目から正常（Funnel瞬断の再現）
+            if request.url.path == "/version" and len(self.requests) == 1:
+                raise httpx.ConnectError("flaky", request=request)
+            return httpx.Response(200, json={"ver": "9.99"})
         if request.url.path == "/version":
             if self.mode == "version_500":
                 return httpx.Response(500, json={"error": "boom"})
             return httpx.Response(200, json={"ver": "9.99"})
         if self.mode == "status500":
             return httpx.Response(500, json={"upstream_error": True})
+        if self.mode == "status403":
+            return httpx.Response(403, json={"error": "forbidden"})
         if self.mode == "redirect":
             return httpx.Response(302, headers={"location": "/login?next=/"})
         payload = json.dumps({
@@ -261,6 +268,36 @@ async def main():
     check("読み取りタイムアウト: 502を返す", status == 502)
     check("読み取りタイムアウト: 本体で再処理しない（二重処理回避）",
           dummy.calls == [])
+    await controller.stop()
+
+    # ── GET転送失敗（Funnel空応答等）→ 本体フォールバック（v2.72） ──
+    upstream, dummy = Upstream(), DummyApp()
+    upstream.mode = "read_timeout"
+    controller, mw = make_gateway(upstream, dummy, failure_threshold=100)
+    status, _, body = await call_asgi(mw, "GET", "/login")
+    check("GET転送失敗: 502ではなく本体で応答する",
+          status == 200 and json.loads(body)["local"] is True)
+    await controller.stop()
+
+    # ── 転送先403は成功扱いにしない（v2.72） ───────────────────
+    upstream, dummy = Upstream(), DummyApp()
+    upstream.mode = "status403"
+    controller, mw = make_gateway(upstream, dummy, failure_threshold=2)
+    controller.consecutive_failures = 1
+    status, _, _ = await call_asgi(mw, "GET", "/")
+    check("転送先403: そのまま返す", status == 403)
+    check("転送先403: 失敗カウントを消さない（ブレーカー判定は探知に委ねる）",
+          controller.consecutive_failures == 1)
+    await controller.stop()
+
+    # ── 探知の瞬断は1回取り直す（v2.72） ───────────────────────
+    upstream, dummy = Upstream(), DummyApp()
+    upstream.mode = "flaky_version"
+    controller, mw = make_gateway(upstream, dummy)
+    ok = await controller.probe_once()
+    check("探知: 初回接続失敗でも取り直して成功する", ok
+          and controller.status()["mode"] == "proxy"
+          and controller.consecutive_failures == 0)
     await controller.stop()
 
     # ── 転送先500はそのまま ─────────────────────────────────────

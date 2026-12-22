@@ -175,11 +175,27 @@ class GatewayController:
             headers = {"user-agent": "abehiroshi-gateway-healthcheck"}
             if self.shared_secret:
                 headers[SECRET_HEADER] = self.shared_secret
-            resp = await self.client.get(
-                f"{self.target_url}/version",
-                headers=headers,
-                timeout=httpx.Timeout(connect=3.0, read=5.0, write=5.0, pool=3.0),
-            )
+            # Funnel 経由は応答が1秒前後かかり、間欠的に空応答・タイムアウト
+            # になることがある（2026-12-22実測）。1回の瞬断で失敗に数えず、
+            # 接続系の失敗だけ1秒置いて1回だけ取り直す。HTTP応答が返った
+            # 場合（403等）は取り直さない（設定不整合を早く検知するため）。
+            resp = None
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    resp = await self.client.get(
+                        f"{self.target_url}/version",
+                        headers=headers,
+                        timeout=httpx.Timeout(
+                            connect=5.0, read=8.0, write=5.0, pool=5.0),
+                    )
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        await asyncio.sleep(1.0)
+            if resp is None:
+                raise last_exc if last_exc is not None else RuntimeError("probe")
             ok = False
             if resp.status_code == 200:
                 try:
@@ -403,9 +419,22 @@ class GatewayProxyMiddleware:
                 await self._send_error(scope, send, 502, "転送先へ接続できませんでした")
             return
         except httpx.TransportError as exc:
-            # 送信済みかもしれない失敗。二重処理を避けるため本体では
-            # 処理し直さず、502 を返す。次回以降はブレーカーが守る。
+            # 送信済みかもしれない失敗。POST等は二重処理を避けるため本体では
+            # 処理し直さず、502 を返す。GET/HEAD は冪等で、Funnel の空応答
+            # （RemoteProtocolError）等で画面が開けなくなる方が実害が大きい
+            # ため、ボディを保持している場合に限り本体で応答し直す
+            # （2026-12-22、Funnel空応答を実測）。
             controller.record_failure(type(exc).__name__)
+            method = scope.get("method", "GET").upper()
+            if body is not None and method in ("GET", "HEAD"):
+                logger.warning(
+                    "gateway: 転送中に失敗したため本体で応答します (%s %s: %s)",
+                    method,
+                    scope.get("path", ""),
+                    type(exc).__name__,
+                )
+                await self.app(scope, _replay_receive(body), send)
+                return
             logger.warning(
                 "gateway: 転送中に失敗しました（本体での再処理はしません）: %s",
                 type(exc).__name__,
@@ -413,7 +442,12 @@ class GatewayProxyMiddleware:
             await self._send_error(scope, send, 502, "転送先へ接続できませんでした")
             return
         # 応答ヘッダーが返ってきた時点で転送先は生きている（500 でも同様）。
-        controller.record_success()
+        # ただし 401/403 はシークレット不一致（Pi側ゲート）でも返り、その
+        # 場合は全リクエストが弾かれ続けるのに成功扱いで失敗カウントが
+        # 消え、ブレーカーが開かなくなる。401/403 では成功も失敗も記録
+        # せず、死活確認（/version の中身まで検証）の判定に委ねる。
+        if response.status_code not in (401, 403):
+            controller.record_success()
         await self._stream_response(response, send)
 
     async def _stream_response(self, response: httpx.Response, send: Send) -> None:
