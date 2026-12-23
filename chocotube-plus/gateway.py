@@ -43,7 +43,7 @@ import json
 import logging
 import os
 import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -89,6 +89,84 @@ def _valid_target_url(raw: str) -> str | None:
     if parts.scheme not in ("http", "https") or not parts.netloc:
         return None
     return text.rstrip("/")
+
+
+# ── 帯域保護（v2.74） ─────────────────────────────────────────────
+# 玄関プロキシは Pi の応答をそのまま Render から流すため、Pi 側が
+# ダウンロード本体を同一ドメイン中継すると、メディアのバイト列が
+# Pi → Render → ブラウザと流れ、Render 無料枠（月5GB）を直接食う。
+# 実測（2026-12-23）では当月の送信量の約97%が /download の中継だった。
+# そこで玄関側で、大型のダウンロード応答は本体を流さず、取得元URLへ
+# 302で直接誘導する（本体は取得元→ブラウザ直行、Render帯域ゼロ）。
+# Pi 側の版が古く中継を続けていても、Render 側のこの判定だけで止まる。
+# 認証・回数消費は Pi 側で応答開始前に済んでいるため、302化しても
+# 権限判定やカウントは壊れない。小さいファイルは従来通り中継し、
+# ファイル名付き保存を保つ。
+_LARGE_DOWNLOAD_BYTES = 1_000_000
+_DL_DIRECT_HOST_SUFFIXES = (".googlevideo.com", ".ytimg.com")
+_DL_DIRECT_EXACT_HOSTS = {
+    "rue-cobalt.xenon.zone": ("/tunnel",),
+    "api.cobalt.liubquanti.click": ("/tunnel",),
+    "cobaltapi.cjs.nz": ("/tunnel",),
+    "typetype.1356.horse": ("/api/downloader/jobs/",),
+    "wt-piped.strangled.net": ("/api/downloader/jobs/",),
+    "api.princetechn.com": ("/dl/",),
+}
+_DL_DIRECT_HOST_SUFFIX_PATHS = (
+    (".ducks.party", ("/videoplayback",)),
+    (".private.coffee", ("/videoplayback",)),
+)
+
+
+def _download_direct_url(scope: Scope) -> str | None:
+    """リクエストの url パラメータが、直接誘導してよい取得元URLなら返す。
+    許可ホストは本体 routers/videos/download.py の _host_allowed と同じ範囲。
+    玄関がオープンプロキシ化しないよう、範囲外は誘導しない。"""
+    if scope.get("path", "") != "/download":
+        return None
+    if scope.get("method", "GET").upper() != "GET":
+        return None
+    query = scope.get("query_string", b"").decode("latin-1")
+    url = (parse_qs(query).get("url") or [""])[0]
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    host = (parts.hostname or "").lower()
+    if parts.scheme != "https" or not host:
+        return None
+    prefixes = _DL_DIRECT_EXACT_HOSTS.get(host)
+    if prefixes is not None:
+        return url if any(parts.path.startswith(p) for p in prefixes) else None
+    for suffix, paths in _DL_DIRECT_HOST_SUFFIX_PATHS:
+        if host.endswith(suffix):
+            return url if any(parts.path.startswith(p) for p in paths) else None
+    if any(host == suffix[1:] or host.endswith(suffix)
+           for suffix in _DL_DIRECT_HOST_SUFFIXES):
+        return url
+    return None
+
+
+def _large_download_redirect(scope: Scope, status: int, headers) -> str | None:
+    """Pi の応答が大型ダウンロード本体なら、302先の取得元URLを返す。
+    それ以外（小さい・エラー頁・対象外パス）は None で従来通り流す。"""
+    if status not in (200, 206):
+        return None
+    direct = _download_direct_url(scope)
+    if direct is None:
+        return None
+    media_type = (headers.get("content-type") or "").split(";")[0].strip().lower()
+    if media_type in ("text/html", "application/json", "text/plain"):
+        return None
+    raw_length = (headers.get("content-length") or "").strip()
+    if raw_length.isdigit():
+        return direct if int(raw_length) > _LARGE_DOWNLOAD_BYTES else None
+    # サイズ不明のメディア応答は大型の可能性が高いため安全側で直接誘導する。
+    if media_type.startswith(("video/", "audio/")) or media_type == "application/octet-stream":
+        return direct
+    return None
 
 
 class GatewayController:
@@ -448,6 +526,24 @@ class GatewayProxyMiddleware:
         # せず、死活確認（/version の中身まで検証）の判定に委ねる。
         if response.status_code not in (401, 403):
             controller.record_success()
+        # v2.74 帯域保護: 大型ダウンロード本体は Render を通さず取得元へ
+        # 302する。応答ヘッダー受信時点で判定し、本体は1バイトも流さない。
+        direct = _large_download_redirect(scope, response.status_code, response.headers)
+        if direct is not None:
+            await response.aclose()
+            logger.warning(
+                "gateway: 大型ダウンロードを帯域保護のため取得元へ直接誘導しました")
+            await send({
+                "type": "http.response.start",
+                "status": 302,
+                "headers": [
+                    (b"location", direct.encode("utf-8")),
+                    (b"content-length", b"0"),
+                    (b"cache-control", b"private, no-store"),
+                ],
+            })
+            await send({"type": "http.response.body", "body": b"", "more_body": False})
+            return
         await self._stream_response(response, send)
 
     async def _stream_response(self, response: httpx.Response, send: Send) -> None:

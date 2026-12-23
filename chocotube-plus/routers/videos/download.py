@@ -455,15 +455,19 @@ async def _consume_download(request: Request, role: str | None, url: str, filena
 
 
 
-# ── 同一ドメイン中継（v2.70） ───────────────────────────────────────
-# owner要望「遷移先のリンクがブロックされるのでそこの修正」。
-# 従来は /download から取得元（googlevideo / workers.dev のプロキシ /
-# Cobalt tunnel / Prince）へ302で遷移していたため、学校フィルタ等で
-# 遷移先ドメインがブロックされるとダウンロードできなかった。
-# 帯域は別垢で無制限（2026-12-19指示）になったため、本体はこの
-# サーバー（同一ドメイン）から中継ストリームで返す。遷移先は
-# ブラウザから見えなくなる。via=pc（自宅PC中継）は従来通り302。
-# 回数は上流が実際に開けてから消費する（失敗時に回数を失わない）。
+# ── 同一ドメイン中継（v2.70、v2.74で既定オフ） ─────────────────────
+# owner要望「遷移先のリンクがブロックされるのでそこの修正」で入れたが、
+# 本番が Render 玄関プロキシ → 自宅Orange Pi 構成になったため、中継すると
+# 本体が Pi → Render → ブラウザと流れ、Render 無料枠（月5GB）を直接食う。
+# 実測（2026-12-23）では当月の送信量の約97%（約14.2GB/78件）がこの中継で、
+# 緊急帯域保護・節約モードも中継には効いていなかった（owner報告
+# 「帯域保護がまったくない」）。v2.74からは既定で取得元へ302直接誘導し
+# （本体は取得元→ブラウザ直行、Render/Pi帯域ゼロ）、中継は環境変数
+# DL_RELAY=1 を明示したときだけ、かつ緊急モード・節約モードでない
+# ときだけ行う。玄関プロキシ側にも大型応答の302化ガードがあるため、
+# Pi 側が古い版でも Render 帯域は守られる。
+# 回数は中継時は上流が実際に開けてから、直接誘導時は誘導前に消費する
+# （同じファイルの再要求は10分間二重消費しない）。
 _DL_RELAY_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
 _DL_RELAY_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -723,11 +727,22 @@ async def download(request: Request, url: str = Query(...), filename: str = Quer
                 return _dl_error_page(_DL_EMERGENCY_MESSAGE, 403)
             return _dl_error_page(_DL_UPGRADE_MESSAGE, 403)
     if via != "pc":
-        # v2.70: 遷移先ブロック対策として同一ドメインから中継する。
-        # サムネイル（ytimg）だけは画像でIP紐付けも無いため従来通り302。
+        # サムネイル（ytimg）は画像でIP紐付けも無いため従来通り302。
         if is_thumbnail:
             return RedirectResponse(url=url, status_code=302)
-        return await _relay_download(request, role, url, filename, vid)
+        # v2.74 帯域保護: 既定は取得元へ302直接誘導（Render/Pi帯域ゼロ）。
+        # 同一ドメイン中継は DL_RELAY=1 明示時だけ、緊急・節約モードでは
+        # 明示時でも中継しない。
+        if os.environ.get("DL_RELAY", "").strip() == "1" \
+                and not await core.is_emergency() \
+                and await core.get_effective_bandwidth_mode() != "limited":
+            return await _relay_download(request, role, url, filename, vid)
+        consume_error, _receipt = await _consume_download(request, role, url, filename)
+        if consume_error is not None:
+            return consume_error
+        return RedirectResponse(
+            url=url, status_code=302,
+            headers={"Cache-Control": "private, no-store"})
     # via=pc（自宅PC中継ダウンロード）: PC公開/dlが生きているときだけ
     # 302でブラウザを直接PCへ誘導する（本体はPC→ブラウザのみで
     # Renderの帯域を食わない）。
